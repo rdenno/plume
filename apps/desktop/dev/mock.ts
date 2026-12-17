@@ -139,19 +139,14 @@ const allItems = (() => {
   for (const sec of fx.home.sections) for (const it of sec.items) if (!m.has(it.key)) m.set(it.key, it);
   return [...m.values()];
 })();
-// A few items are already "owned" (mapped onto mock library games) or on the wishlist.
-const ownedBy: Record<string, string> = {};
+// A few items are on the wishlist (owned games no longer appear on the server's home page).
 const wishedBy: Record<string, number> = {};
 {
   const sec = (id: string) => fx.home.sections.find((x) => x.id === id)!.items;
-  ownedBy[sec("trending")[1].key] = "mossglade";
-  ownedBy[sec("spotlight")[2].key] = "iron-circuit";
-  ownedBy[sec("genre-rpg")[3].key] = "ember-keep";
-  wishedBy[sec("spotlight")[0].key] = 11;
-  wishedBy[sec("top_rated")[1].key] = 12;
-  wishedBy[sec("upcoming")[0].key] = 13;
+  const gog = (id: string, n: number) => sec(id).filter((i) => i.gog_id != null)[n]?.key;
+  for (const [k, id] of [[gog("spotlight", 0), 11], [gog("top_rated", 1), 12], [gog("upcoming", 0), 13]] as const) if (k) wishedBy[k] = id;
 }
-const annotate = (it: DiscoverItem): DiscoverItem => ({ ...it, owned_game_id: ownedBy[it.key] ?? null, wishlist_id: wishlistItems.find((w) => w.gog_id === it.gog_id)?.id ?? null });
+const annotate = (it: DiscoverItem): DiscoverItem => ({ ...it, owned_game_id: null, wishlist_id: it.gog_id != null ? (wishlistItems.find((w) => w.gog_id === it.gog_id)?.id ?? null) : null });
 
 function browse(qy: BrowseQuery) {
   let list = allItems.slice();
@@ -180,7 +175,7 @@ function detailFor(key: string): DiscoverDetail {
   const similar = allItems.filter((i) => i.key !== key && i.genres?.some((g) => base.genres?.includes(g))).slice(0, 10).map(annotate);
   return {
     item: annotate(base),
-    description: d.description ?? `${base.title} is a ${base.genres?.join(", ").toLowerCase() || "game"} available DRM-free on GOG.\n\nThis store page is generated from catalogue data, so there is no longer description for this item.`,
+    description: d.description ?? `${base.title} is a ${base.genres?.join(", ").toLowerCase() || "game"} available on the store.\n\nThis store page is generated from catalogue data, so there is no longer description for this item.`,
     developers: d.developers ?? [], publishers: d.publishers ?? [], tags: d.tags ?? [], features: d.features ?? [],
     screenshots: d.screenshots ?? [],
     // The preview sandbox can't reach YouTube thumbnails; reuse a screenshot as the poster frame.
@@ -236,7 +231,9 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
     case "discover_home": {
       await sleep(q.has("discoverslow") ? 4000 : 350);
       if (q.has("discoverfail")) throw "error sending request for url (https://catalog.gog.com/v1/catalog): connection timed out";
-      return { ...fx.home, sections: fx.home.sections.map((sec) => ({ ...sec, items: sec.items.map(annotate) })), generated_at: Math.floor(Date.now() / 1000) - 240 };
+      // Steam screenshots are unreachable from the sandbox that renders the docs, so lead the hero with a GOG item.
+      const lead = (sec: { id: string; items: DiscoverItem[] }) => { const n = sec.id === "spotlight" ? sec.items.findIndex((i) => i.gog_id != null) : 0; return n > 0 ? [...sec.items.slice(n), ...sec.items.slice(0, n)] : sec.items; };
+      return { ...fx.home, sections: fx.home.sections.map((sec) => ({ ...sec, items: lead(sec).map(annotate) })), generated_at: Math.floor(Date.now() / 1000) - 240 };
     }
     case "discover_categories": return fx.home.categories;
     case "discover_browse": {

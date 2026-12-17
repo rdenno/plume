@@ -45,7 +45,6 @@
       <div class="main">
         <h1>{item.title}</h1>
         <div class="chips">
-          {#if item.drm_free}<span class="chip ok">DRM-free</span>{/if}
           {#if item.owned_game_id}<span class="chip info">✓ In your library</span>{/if}
           {#if wid != null}<span class="chip warn">♥ On wishlist</span>{/if}
           {#if item.rating != null}<span class="chip info">★ {Math.round(item.rating)}</span>{/if}

@@ -31,7 +31,6 @@
         <div class="shade"></div>
         <div class="sinfo">
           <div class="chips">
-            {#if it.drm_free}<span class="chip ok">DRM-free</span>{/if}
             {#if it.coming_soon}<span class="chip info">Coming soon</span>{/if}
             {#if it.owned_game_id}<span class="chip info">✓ In library</span>{/if}
             {#if discover.wishlistId(it) != null}<span class="chip warn">♥ On wishlist</span>{/if}

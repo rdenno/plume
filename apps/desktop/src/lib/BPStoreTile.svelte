@@ -14,7 +14,6 @@
       {#if item.owned_game_id}<span class="b own">✓ Owned</span>{/if}
       {#if wid != null}<span class="b wish">♥</span>{/if}
     </div>
-    {#if item.drm_free}<span class="drm">DRM-free</span>{/if}
   </div>
   <span class="title">{item.title}</span>
 </button>
@@ -28,7 +27,6 @@
   .b { font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 99px; }
   .own { background: var(--accent); color: #04263a; }
   .wish { background: #fb7185; color: #4c0519; }
-  .drm { position: absolute; left: 8px; bottom: 8px; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 99px; background: #052e16d9; color: #86efac; border: 1px solid #14532d; }
   .title { font-size: 15px; font-weight: 600; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; transition: color .16s; }
   .tile:focus .title { color: var(--text); }
 </style>

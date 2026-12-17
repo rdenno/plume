@@ -53,7 +53,6 @@
         <div class="cover"><Poster cover={item.cover_url} header={item.header_url} eager /></div>
         <div class="titles">
           <div class="chips">
-            {#if item.drm_free}<span class="chip ok">DRM-free</span>{/if}
             {#if item.owned_game_id}<span class="chip info">✓ In your library</span>{/if}
             {#if wid != null}<span class="chip warn">♥ On wishlist</span>{/if}
             {#if item.coming_soon}<span class="chip info">Coming soon</span>{/if}

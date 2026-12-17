@@ -12,7 +12,6 @@
   <button class="main" onclick={() => discover.openItem(item)} aria-label={item.title}>
     <span class="cover">
       <Poster cover={item.cover_url} header={item.header_url} />
-      {#if item.drm_free}<span class="tag drm" title="DRM-free">DRM-free</span>{/if}
       {#if item.coming_soon}<span class="tag soon">Soon</span>{/if}
     </span>
     <span class="title" title={item.title}>{item.title}</span>
@@ -33,7 +32,6 @@
   .cover { position: relative; aspect-ratio: 342 / 482; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: #0f1d33; box-shadow: 0 6px 16px #0007; transition: transform .14s, border-color .14s, box-shadow .14s; }
   .main:hover .cover, .main:focus-visible .cover { transform: translateY(-3px); border-color: var(--accent-dim); box-shadow: 0 12px 26px #000a, 0 0 0 1px #38bdf855; }
   .tag { position: absolute; left: 6px; top: 6px; font-size: 10px; font-weight: 800; letter-spacing: .03em; padding: 2px 7px; border-radius: 99px; backdrop-filter: blur(4px); }
-  .drm { background: #052e16d9; color: #86efac; border: 1px solid #14532d; }
   .soon { background: #0a2236d9; color: var(--accent); border: 1px solid #075985; top: auto; bottom: 6px; }
   .title { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
   .own { position: absolute; left: 6px; top: calc(var(--cw) * 1.4094 - 30px); background: var(--accent); color: #04263a; border: 0; border-radius: 99px; font-size: 11px; font-weight: 800; padding: 3px 9px; cursor: pointer; box-shadow: 0 2px 8px #0008; }

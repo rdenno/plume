@@ -12,7 +12,6 @@
   <button class="main" onclick={() => discover.openItem(item)} aria-label={item.title}>
     <span class="img">
       <RImg src={item.header_url ?? item.hero_url ?? item.cover_url} alt="" />
-      {#if item.drm_free}<span class="tag">DRM-free</span>{/if}
     </span>
     <span class="row">
       <span class="t">
@@ -33,7 +32,6 @@
   .main:hover, .main:focus-visible { transform: translateY(-3px); border-color: var(--accent-dim); box-shadow: 0 12px 26px #000a; }
   .main:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .img { display: block; position: relative; aspect-ratio: 460 / 215; }
-  .tag { position: absolute; left: 8px; top: 8px; font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 99px; background: #052e16d9; color: #86efac; border: 1px solid #14532d; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
   .t { display: grid; min-width: 0; gap: 2px; }
   .title { font-weight: 650; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

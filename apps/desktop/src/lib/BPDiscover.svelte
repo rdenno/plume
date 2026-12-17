@@ -39,7 +39,6 @@
       {#key f.key}
         <h1>{f.title}</h1>
         <div class="chips">
-          {#if f.drm_free}<span class="chip ok">DRM-free</span>{/if}
           {#if f.owned_game_id}<span class="chip info">✓ In library</span>{/if}
           {#if discover.wishlistId(f) != null}<span class="chip warn">♥ On wishlist</span>{/if}
           {#if f.coming_soon}<span class="chip info">Coming soon</span>{/if}
@@ -56,7 +55,7 @@
   <div class="shelves" data-shelves bind:this={host} onfocusin={onFocus}>
     {#each secs as sec (sec.id)}
       <section class="shelf" data-shelf>
-        <h3>{sec.layout === "hero" ? "Spotlight" : sec.title}</h3>
+        <h3>{sec.title}</h3>
         <div class="row" data-row>
           {#each sec.items as it (it.key)}<BPStoreTile item={it} {onopen} />{/each}
           {#if sec.browse}
