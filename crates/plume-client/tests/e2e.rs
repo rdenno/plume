@@ -772,3 +772,58 @@ async fn steam_shortcuts_are_added_and_removed() {
             .contains("plume:testgame")
     );
 }
+
+/// A Ludusavi entry that points at the wrong folder must not leave a game without cloud
+/// saves: the known folder stays empty through the session, so the client detects the real
+/// location, reports it, and the server merges it into the set every device receives.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wrong_ludusavi_entry_is_corrected_by_detection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let library = make_auto_library(root);
+    let server_data = root.join("server-data");
+    write(
+        &server_data.join("ludusavi/manifest.yaml"),
+        "---\n\"Auto Save\":\n  files:\n    \"<xdgData>/wrong-place\":\n      tags:\n        - save\n      when:\n        - os: linux\n",
+    );
+    let server = TestServer::start(&library, &server_data, 0);
+    let a = Device::new(root, "a", &server.url());
+    a.plume.install(AUTO, NullProgress::arc()).await.unwrap();
+
+    // The manifest is indexed in the background; wait for the match.
+    let mut matched = false;
+    for _ in 0..100 {
+        let p = a.plume.save_paths(AUTO).await.unwrap();
+        if p.source == plume_client::SavePathSource::Ludusavi {
+            assert_eq!(p.templates, vec!["<xdgData>/wrong-place".to_string()]);
+            matched = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(matched, "server never matched the Ludusavi entry");
+
+    write(&a.root.join("games").join(AUTO).join("next-save.txt"), "W1");
+    let r = a
+        .plume
+        .play(AUTO, Arc::new(StatusLog::default()), PlayOptions::default())
+        .await
+        .unwrap();
+    assert!(
+        matches!(r.post_sync, Some(SyncOutcome::Pushed { .. })),
+        "the real save must be uploaded, got {:?}",
+        r.post_sync
+    );
+    let info = a.plume.game(AUTO).await.unwrap().info;
+    assert_eq!(
+        info.save_paths.linux,
+        vec![
+            "<xdgData>/wrong-place".to_string(),
+            "<xdgData>/e2e-studio/autosave".to_string()
+        ]
+    );
+    // The detected directory (slot1.sav plus the game's own log files inside it) was uploaded.
+    let head = &a.plume.save_history(AUTO).await.unwrap()[0];
+    assert!(head.file_count >= 1);
+}

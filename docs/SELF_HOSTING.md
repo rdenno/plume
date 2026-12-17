@@ -16,9 +16,107 @@ file, built-in defaults.
 | `max_save_bytes` | n/a | n/a | `536870912` | Max uncompressed content per save upload |
 | `save_retention` | n/a | n/a | `50` | Revisions kept per game; the head is always kept |
 | `[[webhooks]]` | n/a | n/a | none | `url`, `events`, `secret` |
+| `[metadata] enabled` | `--metadata <bool>` | `PLUME_METADATA` | `true` | Fetch online metadata and art |
+| `[metadata] igdb_client_id` | `--igdb-client-id` | `PLUME_IGDB_CLIENT_ID` | none | Twitch client id for IGDB |
+| `[metadata] igdb_client_secret` | `--igdb-client-secret` | `PLUME_IGDB_CLIENT_SECRET` | none | Twitch client secret for IGDB |
+| `[metadata] steam` | n/a | n/a | `true` | Keyless Steam store provider / fallback |
+| `[metadata] refresh_days` | n/a | n/a | `30` | Days before metadata is refetched |
+| `[metadata] request_delay_ms` | n/a | n/a | `250` | Pause after each enrichment job |
+| `[ludusavi] enabled` | `--ludusavi <bool>` | `PLUME_LUDUSAVI` | `true` | Download and refresh the Ludusavi save-path manifest |
+| `[ludusavi] url` | n/a | n/a | upstream `manifest.yaml` on GitHub | Manifest URL (mirrors) |
+| `[ludusavi] refresh_hours` | n/a | n/a | `168` | Hours between conditional refreshes; `0` = only at startup |
 
 A commented example is in [`examples/server/plume-server.toml`](../examples/server/plume-server.toml).
-Generate a token with `openssl rand -hex 24`.
+Generate a token with `openssl rand -hex 24`. The `[metadata]` and `[ludusavi]` tables also accept
+undocumented endpoint overrides (`igdb_base_url`, `twitch_token_url`, ...) meant for tests and
+mirrors.
+
+## Metadata and save paths
+
+Both features work with no configuration. The server needs outbound HTTPS to
+`raw.githubusercontent.com` (Ludusavi manifest), `store.steampowered.com` and Steam's CDN, and
+optionally `api.igdb.com`, `id.twitch.tv` and `images.igdb.com`. Everything is fetched by the
+server; clients never contact these services. Nothing blocks startup or scans if they are
+unreachable.
+
+### Save paths: no setup
+
+The server downloads the [Ludusavi manifest](https://github.com/mtkennerly/ludusavi-manifest) to
+`<data_dir>/ludusavi/manifest.yaml`, refreshes it with ETag conditional requests every
+`refresh_hours`, matches every game (explicit name, Steam id, title, directory name) and hands the
+resulting save paths to clients. For games Ludusavi does not know, the first device that plays the
+game detects the save folders and reports them for all other devices. `plume.toml` `[saves]` is
+only an override. Details and priority order: [SAVE_SYNC.md](SAVE_SYNC.md#finding-save-locations-automatic).
+
+```toml
+[ludusavi]
+enabled = true          # false: do not download (a manifest already in data_dir/ludusavi is still used)
+refresh_hours = 168     # 0 = only at startup
+```
+
+Air-gapped servers: copy `manifest.yaml` to `<data_dir>/ludusavi/` and set `enabled = false`.
+
+### Metadata and art
+
+For each game the server looks up title, summary, genres, developers, publishers, release year,
+rating, website and artwork (`cover`, `hero`, `logo`, `header`) and stores images under
+`<data_dir>/art/<game_id>/`. Providers:
+
+- **Steam store** (no key, enabled by default): works out of the box, mostly for games that exist
+  on Steam. Art comes from Steam's CDN.
+- **IGDB** (optional, better coverage and descriptions): needs free Twitch application
+  credentials, a one-time, server-wide setup:
+  1. Sign in at [dev.twitch.tv/console](https://dev.twitch.tv/console) (Twitch account with
+     two-factor authentication enabled).
+  2. **Register Your Application**: any name, OAuth Redirect URL `http://localhost`, category
+     *Application Integration*, client type *Confidential*.
+  3. Open **Manage** on the new app, copy the **Client ID** and **New Secret**.
+  4. Give both to the server: `PLUME_IGDB_CLIENT_ID` / `PLUME_IGDB_CLIENT_SECRET` (or
+     `--igdb-client-id` / `--igdb-client-secret`, or `[metadata] igdb_client_id` /
+     `igdb_client_secret`). The server fetches and caches its Twitch app tokens itself.
+
+  With IGDB configured it is queried first and Steam fills any gaps (missing fields, extra art
+  fallbacks). Users never need accounts or keys.
+
+```toml
+[metadata]
+enabled = true
+igdb_client_id = "..."
+igdb_client_secret = "..."
+steam = true
+refresh_days = 30
+```
+
+Docker Compose only passes `PLUME_TOKENS` through; add the two variables to the service's
+`environment:` section (or use an `env_file`) to enable IGDB.
+
+How it behaves:
+
+- New games are queued after a scan; an hourly sweep (and each scan) also queues games whose
+  metadata is missing, failed more than a day ago or older than `refresh_days`. Two workers pause
+  `request_delay_ms` between jobs.
+- **Lookup order:** a pinned match (see below), then `igdb_id` / `steam_appid` from `plume.toml`,
+  then the Steam id learned from Ludusavi, then a title search using the title (the `plume.toml`
+  title or the slug-derived one).
+- **Match acceptance** (automatic title searches only): a result is accepted when its normalized
+  title equals the query, else when it is at least 85% similar (Levenshtein over normalized
+  titles), else when it is the only result and the query (4+ characters) is a prefix of it.
+  Otherwise there is no match and the game is retried after a day. Searches you start yourself
+  (`search` in a match request) take the first hit without this check.
+- **Merge rules:** `plume.toml` always wins. Empty `description`, `developer`, `publisher`,
+  `release_year`, `genres`, `igdb_id` and `steam_appid` are filled from metadata in
+  `GameInfo.meta`; the raw provider data is in `GameInfo.metadata`. The title shown is the
+  `plume.toml` title, else the provider title, else the slug-derived one.
+- **Art override:** put `cover`, `hero`, `logo` or `header` (`.png`, `.jpg`, `.jpeg`, `.webp`)
+  into the game's `.plume/` directory (for example `.plume/hero.jpg`). A local file always beats
+  downloaded art and is never part of the game download.
+- **Fixing a wrong match:** dashboard (`/`) *Fix match...*, desktop app *Fix match*, or
+  `plume meta search "<title>"` then `plume meta match <id> --igdb N | --steam N | --search "..."`.
+  A pinned match is remembered and its art is re-downloaded. `plume meta refresh <id>` refetches
+  using the stored match. REST equivalents are in [API.md](API.md#metadata-and-art).
+- Set `[metadata] enabled = false` (or `PLUME_METADATA=false`) to turn all of this off; the
+  metadata routes then answer `400`. `plume.toml` data and local art keep working.
+- `metadata.updated` webhooks fire after each successful fetch.
 
 ## Library layout
 
@@ -26,7 +124,7 @@ Generate a token with `openssl rand -hex 24`.
 /games
   celeste/
     plume.toml            optional metadata (excluded from the manifest)
-    .plume/cover.png      optional cover: png, jpg, jpeg or webp (excluded)
+    .plume/cover.png      optional art override: cover/hero/logo/header, png/jpg/jpeg/webp (excluded)
     Celeste.exe
     Content/...
   hello-plume/
@@ -51,8 +149,8 @@ developer = "Maddy Makes Games"
 publisher = "..."
 release_year = 2018
 genres = ["Platformer"]
-igdb_id = 26226               # used for wishlist matching
-steam_appid = 504230          # wishlist matching; default umu GAMEID umu-<appid>
+igdb_id = 26226               # wishlist matching; pins the IGDB metadata match
+steam_appid = 504230          # wishlist + metadata matching; default umu GAMEID umu-<appid>
 
 [launch.windows]              # also launch.linux, launch.macos
 exe = "Celeste.exe"           # relative to the install dir, '/' separated
@@ -67,7 +165,9 @@ store = "gog"                 # umu STORE: gog, egs, none, ...
 env = { PROTON_USE_WINED3D = "0" }
 
 [saves]
-ludusavi = "Celeste"          # title to look up in the Ludusavi manifest (default: game title)
+# Everything in [saves] is optional: save paths are found automatically (Ludusavi on the server,
+# detection on first play). Set these only to override.
+ludusavi = "Celeste"          # force a Ludusavi entry name (default: automatic matching)
 windows = ["<winAppData>/Celeste/Saves"]   # explicit templates take priority
 linux = ["<xdgData>/Celeste/Saves"]
 macos = []
@@ -112,27 +212,30 @@ exe = "hello.sh"
 linux = ["<xdgData>/hello-plume"]
 ```
 
-### Example: Ludusavi lookup
+### Example: save paths override
+
+Normally you write no `[saves]` at all: the server finds save paths via Ludusavi, and clients
+detect them for unknown games ([SAVE_SYNC.md](SAVE_SYNC.md#finding-save-locations-automatic)). Use
+`[saves]` only to override or to fix a wrong or missing automatic result:
 
 ```toml
 title = "Stardew Valley"
-[launch.windows]
-exe = "Stardew Valley.exe"
-[launch.linux]
-exe = "StardewValley"
 [saves]
-ludusavi = "Stardew Valley"
+ludusavi = "Stardew Valley"    # force this Ludusavi entry name (default: automatic matching)
+windows = ["<winAppData>/StardewValley/Saves"]   # explicit templates beat Ludusavi and detection
 ```
 
-The client needs the Ludusavi manifest (`ludusavi_manifest` in its config points at a local copy
-of `manifest.yaml`). Explicit `windows`/`linux`/`macos` lists in `[saves]` take priority over
-Ludusavi results; use them for games missing from the manifest.
+Explicit lists apply per platform; a platform you leave empty still uses Ludusavi or detection.
+`include_config = true` also syncs paths Ludusavi tags as config, `disabled = true` turns cloud
+saves off for the game.
 
-### Covers
+### Art and covers
 
-Place `.plume/cover.png` (or `.jpg`, `.jpeg`, `.webp`) in the game directory. It is served at
-`/api/v1/games/{id}/cover` and shown in the desktop app. The `.plume` directory is never part of
-the downloaded game.
+Artwork is fetched automatically (see [Metadata and art](#metadata-and-art)). To use your own, put
+`cover`, `hero`, `logo` and/or `header` images (`.png`, `.jpg`, `.jpeg`, `.webp`) in
+`<game>/.plume/`, for example `.plume/cover.png`. They are served at
+`/api/v1/games/{id}/art/{kind}` (`/cover` is an alias for `cover`) and shown in the apps. The
+`.plume` directory is never part of the downloaded game.
 
 ## Docker
 
@@ -149,9 +252,10 @@ The container runs as an unprivileged user (uid 10001); make `./data` writable b
 
 Everything stateful is in `data_dir`:
 
-- `plume.db`: SQLite (revision history, heads, wishlist). Do not copy it while the server is
+- `plume.db`: SQLite (revision history, heads, wishlist, metadata, detected save paths). Do not copy it while the server is
   writing; use `sqlite3 data/plume.db ".backup 'plume-backup.db'"`, or stop the server.
 - `saves/`: immutable `tar.zst` blobs; safe to copy at any time (e.g. `rsync`, restic, borg).
+- `art/` (downloaded artwork) and `ludusavi/` (manifest cache) are re-creatable and need no backup.
 
 Back up the pair together. The game library is just your files; back it up like any media
 collection. Each client also keeps `save-backups/` (see [SAVE_SYNC.md](SAVE_SYNC.md)).
@@ -214,4 +318,4 @@ already compressed and `Range` must map to the original bytes.
 - Webhook targets are server-configured, not user-supplied. Set `secret` and verify
   `x-plume-signature` in receivers ([API.md](API.md#verifying-the-signature)).
 - Run the server unprivileged, with the library mounted read-only if nothing else writes to it
-  (`plume.toml`/covers are only read).
+  (`plume.toml` and local art are only read).

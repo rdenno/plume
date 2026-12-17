@@ -21,14 +21,32 @@ your devices. The server hosts your DRM-free game builds. The launcher installs 
   Local vs. Cloud dialog. See [docs/SAVE_SYNC.md](docs/SAVE_SYNC.md).
 - **Safe by construction.** Save revisions are content-addressed, an empty local save never
   overwrites the cloud, and the losing side of a conflict is kept in a local backup for 30 days.
-- **Ludusavi save paths.** Use the community Ludusavi manifest for save locations or list them
-  explicitly in `plume.toml`.
+- **Zero-config save paths.** The server downloads and indexes the community
+  [Ludusavi](https://github.com/mtkennerly/ludusavi-manifest) manifest and matches every game
+  (name, Steam id, title, install dir). For games it does not know, the first play session
+  detects the save folders and every other device reuses them. `plume.toml` `[saves]` is only an
+  override.
+- **Metadata and art.** The server fetches descriptions, genres and cover/hero/logo/header art
+  from IGDB (optional Twitch credentials) or, with no setup, the Steam store. Wrong match? Fix it
+  from the dashboard, the desktop app or `plume meta`. Local `.plume/*` images always win.
+- **Controller / SteamOS mode.** A fullscreen Big Picture layout (auto-enabled on Steam Deck),
+  and one-command "add to Steam" shortcuts that keep cloud saves working in Gaming Mode. See
+  [docs/STEAMOS.md](docs/STEAMOS.md).
 - **Wishlist and webhooks.** A small REST API plus HMAC-signed webhooks let tools such as
   Questarr hand finished downloads to Plume. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 - **Token auth** on every API route except `GET /api/v1/info`.
 - **One SQLite file** plus plain files on disk; trivial to back up.
 
 Non-goals: no indexer/torrent/Usenet support, no DRM, no manual snapshot UI.
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Big Picture shelves](apps/desktop/docs/screenshots/bigpicture-shelves.png) | ![Game detail in the desktop app](apps/desktop/docs/screenshots/desktop-detail.png) |
+| Big Picture mode (controller / Steam Deck) | Desktop game detail with metadata and art |
+| ![Save conflict in Big Picture](apps/desktop/docs/screenshots/bigpicture-conflict.png) | ![Launch screen used by Steam shortcuts](apps/desktop/docs/screenshots/play-launching.png) |
+| Local vs. Cloud save conflict | `--play` launch screen from Steam |
 
 ## Architecture
 
@@ -79,6 +97,10 @@ cargo run --release -p plume-server -- \
 Without any `--token` auth is disabled (the server logs a warning). See
 [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) for all options.
 
+Metadata/art (Steam store) and Ludusavi save paths work out of the box. For IGDB, create a free
+Twitch application once at <https://dev.twitch.tv/console> and set `PLUME_IGDB_CLIENT_ID` and
+`PLUME_IGDB_CLIENT_SECRET` ([how](docs/SELF_HOSTING.md#metadata-and-art)).
+
 ### Client CLI
 
 ```sh
@@ -99,13 +121,21 @@ plume games | info <id> | status | scan
 plume install <id> | verify <id> | uninstall <id> [--prefix]
 plume play <id> [--skip-sync] [--dry-run]
 plume sync <id> | saves <id>
+plume paths <id>                 # alias: saves-paths; source, templates and folders of a game's saves
+plume meta search <query>
+plume meta match <id> (--igdb N | --steam N | --search TITLE)
+plume meta refresh <id>
+plume steam status
+plume steam add <id>... | --all [--cli]
+plume steam remove <id>... | --all
 plume wishlist [list] | wishlist add <title> [--igdb N] [--steam N] [--platform P] | wishlist rm <id>
 ```
 
 Global flags: `--config <file>` (env `PLUME_CLIENT_CONFIG`) and `-y/--yes` (non-interactive: launch
 when offline, abort on save conflicts). Config keys for `config set`: `server_url`, `token`,
 `device_name`, `library_dir`, `prefixes_dir`, `data_dir`, `umu_run`, `default_proton`,
-`ludusavi_manifest`, `download_concurrency`. The config file lives in the platform config dir
+`ludusavi_manifest` (optional offline fallback; normally unneeded because the server owns the
+Ludusavi manifest), `download_concurrency`. The config file lives in the platform config dir
 (`~/.config/plume/config.toml` on Linux); data (games, prefixes, `save-backups/`, `state.json`)
 in `~/.local/share/plume/`.
 
@@ -119,7 +149,10 @@ npm run tauri build     # installers
 ```
 
 Linux needs `webkit2gtk-4.1`, `libayatana-appindicator3`, `librsvg2` and `libxdo` development
-packages. Running Windows games on Linux requires `umu-run` on `PATH`.
+packages. Running Windows games on Linux requires `umu-run` on `PATH`. The app switches to a
+controller-first Big Picture layout on Steam Deck/SteamOS (or with `--big-picture`, F11, Select);
+`plume-desktop --play <id>` is the entry point for Steam shortcuts. See
+[docs/STEAMOS.md](docs/STEAMOS.md).
 
 ## Repository layout
 
@@ -128,7 +161,7 @@ crates/plume-core     shared types: manifests, save bundles, sync decisions, plu
 crates/plume-server   axum + SQLite server (binary: plume-server)
 crates/plume-client   client library and `plume` CLI
 apps/desktop          Tauri v2 desktop app (web UI in apps/desktop/src)
-docs/                 architecture, API, self-hosting, save sync, integrations
+docs/                 architecture, API, self-hosting, save sync, integrations, SteamOS
 examples/             sample server config and demo library
 assets/               logo
 ```
@@ -150,14 +183,19 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 Working prototype: server, client library, CLI and desktop app implement the full loop
 (scan, install, launch, save sync with conflict handling, wishlist, webhooks, token auth).
 
+Done:
+
+- Controller / SteamOS Big Picture mode, `--play` launch screen and Steam shortcuts with grid art
+- IGDB and Steam metadata and art, with match fixing
+- Automatic save detection: server-side Ludusavi matching plus client detection for unknown games
+
 Not yet done:
 
-- IGDB / PCGamingWiki metadata fetching (covers are local files for now)
+- PCGamingWiki metadata
 - Delta (rsync-style) updates; today updates are per-file
 - Per-user accounts (tokens are shared secrets)
 - Mirroring save blobs to S3/Backblaze
 - macOS launch support is parsed from `plume.toml` but untested
-- Controller-friendly / SteamOS gaming-mode UI
 
 ## License
 

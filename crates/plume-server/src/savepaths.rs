@@ -1,4 +1,7 @@
-//! Save path resolution: `plume.toml` -> Ludusavi match -> client-detected -> none.
+//! Save path resolution per platform: `plume.toml` wins outright; otherwise the Ludusavi
+//! match and client-detected paths are merged. Clients only report detected paths when the
+//! known locations stayed empty through a real play session, so a wrong or incomplete
+//! Ludusavi entry is corrected automatically (its paths just hold no files).
 
 use std::collections::HashMap;
 
@@ -41,7 +44,13 @@ pub fn effective_set(
         let (src, t) = if !explicit.is_empty() {
             (SavePathSource::Manifest, explicit)
         } else if !lud.is_empty() {
-            (SavePathSource::Ludusavi, lud)
+            let mut merged = lud;
+            for t in det {
+                if !merged.contains(&t) {
+                    merged.push(t);
+                }
+            }
+            (SavePathSource::Ludusavi, merged)
         } else if !det.is_empty() {
             (SavePathSource::Detected, det)
         } else {

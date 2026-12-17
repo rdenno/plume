@@ -20,6 +20,9 @@ You only see a dialog in two cases:
 
 With `--yes` on the CLI, dialogs are skipped: offline means launch, a conflict aborts.
 
+You never have to tell Plume where a game keeps its saves; see
+[Finding save locations](#finding-save-locations-automatic).
+
 ## Decision table
 
 Inputs: `local_rev` (revision of the save files on disk), `last_synced_rev` (the revision this
@@ -78,9 +81,88 @@ the server back, `local != last_synced` and `remote == last_synced` is a push (r
 offline progress is uploaded. If another device pushed in the meantime, it is a conflict (row 5).
 `plume sync <id>` runs the same logic without launching.
 
+## Finding save locations (automatic)
+
+Saves are described as portable templates (`<winAppData>/Celeste/Saves`, `<xdgConfig>/StardewValley/Saves`).
+The **server** resolves the effective templates per platform (`windows`, `linux`, `macos`) and
+sends them in `GameInfo.save_paths` together with a `source`. Clients only expand the templates for
+their own OS (inside the Wine prefix for Windows builds on Linux). Priority, per platform:
+
+| # | Source (`save_paths.source`) | Where it comes from |
+| --- | --- | --- |
+| 1 | `manifest` | Explicit `windows` / `linux` / `macos` lists in the game's `plume.toml` `[saves]` (an override; never required) |
+| 2 | `ludusavi` | The server's copy of the community [Ludusavi manifest](https://github.com/mtkennerly/ludusavi-manifest) |
+| 3 | `detected` | Paths a client learned by watching the first play session (below) |
+| 4 | `none` | Nothing known yet; detection runs on the next play |
+
+`[saves] disabled = true` turns everything off for that game. `save_paths.source` is the source of
+the first platform that has templates (Windows, then Linux, then macOS).
+
+### Ludusavi on the server
+
+- The server downloads the manifest (about 18 MB, tens of thousands of games) to
+  `<data_dir>/ludusavi/manifest.yaml` at startup and refreshes it every `refresh_hours` (default
+  168) with a conditional request (`If-None-Match` / ETag), so unchanged manifests cost nothing.
+  A failed download keeps the cached copy; the cached copy is loaded immediately at startup.
+  Configure with `[ludusavi]` (`enabled`, `url`, `refresh_hours`), `--ludusavi` or
+  `PLUME_LUDUSAVI`; see [SELF_HOSTING.md](SELF_HOSTING.md#metadata-and-save-paths).
+- It is parsed on a background thread into a compact index (measured on the real manifest: about
+  0.55 s, about 50 MiB peak, 13,404 entries that have save files). Startup and scans never wait
+  for it; matches appear as soon as the index is ready and are recomputed after every refresh and
+  after a game's metadata changes. Entries without `save`-tagged files are not matches.
+- Each game is matched in this order, first hit wins:
+  1. `plume.toml` `[saves] ludusavi = "<entry name>"`
+  2. Steam app id (from `plume.toml`, fetched metadata or an earlier match), including Ludusavi's
+     `steamExtra` ids
+  3. normalized title (the `plume.toml` title, then the metadata title)
+  4. normalized directory name (slug) against Ludusavi `installDir` names and entry titles
+
+  Normalization lowercases and keeps letters and digits only. Live check: with no `plume.toml` and
+  only the folder names `celeste`, `hollow-knight`, `stardew-valley` and `hades`, the server
+  matched all four with Windows and Linux paths (for example `stardew-valley` ->
+  `<winAppData>/StardewValley/Saves` and `<xdgConfig>/StardewValley/Saves`).
+- `include_config = true` in `[saves]` also adds paths Ludusavi tags as config.
+
+The client option `ludusavi_manifest` (a local `manifest.yaml`) is only an optional offline
+fallback, consulted when neither `plume.toml`, the server nor an earlier detection knows the
+paths. Normally leave it unset.
+
+### Client detection (games Ludusavi does not know)
+
+When no templates are known for the run mode, `plume play` (and the desktop app) snapshot
+candidate folders before launch, snapshot them again after the game exits and diff them
+(`path -> size, mtime`).
+
+- **Candidates.** Proton: the prefix's `AppData/Roaming`, `AppData/Local`, `AppData/LocalLow`,
+  `Documents`, `Saved Games` (depth 6) and `ProgramData` (depth 4). Native Linux/macOS:
+  `$XDG_DATA_HOME`, `$XDG_CONFIG_HOME`, `~/Library/Application Support` (macOS) and the home
+  directory (depth 4). Native Windows: `%APPDATA%`, `%LOCALAPPDATA%`, `AppData/LocalLow`,
+  `Documents`, `Saved Games`. Always also the install directory, where files that belong to the
+  game's own manifest are ignored. Plume's own data, other launchers (`.steam`, `.var`, ...)
+  and caches under the home directory are skipped, symlinks are not followed, and a snapshot is
+  capped at 300,000 entries.
+- **Ignored.** Directories named like caches, shader caches, logs, crash dumps, temp, `Microsoft`,
+  `wine`, `proton`, `umu`, `nvidia`, `amd`, and so on; files such as `*.log`, `*.reg`, `*.tmp`,
+  `*.lock`, `*.dmp`, `user.reg`, `thumbs.db`; files larger than 256 MiB.
+- **Grouping.** Each changed file is grouped by its directory at most 2 levels below the known
+  folder (`<winAppData>/Publisher/Game`), or the file itself if it sits directly in the known
+  folder (one extra level under `~/Documents`). Nested groups collapse into their ancestor, the
+  busiest groups come first and at most 8 templates are kept. Groups become portable templates.
+- **Reporting.** The client uses the templates immediately for the post-exit upload, caches them
+  in `state.json` and sends them with `POST /games/{id}/save-paths/detected`. The server stores
+  them per game and platform (a new report replaces the previous one for that platform) and every
+  other device receives them in `save_paths` (`source: detected`). Later devices therefore skip
+  detection. If the server was unreachable the client re-reports at the next play. A cached local
+  detection is dropped once the server has its own templates for that platform.
+- If nothing plausible changed (for example the game saved nothing), nothing is reported and
+  detection runs again next time.
+
+Inspect the result with `plume paths <id>` (alias of `plume saves-paths`): source, templates and
+the folders they resolve to on this device.
+
 ## Technical details
 
-- **Save set.** The templates from `plume.toml` (`[saves]`) or the Ludusavi manifest resolve to
+- **Save set.** The effective templates from `GameInfo.save_paths` (see above) resolve to
   directories on this machine (inside the Wine prefix for Windows builds on Linux). Each directory
   is a root with an alias like `winAppData_Celeste_Saves`.
 - **Revision id.** SHA-256 over the sorted lines `entry\0size\0sha256\n`, where `entry` is

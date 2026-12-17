@@ -87,7 +87,8 @@ pub struct CompatConfig {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SaveConfig {
-    /// Title to look up in the Ludusavi manifest (defaults to the game title).
+    /// Force a specific Ludusavi entry name. Normally unnecessary: the server matches games
+    /// automatically by Steam id, title and install directory.
     pub ludusavi: Option<String>,
     /// Explicit Windows save path templates (also used under Wine/Proton).
     pub windows: Vec<String>,

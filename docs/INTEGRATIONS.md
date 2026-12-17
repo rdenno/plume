@@ -41,6 +41,7 @@ Configure receivers in the server config ([SELF_HOSTING.md](SELF_HOSTING.md)). E
 | `library.game_added` | scan finds a new game directory | `{game_id, title, version, manifest_hash}` |
 | `library.game_updated` | scan finds a changed manifest | `{game_id, title, version, manifest_hash}` |
 | `library.game_removed` | game directory disappeared | `{game_id}` |
+| `metadata.updated` | metadata and art were fetched or re-matched for a game (automatic fetch, `metadata/match`, `metadata/refresh`) | `{game_id, source, title}`: `source` is `igdb` or `steam` |
 | `save.uploaded` | a save revision was created or restored | `{game_id, revision, status}`: `revision` is the `SaveRevision`, `status` is `created` or `restored` |
 
 Envelope, headers, signature verification and retry behaviour: [API.md](API.md#webhooks).
@@ -86,8 +87,11 @@ curl -fsS -X POST -H "Authorization: Bearer $PLUME_TOKEN" "$PLUME_URL/api/v1/lib
 echo
 ```
 
-For a native Linux build replace `[launch.windows]` with `[launch.linux]`. Add `[saves]` (explicit
-paths or `ludusavi = "<title>"`) for cloud saves to work; see
+For a native Linux build replace `[launch.windows]` with `[launch.linux]`. No `[saves]` section is
+needed: the server matches the game against the Ludusavi manifest and clients detect saves for
+unknown games ([SAVE_SYNC.md](SAVE_SYNC.md#finding-save-locations-automatic)). Likewise the server
+fetches description, genres and art itself after the scan (`metadata.updated` fires when done); an
+`igdb_id` / `steam_appid` in `plume.toml` makes that match exact. See
 [SELF_HOSTING.md](SELF_HOSTING.md#plumetoml-reference).
 
 To mark an item as downloading when the download starts:

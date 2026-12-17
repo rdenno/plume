@@ -31,7 +31,7 @@ Non-2xx responses carry an `ApiError` body:
 | `code` | HTTP | Meaning |
 | --- | --- | --- |
 | `unauthorized` | 401 | Missing or invalid token |
-| `not_found` | 404 | Unknown game, revision, file, wishlist item or cover |
+| `not_found` | 404 | Unknown game, revision, file, wishlist item or art; no metadata found for a match |
 | `no_saves` | 404 | `saves/latest` for a game with no saves yet |
 | `bad_request` | 400 | Invalid body, bundle, slug, header or parameter |
 | `revision_mismatch` | 400 | `x-plume-revision` differs from the revision the server computed |
@@ -48,7 +48,12 @@ Non-2xx responses carry an `ApiError` body:
 | GET | `/games/{id}` | `GameInfo` |
 | GET | `/games/{id}/manifest` | `GameManifest` |
 | GET | `/games/{id}/files/{path}` | raw file; `Range`/`If-Range` supported |
-| GET | `/games/{id}/cover` | image, or 404 |
+| GET | `/games/{id}/cover` | image (alias of `art/cover`), or 404 |
+| GET | `/games/{id}/art/{kind}` | image for `cover`, `hero`, `logo` or `header`, or 404 |
+| POST | `/games/{id}/save-paths/detected` | 204 (client-detected save templates) |
+| GET | `/metadata/search?q=` | `MetadataCandidate[]` |
+| POST | `/games/{id}/metadata/match` | `GameInfo` (pin a metadata match) |
+| POST | `/games/{id}/metadata/refresh` | `GameInfo` (refetch metadata and art) |
 | GET | `/games/{id}/saves` | `SaveRevision[]`, newest first |
 | GET | `/games/{id}/saves/latest` | `SaveRevision`, or 404 `no_saves` |
 | GET | `/games/{id}/saves/{rev}` | bundle, `application/zstd` |
@@ -68,9 +73,21 @@ curl $PLUME/api/v1/info
 
 ### Games
 
-`GameInfo`: `id`, `title`, `version`, `total_size`, `file_count`, `manifest_hash`, `has_cover`,
-`platforms` (`windows`/`linux`/`macos`, those with a launch target), `meta` (parsed `plume.toml`),
-`latest_save` (a `SaveRevision` or null), `updated_at` (Unix seconds).
+`GameInfo`: `id`, `title`, `version`, `total_size`, `file_count`, `manifest_hash`, `has_cover`
+(same as `art.cover`), `platforms` (`windows`/`linux`/`macos`, those with a launch target), `meta`
+(parsed `plume.toml`, with empty fields filled from `metadata`), `latest_save` (a `SaveRevision` or
+null), `art`, `metadata`, `save_paths`, `updated_at` (Unix seconds).
+
+- `art`: `{cover, hero, logo, header: bool, screenshots: string[]}`. The booleans say which
+  images can be fetched from `/games/{id}/art/{kind}`; `screenshots` are remote URLs (not proxied).
+- `metadata`: null until a provider matched the game, else `{source: "igdb"|"steam"|"manual",
+  title, igdb_id, steam_appid, summary, genres[], developers[], publishers[], release_year,
+  rating (0-100), website, fetched_at}`.
+- `save_paths`: `{source: "manifest"|"ludusavi"|"detected"|"none", ludusavi_name, windows[],
+  linux[], macos[]}`: the effective Ludusavi-style templates the client should sync, decided per
+  platform (priority `plume.toml` > Ludusavi > client-detected; see
+  [SAVE_SYNC.md](SAVE_SYNC.md#finding-save-locations-automatic)). `source` is that of the first
+  platform with templates; `ludusavi_name` is set when any platform came from Ludusavi.
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/games/hello-plume
@@ -88,10 +105,71 @@ curl -H "Authorization: Bearer $TOKEN" -H "Range: bytes=1048576-" \
      -o game.bin.part -C - $PLUME/api/v1/games/big-game/files/data/game.bin
 ```
 
-### Cover
+### Art
+
+`kind` is `cover` (portrait), `hero` (wide background), `logo` (transparent) or `header`
+(landscape capsule). A file in the game's `.plume/` directory (`<kind>.png|jpg|jpeg|webp`) is
+served in preference to downloaded art. Responses carry `Cache-Control: public, max-age=86400`;
+404 `not_found` when the game has no art of that kind (or `kind` is unknown).
 
 ```sh
-curl -H "Authorization: Bearer $TOKEN" -o cover.png $PLUME/api/v1/games/celeste/cover
+curl -H "Authorization: Bearer $TOKEN" -o cover.png $PLUME/api/v1/games/celeste/art/cover
+curl -H "Authorization: Bearer $TOKEN" -o hero.jpg  "$PLUME/api/v1/games/celeste/art/hero"
+curl -H "Authorization: Bearer $TOKEN" -o cover.png $PLUME/api/v1/games/celeste/cover   # alias
+```
+
+### Metadata and art
+
+Server-side metadata (IGDB when configured, Steam otherwise or as a fallback; see
+[SELF_HOSTING.md](SELF_HOSTING.md#metadata-and-art)). These routes return 400 `bad_request`
+("online metadata is disabled") when `[metadata]` is off or has no provider.
+
+Search candidates (up to 8 per provider, IGDB first). `MetadataCandidate`: `source`, `title`,
+`igdb_id`, `steam_appid`, `release_year`, `cover_url`.
+
+```sh
+curl -G -H "Authorization: Bearer $TOKEN" --data-urlencode "q=celeste" \
+     $PLUME/api/v1/metadata/search
+# [{"source":"igdb","title":"Celeste","igdb_id":26226,"steam_appid":504230,
+#   "release_year":2018,"cover_url":"https://images.igdb.com/..."}, ...]
+```
+
+Pin the match of a game and refetch its metadata and art synchronously. Send exactly one of
+`igdb_id`, `steam_appid` or `search` (a title to search instead of the game's own; the first hit is
+taken without the automatic similarity check), otherwise 400. Returns the updated `GameInfo`, or
+404 when the game is unknown or the provider has nothing for that match. The pin survives
+rescans. Fires `metadata.updated`.
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+     -d '{"igdb_id":26226}' $PLUME/api/v1/games/celeste/metadata/match
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+     -d '{"steam_appid":504230}' $PLUME/api/v1/games/celeste/metadata/match
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+     -d '{"search":"Celeste"}' $PLUME/api/v1/games/celeste/metadata/match
+```
+
+Refetch using the stored match (or the automatic lookup if none). Returns `GameInfo`; `metadata` is
+still null if nothing was found.
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/games/celeste/metadata/refresh
+```
+
+### Detected save paths
+
+Clients report save templates they derived by diffing folders around a play session (for games
+Ludusavi does not know). The body is a `DetectedSavePaths`: `platform` (`windows` for Proton runs)
+and `templates`. A report replaces the previous one for that game and platform; an empty list
+clears it. Templates must start with `<base>`, `<home>`, `<win...>` or `<xdg...>`, must not
+contain `..`, at most 64 per request, otherwise 400. Answer: 204. They show up in
+`GameInfo.save_paths` (`source: "detected"`) unless `plume.toml` or Ludusavi already provide that
+platform.
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+     -d '{"platform":"windows","templates":["<winAppData>/Studio/Game"]}' \
+     $PLUME/api/v1/games/some-game/save-paths/detected
 ```
 
 ### Saves
@@ -204,7 +282,7 @@ retries and backoff. Make receivers idempotent.
 ```
 
 Events: `wishlist.added`, `wishlist.removed`, `wishlist.updated`, `library.game_added`,
-`library.game_updated`, `library.game_removed`, `save.uploaded`. See
+`library.game_updated`, `library.game_removed`, `save.uploaded`, `metadata.updated`. See
 [INTEGRATIONS.md](INTEGRATIONS.md) for what `data` contains per event.
 
 ### Verifying the signature

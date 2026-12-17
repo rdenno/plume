@@ -70,8 +70,51 @@ Client data layout (`dirs::data_dir()/plume/`): `games/<id>/` (installs), `prefi
   `GAMEID` (from `[compat] umu_game_id`, else `umu-<steam_appid>`, else `umu-default`),
   `PROTONPATH` (`[compat] proton`, else client `default_proton`, else `GE-Proton`) and optionally
   `STORE`. umu downloads Proton on first use.
-- Windows save paths from the Ludusavi manifest or `plume.toml` resolve inside
+- Windows save templates (from `GameInfo.save_paths`) resolve inside
   `<prefix>/drive_c/users/steamuser/...` when running under Wine/Proton.
+- On SteamOS / controller setups the desktop app runs in Big Picture mode and games can be added
+  to Steam as shortcuts that start `plume-desktop --play <id>`; see [STEAMOS.md](STEAMOS.md).
+
+## Save path resolution
+
+Clients need no per-game configuration. The server owns the knowledge of where saves live:
+
+```text
+plume.toml [saves]  ->  Ludusavi match  ->  client-detected  ->  none
+   (override)           (server index)      (first play, any device)
+```
+
+- **Ludusavi on the server** (`ludusavi.rs`, `savepaths.rs`): the community manifest is cached in
+  `<data_dir>/ludusavi/`, refreshed by ETag every `refresh_hours`, parsed on a blocking thread into
+  a compact index (title, Steam ids incl. `steamExtra`, `installDir` names) and matched per game by
+  explicit name, Steam id, normalized title, then normalized slug. Results live in a table and are
+  recomputed after a manifest refresh or a metadata change. Parsing the real manifest takes about
+  0.55 s and about 50 MiB.
+- **Detected paths** (`plume-client/src/detect.rs`): when nothing is known for a game, the client
+  snapshots candidate folders before and after the first play, derives templates and reports them
+  (`POST /games/{id}/save-paths/detected`); the server stores one set per game and platform.
+- The effective set per platform (`plume_core::api::SavePathSet`, with `source`) is merged in
+  `GameInfo.save_paths`. The client's own `ludusavi_manifest` is only an offline fallback.
+
+Rules and details: [SAVE_SYNC.md](SAVE_SYNC.md#finding-save-locations-automatic).
+
+## Metadata and art
+
+`enrich.rs` and `metadata/` run background enrichment: a de-duplicating queue with two workers,
+fed by scans and an hourly sweep (missing, failed-a-day-ago or older than `refresh_days`). Providers
+are IGDB (Twitch client credentials, optional) and the keyless Steam store; IGDB results are
+filled in from Steam. Candidate titles must pass an acceptance check (equal, at least 85% similar,
+or a lone prefix match) unless the user pinned a match (`POST /games/{id}/metadata/match`). Metadata
+rows and pins are in SQLite; images are stored in `<data_dir>/art/<game_id>/`. `GameInfo` is
+assembled in `gameinfo.rs`: `plume.toml` values win, empty fields are filled from metadata, and a
+local `.plume/<kind>.*` file beats downloaded art. Operation: [SELF_HOSTING.md](SELF_HOSTING.md#metadata-and-art).
+
+## Controller and SteamOS mode
+
+The desktop app has a controller-first **Big Picture** layout (auto-enabled on Steam Deck/SteamOS/
+gamescope) and a compact `--play <id>` launch screen used by Steam shortcuts. `plume-client`
+writes the shortcuts (`steam.rs`, binary `shortcuts.vdf` plus grid art). See
+[STEAMOS.md](STEAMOS.md).
 
 ## Save sync
 
@@ -135,7 +178,7 @@ post-exit upload fails, the game is marked `pending_upload` and handled at the n
 ## Wishlist and integrations
 
 `/api/v1/wishlist` stores desired games (`wanted`, `downloading`, `available`) with `igdb_id`,
-`steam_appid`, `platform`, `notes`. Webhooks (`wishlist.*`, `library.*`, `save.uploaded`) are POSTed
+`steam_appid`, `platform`, `notes`. Webhooks (`wishlist.*`, `library.*`, `save.uploaded`, `metadata.updated`) are POSTed
 as JSON, optionally HMAC-SHA256 signed. A scan flips `wanted`/`downloading` items to `available`
 when a new game matches by `igdb_id`, `steam_appid`, slug or normalised title. See
 [INTEGRATIONS.md](INTEGRATIONS.md).
@@ -159,5 +202,6 @@ validated against the manifest, so traversal is not possible.
 | Token auth listed under "hardening" | Implemented from the start | Cheap, and the API is meant to be exposed on a LAN. |
 | Webhooks: added/removed | Also `wishlist.updated`, `library.game_*`, `save.uploaded`; HMAC signature; 3 retries | Needed for useful integrations. |
 | `PATCH /wishlist/{id}` not listed | Implemented | Downloaders update status (`downloading`). |
-| Optional IGDB/PCGamingWiki scrape | Not implemented; local `plume.toml` and cover files | Out of scope for the prototype. |
+| Optional IGDB/PCGamingWiki scrape | Server-side IGDB (optional) and keyless Steam store metadata and art, with local `.plume/` overrides; PCGamingWiki not implemented | Zero-config library polish; see [Metadata and art](#metadata-and-art). |
+| Save paths from `plume.toml` or a client-side Ludusavi file | Server-owned Ludusavi index plus client detection; `plume.toml` `[saves]` is an override | No manual work per game or per device. |
 | S3/Backblaze mirroring | Not implemented | Back up `data_dir` instead ([SELF_HOSTING.md](SELF_HOSTING.md#backups)). |

@@ -234,10 +234,11 @@ async fn detected_paths_validation_and_precedence() {
     );
     assert_eq!(g.save_paths.linux.len(), 2);
 
-    // ludusavi wins per platform; detected fills the gaps (macos here)
+    // ludusavi and detected are merged per platform (detected corrects a wrong/incomplete
+    // Ludusavi entry); detected alone fills platforms Ludusavi lacks (macos here)
     post(
         "celeste",
-        json!({"platform": "windows", "templates": ["<base>/ignored"]}),
+        json!({"platform": "windows", "templates": ["<base>/Saves"]}),
     )
     .await
     .unwrap();
@@ -249,7 +250,10 @@ async fn detected_paths_validation_and_precedence() {
     .unwrap();
     let g = game(&s, "celeste").await;
     assert_eq!(g.save_paths.source, SavePathSource::Ludusavi);
-    assert_eq!(g.save_paths.windows, vec!["<winAppData>/Celeste/Saves"]);
+    assert_eq!(
+        g.save_paths.windows,
+        vec!["<winAppData>/Celeste/Saves", "<base>/Saves"]
+    );
     assert_eq!(g.save_paths.macos, vec!["<home>/Library/Foo"]);
 
     // empty list clears the platform

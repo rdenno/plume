@@ -542,14 +542,21 @@ impl Plume {
             let prefix = cfg.prefixes_dir.join(id);
             std::fs::create_dir_all(&prefix).map_err(|e| Error::io(&prefix, e))?;
         }
-        // No known save locations: watch the filesystem around this session (§4.2).
-        let plan = (ctx.templates.is_empty() && !meta.saves.disabled).then(|| DetectPlan {
-            roots: detect::candidate_roots(&ctx.pctx, &rec.install_dir),
-            skip: detect::skip_paths(&cfg, &ctx.pctx),
-            manifest: self
-                .inner
-                .read_state(|s| s.files.get(id).map(|f| f.keys().cloned().collect()))
-                .unwrap_or_default(),
+        // Watch the filesystem around this session (§4.2) when there are no known save
+        // locations, or when the known (non-plume.toml) ones hold nothing yet — if they are
+        // still empty after the game exits, the Ludusavi/detected guess was wrong.
+        let known_empty = !ctx.templates.is_empty()
+            && ctx.source != SavePathSource::Manifest
+            && roots_empty(&ctx.roots).await;
+        let plan = ((ctx.templates.is_empty() || known_empty) && !meta.saves.disabled).then(|| {
+            DetectPlan {
+                roots: detect::candidate_roots(&ctx.pctx, &rec.install_dir),
+                skip: detect::skip_paths(&cfg, &ctx.pctx),
+                manifest: self
+                    .inner
+                    .read_state(|s| s.files.get(id).map(|f| f.keys().cloned().collect()))
+                    .unwrap_or_default(),
+            }
         });
         let before = match &plan {
             Some(p) => {
@@ -569,8 +576,22 @@ impl Plume {
         report.exit_code = exit_code;
         report.played_secs = played_secs;
         if let (Some(plan), Some(before)) = (&plan, before) {
-            ui.on_status(id, "Detecting save locations...");
-            self.inner.detect_after(&mut ctx, plan, before).await;
+            if ctx.templates.is_empty() || roots_empty(&ctx.roots).await {
+                ui.on_status(id, "Detecting save locations...");
+                let known = std::mem::take(&mut ctx.templates);
+                self.inner.detect_after(&mut ctx, plan, before).await;
+                if ctx.templates.is_empty() {
+                    ctx.templates = known; // nothing detected: keep what we had
+                } else {
+                    // Keep the known paths too (the server merges them the same way).
+                    for t in known.into_iter().rev() {
+                        if !ctx.templates.contains(&t) {
+                            ctx.templates.insert(0, t);
+                        }
+                    }
+                    ctx.roots = resolve_roots(&ctx.pctx, &ctx.templates);
+                }
+            }
         }
         let finished = now_secs();
         self.inner.with_state(|s| {
@@ -689,4 +710,16 @@ impl Plume {
     pub fn backup_dir(&self, id: &str) -> PathBuf {
         saves::backup_dir(&self.inner.cfg(), id)
     }
+}
+
+/// True when the save roots currently contain no files.
+async fn roots_empty(roots: &[plume_core::bundle::SaveRoot]) -> bool {
+    let roots = roots.to_vec();
+    tokio::task::spawn_blocking(move || {
+        plume_core::bundle::collect_save_files(&roots)
+            .map(|f| f.is_empty())
+            .unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false)
 }
