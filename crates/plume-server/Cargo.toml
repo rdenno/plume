@@ -1,0 +1,9 @@
+[package]
+name = "plume-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+plume-core.workspace = true
+[lib]
+path = "src/lib.rs"
