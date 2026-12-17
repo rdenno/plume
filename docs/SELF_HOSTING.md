@@ -26,7 +26,7 @@ file, built-in defaults.
 | `[ludusavi] url` | n/a | n/a | upstream `manifest.yaml` on GitHub | Manifest URL (mirrors) |
 | `[ludusavi] refresh_hours` | n/a | n/a | `168` | Hours between conditional refreshes; `0` = only at startup |
 | `[discover] enabled` | `--discover <bool>` | `PLUME_DISCOVER` | `true` | Store browsing (GOG / Steam) for the Discover page |
-| `[discover] country` / `currency` / `locale` | n/a | n/a | `US` / `USD` / `en-US` | Store region, prices and language |
+| `[discover] country` / `locale` | n/a | n/a | `US` / `en-US` | Store region and language |
 | `[discover] gog` / `steam` | n/a | n/a | `true` / `true` | Enable each catalogue provider |
 | `[unpack] enabled` | n/a | n/a | `true` | Unpack archives and installers found in the library |
 | `[unpack] dir` | n/a | n/a | `<data_dir>/unpacked` | Where unpacked games are stored |
@@ -247,11 +247,14 @@ in Discover.
 Discover is a store-like page of games you do **not** own, built from keyless public endpoints:
 the GOG catalogue (`catalog.gog.com`, `api.gog.com`) and the Steam store
 (`store.steampowered.com` and its CDN). Home sections (empty ones are skipped): `spotlight`,
-`trending` (DRM-free), `new`, `deals`, `upcoming`, `top_sellers` (Steam) and genre shelves
+`trending` (DRM-free), `new`, `top_rated`, `upcoming`, `top_sellers` (Steam) and genre shelves
 (`genre_rpg`, `genre_strategy`, `tag_indie`, `genre_adventure`). Items from both stores are
 merged by normalised title; GOG data wins and marks them DRM-free. Each item is annotated per
 request as owned (`owned_game_id`) or wishlisted (`wishlist_id`), and can be added to the
 wishlist in one click. Item keys are `gog:<id>` or `steam:<id>`.
+
+Plume never shows or transmits prices: Discover is for finding and wishlisting games, and the
+store links on an item (`stores`) are for reference only.
 
 **Privacy:** all catalogue and store-page requests are made by your server; clients only talk to
 your server for them. No account, credential or personal data is sent, just catalogue queries
@@ -269,7 +272,6 @@ fail the page.
 [discover]
 enabled = true
 country = "US"       # store region
-currency = "USD"
 locale = "en-US"
 gog = true           # either provider can be switched off
 steam = true

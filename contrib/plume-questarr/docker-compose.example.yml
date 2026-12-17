@@ -1,0 +1,45 @@
+# Example: Plume + Questarr + plume-questarr bridge sharing one /games volume.
+# Build context for the bridge is the Plume repository root.
+services:
+  plume-server:
+    build: ../..
+    image: plume-server:local
+    restart: unless-stopped
+    ports: ["7878:7878"]
+    environment:
+      PLUME_TOKENS: ${PLUME_TOKENS:?set PLUME_TOKENS}
+    volumes:
+      - games:/games            # Plume needs write access only if you want it to unpack in place
+      - ./plume-data:/data
+    # Webhook to the bridge goes in Plume's config file ([[webhooks]], see README.md).
+
+  questarr:
+    image: ghcr.io/doezer/questarr:latest
+    restart: unless-stopped
+    ports: ["5000:5000"]
+    volumes:
+      - ./questarr-data:/app/data
+      - games:/games            # point Questarr's library folder at /games (or /games/<subfolder>)
+
+  plume-questarr:
+    build:
+      context: ../..
+      dockerfile: contrib/plume-questarr/Dockerfile
+    image: plume-questarr:local
+    restart: unless-stopped
+    depends_on: [plume-server, questarr]
+    ports: ["7879:7879"]        # only needed if Plume/Questarr are not on this compose network
+    environment:
+      PLUME_URL: http://plume-server:7878
+      PLUME_TOKEN: ${PLUME_TOKEN:?one of PLUME_TOKENS}
+      PLUME_WEBHOOK_SECRET: ${PLUME_WEBHOOK_SECRET:?set}
+      QUESTARR_URL: http://questarr:5000
+      QUESTARR_API_KEY: ${QUESTARR_API_KEY:?create in Questarr with library:write scope}
+      QUESTARR_WEBHOOK_SECRET: ${QUESTARR_WEBHOOK_SECRET:?set (min 16 chars)}
+      RECONCILE_MINUTES: "10"
+      SCAN_DELAYS: "30s,2m,10m"
+    volumes:
+      - ./bridge-data:/data
+
+volumes:
+  games:

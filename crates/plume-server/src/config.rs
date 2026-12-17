@@ -102,7 +102,6 @@ impl MetadataConfig {
 pub struct DiscoverConfig {
     pub enabled: bool,
     pub country: String,
-    pub currency: String,
     pub locale: String,
     pub gog: bool,
     pub steam: bool,
@@ -117,7 +116,6 @@ impl Default for DiscoverConfig {
         Self {
             enabled: true,
             country: "US".to_string(),
-            currency: "USD".to_string(),
             locale: "en-US".to_string(),
             gog: true,
             steam: true,

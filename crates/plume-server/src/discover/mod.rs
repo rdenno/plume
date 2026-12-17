@@ -99,7 +99,6 @@ pub fn merge_items(mut base: DiscoverItem, other: DiscoverItem) -> DiscoverItem 
     base.hero_url = base.hero_url.or(other.hero_url);
     base.release_date = base.release_date.or(other.release_date);
     base.release_year = base.release_year.or(other.release_year);
-    base.price = base.price.or(other.price);
     base.rating = base.rating.or(other.rating);
     base.drm_free |= other.drm_free;
     base
@@ -184,7 +183,6 @@ struct Browse {
     gog: CatalogQuery,
     q: Option<String>,
     steam_merge: bool,
-    on_sale: bool,
     cache_key: String,
 }
 
@@ -195,8 +193,6 @@ fn parse_browse(q: &BrowseQuery) -> Result<Browse, BadRequest> {
         "new" => CatalogQuery::new("desc:releaseDate", BROWSE_LIMIT).status("new-arrival"),
         "upcoming" => CatalogQuery::new("desc:trending", BROWSE_LIMIT).status("upcoming"),
         "rating" => CatalogQuery::new("desc:rating", BROWSE_LIMIT),
-        "discount" => CatalogQuery::new("desc:discount", BROWSE_LIMIT),
-        "price" => CatalogQuery::new("asc:price", BROWSE_LIMIT),
         "title" => CatalogQuery::new("asc:title", BROWSE_LIMIT),
         other => return Err(BadRequest(format!("unknown sort `{other}`"))),
     };
@@ -224,8 +220,6 @@ fn parse_browse(q: &BrowseQuery) -> Result<Browse, BadRequest> {
             _ => return Err(BadRequest(format!("unknown category kind `{kind}`"))),
         }
     }
-    let on_sale = q.on_sale.unwrap_or(false);
-    c.discounted = on_sale;
     let text = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
     if let Some(t) = text {
         if t.chars().count() > 100 {
@@ -236,12 +230,11 @@ fn parse_browse(q: &BrowseQuery) -> Result<Browse, BadRequest> {
     let drm_free_only = q.drm_free_only.unwrap_or(false);
     let steam_merge = text.is_some() && c.page == 1 && category.is_none() && !drm_free_only;
     let cache_key = format!(
-        "browse:{}|{:?}|{:?}|{:?}|{}|{}|{}|{:?}|{}",
+        "browse:{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{}",
         c.order,
         c.genre,
         c.tag,
         c.feature,
-        c.discounted,
         c.release_status.unwrap_or(""),
         c.page,
         c.query,
@@ -251,7 +244,6 @@ fn parse_browse(q: &BrowseQuery) -> Result<Browse, BadRequest> {
         q: c.query.clone(),
         gog: c,
         steam_merge,
-        on_sale,
         cache_key,
     })
 }
@@ -401,13 +393,13 @@ async fn build_home(
 ) -> anyhow::Result<Fetched<DiscoverHome>> {
     use futures::join;
     let l = HOME_LIMIT;
-    let (trending, new, deals, upcoming, rpg, strategy, indie, adventure, cats, featured) = join!(
+    let (trending, new, top_rated, upcoming, rpg, strategy, indie, adventure, cats, featured) = join!(
         catalog(&gog, CatalogQuery::new("desc:trending", l)),
         catalog(
             &gog,
             CatalogQuery::new("desc:releaseDate", l).status("new-arrival")
         ),
-        catalog(&gog, CatalogQuery::new("desc:trending", l).discounted()),
+        catalog(&gog, CatalogQuery::new("desc:rating", l)),
         catalog(
             &gog,
             CatalogQuery::new("desc:trending", l).status("upcoming")
@@ -441,7 +433,11 @@ async fn build_home(
     };
     let trending = page(trending, "GOG trending");
     let new = page(new, "GOG new");
-    let deals = page(deals, "GOG deals");
+    // GOG's rating order lets unrated new releases slip in; keep only rated games.
+    let top_rated: Vec<DiscoverItem> = page(top_rated, "GOG top rated")
+        .into_iter()
+        .filter(|i| i.rating.is_some_and(|r| r > 0.0))
+        .collect();
     let upcoming = page(upcoming, "GOG upcoming");
     let shelves = [
         (
@@ -472,18 +468,13 @@ async fn build_home(
     }
 
     let mut linker = Linker::default();
-    for list in [&trending, &new, &deals, &upcoming] {
+    for list in [&trending, &new, &top_rated, &upcoming] {
         linker.learn(list);
     }
     for s in &shelves {
         linker.learn(&s.3);
     }
-    for list in [
-        &st.top_sellers,
-        &st.new_releases,
-        &st.coming_soon,
-        &st.specials,
-    ] {
+    for list in [&st.top_sellers, &st.new_releases, &st.coming_soon] {
         linker.learn(list);
     }
 
@@ -504,10 +495,9 @@ async fn build_home(
             });
         }
     };
-    let bq = |sort: &str, category: Option<&str>, on_sale: Option<bool>| BrowseQuery {
+    let bq = |sort: &str, category: Option<&str>| BrowseQuery {
         sort: Some(sort.into()),
         category: category.map(Into::into),
-        on_sale,
         ..BrowseQuery::default()
     };
 
@@ -533,28 +523,28 @@ async fn build_home(
         "Trending DRM-free",
         SectionLayout::Shelf,
         linker.combine(trending, vec![], n),
-        Some(bq("trending", None, None)),
+        Some(bq("trending", None)),
     );
     push(
         "new",
         "New releases",
         SectionLayout::Capsules,
         linker.combine(new, st.new_releases.clone(), n),
-        Some(bq("new", None, None)),
+        Some(bq("new", None)),
     );
     push(
-        "deals",
-        "Deals",
+        "top_rated",
+        "Top rated",
         SectionLayout::Capsules,
-        linker.combine(deals, st.specials.clone(), n),
-        Some(bq("trending", None, Some(true))),
+        linker.combine(top_rated, vec![], n),
+        Some(bq("rating", None)),
     );
     push(
         "upcoming",
         "Coming soon",
         SectionLayout::Shelf,
         linker.combine(upcoming, st.coming_soon.clone(), n),
-        Some(bq("upcoming", None, None)),
+        Some(bq("upcoming", None)),
     );
     push(
         "top_sellers",
@@ -569,7 +559,7 @@ async fn build_home(
             title,
             SectionLayout::Shelf,
             linker.combine(items, vec![], n),
-            Some(bq("trending", Some(cat), None)),
+            Some(bq("trending", Some(cat))),
         );
     }
 
@@ -648,10 +638,7 @@ async fn build_browse(
         None => (Vec::new(), None, None),
     };
     match sp {
-        Some(Ok(mut extra)) => {
-            if b.on_sale {
-                extra.retain(|i| i.price.as_ref().is_some_and(|p| p.discount_percent > 0));
-            }
+        Some(Ok(extra)) => {
             let mut linker = Linker::default();
             linker.learn(&items);
             linker.learn(&extra);
@@ -732,7 +719,6 @@ async fn build_gog_detail(
                 release_date: d.release_date.clone(),
                 coming_soon: false,
                 genres: d.genres.iter().map(|g| g.0.clone()).collect(),
-                price: None,
                 rating: None,
                 drm_free: true,
                 platforms: vec![],

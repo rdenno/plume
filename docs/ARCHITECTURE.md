@@ -144,7 +144,7 @@ revalidate, single-flight fetches and a failure cooldown, so a provider outage d
 instead of breaking it. GOG and Steam items are merged by normalised title; `annotate.rs` adds
 `owned_game_id` / `wishlist_id` per request from the library (including GOG/Steam ids learned by
 launch detection) and the wishlist. `POST /discover/items/{key}/wishlist` turns an item into a
-wishlist row. Only the server talks to the stores' APIs. Config `[discover]`; routes in
+wishlist row. Only the server talks to the stores' APIs. Prices are never parsed or exposed; store links are reference only. Config `[discover]`; routes in
 [API.md](API.md#discover).
 
 ## Controller and SteamOS mode

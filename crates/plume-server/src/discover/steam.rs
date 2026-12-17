@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Context;
-use plume_core::api::{DiscoverItem, Price, StoreLink, VideoLink};
+use plume_core::api::{DiscoverItem, StoreLink, VideoLink};
 use serde_json::Value;
 
 use crate::config::DiscoverConfig;
@@ -21,7 +21,6 @@ pub struct Featured {
     pub top_sellers: Vec<DiscoverItem>,
     pub new_releases: Vec<DiscoverItem>,
     pub coming_soon: Vec<DiscoverItem>,
-    pub specials: Vec<DiscoverItem>,
 }
 
 #[derive(Debug, Clone)]
@@ -48,25 +47,6 @@ pub struct Steam {
 
 fn s(v: &Value) -> Option<String> {
     v.as_str().map(str::to_string).filter(|x| !x.is_empty())
-}
-
-pub fn currency_symbol(code: &str) -> Option<&'static str> {
-    Some(match code {
-        "USD" => "$",
-        "EUR" => "€",
-        "GBP" => "£",
-        "JPY" => "¥",
-        _ => return None,
-    })
-}
-
-/// `1999`, `USD` -> `$19.99`.
-pub fn format_money(cents: u64, currency: &str) -> String {
-    let amount = format!("{}.{:02}", cents / 100, cents % 100);
-    match currency_symbol(currency) {
-        Some(sym) => format!("{sym}{amount}"),
-        None => format!("{amount} {currency}"),
-    }
 }
 
 /// Hardware, soundtracks and similar are not games.
@@ -196,7 +176,6 @@ impl Steam {
             release_year: None,
             coming_soon: false,
             genres: vec![],
-            price: None,
             rating: None,
             drm_free: false,
             platforms: vec![],
@@ -251,20 +230,6 @@ impl Steam {
             }
         }
         item.platforms = platforms;
-        let currency = s(&v["currency"]).unwrap_or_else(|| "USD".into());
-        let fin = v["final_price"].as_u64().unwrap_or(0);
-        let orig = v["original_price"].as_u64();
-        let discount = v["discount_percent"].as_u64().unwrap_or(0).min(100) as u8;
-        if !coming_soon && (fin > 0 || orig.is_some()) {
-            item.price = Some(Price {
-                final_formatted: format_money(fin, &currency),
-                base_formatted: (discount > 0)
-                    .then(|| format_money(orig.unwrap_or(fin), &currency)),
-                discount_percent: discount,
-                currency: Some(currency),
-                is_free: fin == 0,
-            });
-        }
         Some(item)
     }
 
@@ -288,10 +253,9 @@ impl Steam {
             top_sellers: list("top_sellers", false),
             new_releases: list("new_releases", false),
             coming_soon: list("coming_soon", true),
-            specials: list("specials", false),
         };
         anyhow::ensure!(
-            v["top_sellers"].is_object() || v["specials"].is_object(),
+            v["top_sellers"].is_object() || v["new_releases"].is_object(),
             "unexpected featuredcategories response"
         );
         Ok(f)
@@ -323,22 +287,6 @@ impl Steam {
                 }
             }
             item.rating = s(&i["metascore"]).and_then(|m| m.parse().ok());
-            let currency = s(&i["price"]["currency"]).unwrap_or_else(|| "USD".into());
-            if let Some(fin) = i["price"]["final"].as_u64() {
-                let init = i["price"]["initial"].as_u64().unwrap_or(fin);
-                let discount = if init > fin {
-                    (((init - fin) * 100 + init / 2) / init.max(1)).min(100) as u8
-                } else {
-                    0
-                };
-                item.price = Some(Price {
-                    final_formatted: format_money(fin, &currency),
-                    base_formatted: (discount > 0).then(|| format_money(init, &currency)),
-                    discount_percent: discount,
-                    currency: Some(currency),
-                    is_free: fin == 0,
-                });
-            }
             out.push(item);
             if out.len() >= limit {
                 break;
@@ -376,36 +324,6 @@ impl Steam {
             if d["platforms"][flag].as_bool() == Some(true) {
                 item.platforms.push(name.to_string());
             }
-        }
-        let po = &d["price_overview"];
-        if let Some(fin) = po["final"].as_u64() {
-            let discount = po["discount_percent"].as_u64().unwrap_or(0).min(100) as u8;
-            item.price = Some(Price {
-                final_formatted: s(&po["final_formatted"])
-                    .unwrap_or_else(|| format_money(fin, po["currency"].as_str().unwrap_or("USD"))),
-                base_formatted: (discount > 0)
-                    .then(|| s(&po["initial_formatted"]))
-                    .flatten()
-                    .or_else(|| {
-                        (discount > 0).then(|| {
-                            format_money(
-                                po["initial"].as_u64().unwrap_or(fin),
-                                po["currency"].as_str().unwrap_or("USD"),
-                            )
-                        })
-                    }),
-                discount_percent: discount,
-                currency: s(&po["currency"]),
-                is_free: fin == 0,
-            });
-        } else if d["is_free"].as_bool() == Some(true) {
-            item.price = Some(Price {
-                final_formatted: "Free".into(),
-                base_formatted: None,
-                discount_percent: 0,
-                currency: None,
-                is_free: true,
-            });
         }
         let page = Self::store_url(id);
         Ok(Some(SteamDetail {
@@ -452,9 +370,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn money_and_dates() {
-        assert_eq!(format_money(1999, "USD"), "$19.99");
-        assert_eq!(format_money(5, "CHF"), "0.05 CHF");
+    fn dates_and_noise() {
         assert_eq!(parse_date("Jan 25, 2018").as_deref(), Some("2018-01-25"));
         assert_eq!(parse_date("25 Dec, 2026").as_deref(), Some("2026-12-25"));
         assert_eq!(parse_date("Coming soon"), None);

@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use anyhow::Context;
-use plume_core::api::{DiscoverCategory, DiscoverItem, Price, StoreLink, VideoLink};
+use plume_core::api::{DiscoverCategory, DiscoverItem, StoreLink, VideoLink};
 use serde_json::Value;
 
 use crate::config::DiscoverConfig;
@@ -21,7 +21,7 @@ pub const FMT_COVER: &str = "glx_vertical_cover";
 pub const FMT_CAPSULE: &str = "product_card_v2_mobile_slider_639";
 pub const FMT_SCREENSHOT: &str = "ggvgl_2x";
 
-/// Parameters of one catalog request (before locale/currency are added).
+/// Parameters of one catalog request (before locale is added).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CatalogQuery {
     /// e.g. `desc:trending`
@@ -29,7 +29,6 @@ pub struct CatalogQuery {
     pub genre: Option<String>,
     pub tag: Option<String>,
     pub feature: Option<String>,
-    pub discounted: bool,
     /// `upcoming` | `new-arrival`
     pub release_status: Option<&'static str>,
     pub query: Option<String>,
@@ -54,10 +53,6 @@ impl CatalogQuery {
         self.tag = Some(t.to_string());
         self
     }
-    pub fn discounted(mut self) -> Self {
-        self.discounted = true;
-        self
-    }
     pub fn status(mut self, s: &'static str) -> Self {
         self.release_status = Some(s);
         self
@@ -71,7 +66,7 @@ impl CatalogQuery {
             ("order".to_string(), self.order.clone()),
             ("productType".to_string(), "in:game,pack".to_string()),
             ("countryCode".to_string(), cfg.country.clone()),
-            ("currencyCode".to_string(), cfg.currency.clone()),
+            ("currencyCode".to_string(), "USD".to_string()),
             ("locale".to_string(), cfg.locale.clone()),
         ];
         if let Some(g) = &self.genre {
@@ -82,9 +77,6 @@ impl CatalogQuery {
         }
         if let Some(f) = &self.feature {
             p.push(("features".into(), format!("in:{f}")));
-        }
-        if self.discounted {
-            p.push(("discounted".into(), "eq:true".into()));
         }
         if let Some(s) = self.release_status {
             p.push(("releaseStatuses".into(), format!("in:{s}")));
@@ -170,26 +162,6 @@ pub fn iso_date(d: &str) -> Option<String> {
     }
 }
 
-fn parse_price(p: &Value) -> Option<Price> {
-    let fin = s(&p["final"])?;
-    let discount = s(&p["discount"])
-        .map(|d| {
-            d.trim_matches(|c: char| !c.is_ascii_digit())
-                .parse::<u8>()
-                .unwrap_or(0)
-        })
-        .unwrap_or(0);
-    let amount = p["finalMoney"]["amount"].as_str().unwrap_or("");
-    let is_free = !amount.is_empty() && amount.parse::<f64>().is_ok_and(|a| a == 0.0);
-    Some(Price {
-        base_formatted: if discount > 0 { s(&p["base"]) } else { None },
-        final_formatted: fin,
-        discount_percent: discount,
-        currency: s(&p["finalMoney"]["currency"]),
-        is_free,
-    })
-}
-
 impl Gog {
     pub fn new(http: reqwest::Client, cfg: DiscoverConfig) -> Self {
         Self {
@@ -254,7 +226,6 @@ impl Gog {
             release_date: release,
             coming_soon: p["productState"].as_str() == Some("coming-soon"),
             genres,
-            price: parse_price(&p["price"]),
             rating,
             drm_free: true,
             platforms,
@@ -421,7 +392,7 @@ impl Gog {
         Ok(parse_v1(id, &v))
     }
 
-    /// Find one product in the catalog by title (to get price etc. for the detail page).
+    /// Find one product in the catalog by title (to get art/rating etc. for the detail page).
     pub async fn find_by_title(
         &self,
         id: u64,

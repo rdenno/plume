@@ -35,7 +35,7 @@ pub use plume_core::api::{
     BrowsePage, BrowseQuery, DetectedSavePaths, DiscoverCategory, DiscoverDetail, DiscoverHome,
     DiscoverItem, DiscoverSection, GameArt, GameInfo, GameMetadata, GameSource, LaunchCandidate,
     LaunchPin, LaunchSource, LaunchSources, MetadataCandidate, MetadataMatchRequest,
-    MetadataSource, NewWishlistItem, Price, SavePathSet, SavePathSource, SaveRevision, ScanReport,
+    MetadataSource, NewWishlistItem, SavePathSet, SavePathSource, SaveRevision, ScanReport,
     SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus, VideoLink, WishlistItem,
     ART_KINDS,
 };

@@ -383,9 +383,6 @@ pub(crate) fn browse_params(q: &BrowseQuery) -> Vec<(&'static str, String)> {
     if let Some(b) = q.drm_free_only {
         v.push(("drm_free_only", b.to_string()));
     }
-    if let Some(b) = q.on_sale {
-        v.push(("on_sale", b.to_string()));
-    }
     v
 }
 
@@ -526,7 +523,6 @@ mod tests {
             q: Some("a&b".into()),
             page: Some(2),
             drm_free_only: Some(true),
-            on_sale: None,
         };
         let p = browse_params(&q);
         assert_eq!(

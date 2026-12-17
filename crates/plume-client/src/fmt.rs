@@ -51,18 +51,6 @@ pub fn format_timestamp(ts: i64) -> String {
         .unwrap_or_else(|| ts.to_string())
 }
 
-/// Price column text: `$19.99`, `-50% $9.99`, `Free` or `-`.
-pub fn price_label(p: Option<&plume_core::api::Price>) -> String {
-    match p {
-        None => "-".into(),
-        Some(p) if p.is_free => "Free".into(),
-        Some(p) if p.discount_percent > 0 => {
-            format!("-{}% {}", p.discount_percent, p.final_formatted)
-        }
-        Some(p) => p.final_formatted.clone(),
-    }
-}
-
 /// Marks column text: `D` DRM-free, `O` owned, `W` wishlisted (space separated).
 pub fn item_marks(i: &plume_core::api::DiscoverItem) -> String {
     let mut m = Vec::new();
@@ -85,22 +73,6 @@ pub fn item_marks(i: &plume_core::api::DiscoverItem) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn price_and_marks() {
-        use plume_core::api::Price;
-        let mk = |d: u8, free: bool| Price {
-            final_formatted: "$9.99".into(),
-            base_formatted: Some("$19.99".into()),
-            discount_percent: d,
-            currency: None,
-            is_free: free,
-        };
-        assert_eq!(price_label(None), "-");
-        assert_eq!(price_label(Some(&mk(0, false))), "$9.99");
-        assert_eq!(price_label(Some(&mk(50, false))), "-50% $9.99");
-        assert_eq!(price_label(Some(&mk(0, true))), "Free");
-    }
 
     #[test]
     fn bytes() {

@@ -1,0 +1,220 @@
+//! Configuration: flags / environment, optionally backed by a TOML file.
+//! Precedence: flag > environment > TOML file > default.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::{bail, Context};
+use clap::Parser;
+use serde::Deserialize;
+
+#[derive(Debug, Parser, Default)]
+#[command(
+    name = "plume-questarr",
+    version,
+    about = "Bridge between Plume and Questarr"
+)]
+pub struct Args {
+    /// Optional TOML config file (same keys as the long flags, with underscores).
+    #[arg(long, env = "BRIDGE_CONFIG")]
+    pub config: Option<PathBuf>,
+    #[arg(long, env = "PLUME_URL")]
+    pub plume_url: Option<String>,
+    #[arg(long, env = "PLUME_TOKEN", hide_env_values = true)]
+    pub plume_token: Option<String>,
+    #[arg(long, env = "PLUME_WEBHOOK_SECRET", hide_env_values = true)]
+    pub plume_webhook_secret: Option<String>,
+    #[arg(long, env = "QUESTARR_URL")]
+    pub questarr_url: Option<String>,
+    #[arg(long, env = "QUESTARR_API_KEY", hide_env_values = true)]
+    pub questarr_api_key: Option<String>,
+    #[arg(long, env = "QUESTARR_WEBHOOK_SECRET", hide_env_values = true)]
+    pub questarr_webhook_secret: Option<String>,
+    #[arg(long, env = "BRIDGE_BIND")]
+    pub bridge_bind: Option<String>,
+    #[arg(long, env = "BRIDGE_STATE")]
+    pub bridge_state: Option<PathBuf>,
+    /// Minutes between reconciles (0 disables the periodic reconcile).
+    #[arg(long, env = "RECONCILE_MINUTES")]
+    pub reconcile_minutes: Option<u64>,
+    /// Library scan delays after a completed download, e.g. "30s,2m,10m".
+    #[arg(long, env = "SCAN_DELAYS")]
+    pub scan_delays: Option<String>,
+    /// Write "Sent to Questarr" notes on Plume wishlist items (default true).
+    #[arg(long, env = "ANNOTATE_NOTES")]
+    pub annotate_notes: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FileConfig {
+    pub plume_url: Option<String>,
+    pub plume_token: Option<String>,
+    pub plume_webhook_secret: Option<String>,
+    pub questarr_url: Option<String>,
+    pub questarr_api_key: Option<String>,
+    pub questarr_webhook_secret: Option<String>,
+    pub bridge_bind: Option<String>,
+    pub bridge_state: Option<PathBuf>,
+    pub reconcile_minutes: Option<u64>,
+    pub scan_delays: Option<String>,
+    pub annotate_notes: Option<bool>,
+}
+
+#[derive(Clone)]
+pub struct Config {
+    pub plume_url: String,
+    pub plume_token: Option<String>,
+    pub plume_webhook_secret: Option<String>,
+    pub questarr_url: String,
+    pub questarr_api_key: String,
+    pub questarr_webhook_secret: Option<String>,
+    pub bind: String,
+    pub state_path: PathBuf,
+    pub reconcile_interval: Option<Duration>,
+    pub scan_delays: Vec<Duration>,
+    pub annotate_notes: bool,
+}
+
+// Secrets must never reach logs, even through `{:?}`.
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("plume_url", &self.plume_url)
+            .field("questarr_url", &self.questarr_url)
+            .field("bind", &self.bind)
+            .field("state_path", &self.state_path)
+            .field("reconcile_interval", &self.reconcile_interval)
+            .field("scan_delays", &self.scan_delays)
+            .field("annotate_notes", &self.annotate_notes)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Parse "30s,2m,10m" (units: ms, s, m, h; bare numbers are seconds).
+pub fn parse_delays(s: &str) -> anyhow::Result<Vec<Duration>> {
+    let mut out = Vec::new();
+    for part in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        out.push(parse_duration(part)?);
+    }
+    Ok(out)
+}
+
+fn parse_duration(p: &str) -> anyhow::Result<Duration> {
+    let (num, mul_ms): (&str, u64) = if let Some(n) = p.strip_suffix("ms") {
+        (n, 1)
+    } else if let Some(n) = p.strip_suffix('s') {
+        (n, 1000)
+    } else if let Some(n) = p.strip_suffix('m') {
+        (n, 60_000)
+    } else if let Some(n) = p.strip_suffix('h') {
+        (n, 3_600_000)
+    } else {
+        (p, 1000)
+    };
+    let n: u64 = num
+        .trim()
+        .parse()
+        .with_context(|| format!("invalid duration {p:?}"))?;
+    Ok(Duration::from_millis(n.saturating_mul(mul_ms)))
+}
+
+fn non_empty(s: Option<String>) -> Option<String> {
+    s.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+impl Config {
+    pub fn resolve(args: Args) -> anyhow::Result<Self> {
+        let file = match &args.config {
+            Some(p) => {
+                let text = std::fs::read_to_string(p)
+                    .with_context(|| format!("reading {}", p.display()))?;
+                toml::from_str::<FileConfig>(&text)
+                    .with_context(|| format!("parsing {}", p.display()))?
+            }
+            None => FileConfig::default(),
+        };
+        let plume_url = non_empty(args.plume_url.or(file.plume_url));
+        let questarr_url = non_empty(args.questarr_url.or(file.questarr_url));
+        let questarr_api_key = non_empty(args.questarr_api_key.or(file.questarr_api_key));
+        let (Some(plume_url), Some(questarr_url), Some(questarr_api_key)) =
+            (plume_url, questarr_url, questarr_api_key)
+        else {
+            bail!("PLUME_URL, QUESTARR_URL and QUESTARR_API_KEY are required");
+        };
+        let minutes = args
+            .reconcile_minutes
+            .or(file.reconcile_minutes)
+            .unwrap_or(10);
+        let delays = args
+            .scan_delays
+            .or(file.scan_delays)
+            .unwrap_or_else(|| "30s,2m,10m".into());
+        Ok(Config {
+            plume_url,
+            plume_token: non_empty(args.plume_token.or(file.plume_token)),
+            plume_webhook_secret: non_empty(
+                args.plume_webhook_secret.or(file.plume_webhook_secret),
+            ),
+            questarr_url,
+            questarr_api_key,
+            questarr_webhook_secret: non_empty(
+                args.questarr_webhook_secret
+                    .or(file.questarr_webhook_secret),
+            ),
+            bind: non_empty(args.bridge_bind.or(file.bridge_bind))
+                .unwrap_or_else(|| "0.0.0.0:7879".into()),
+            state_path: args
+                .bridge_state
+                .or(file.bridge_state)
+                .unwrap_or_else(|| PathBuf::from("./plume-questarr-state.json")),
+            reconcile_interval: (minutes > 0).then(|| Duration::from_secs(minutes * 60)),
+            scan_delays: parse_delays(&delays)?,
+            annotate_notes: args.annotate_notes.or(file.annotate_notes).unwrap_or(true),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delays() {
+        assert_eq!(
+            parse_delays("30s, 2m,10m").unwrap(),
+            vec![
+                Duration::from_secs(30),
+                Duration::from_secs(120),
+                Duration::from_secs(600)
+            ]
+        );
+        assert_eq!(
+            parse_delays("50ms").unwrap(),
+            vec![Duration::from_millis(50)]
+        );
+        assert_eq!(parse_delays("5").unwrap(), vec![Duration::from_secs(5)]);
+        assert!(parse_delays("soon").is_err());
+        assert!(parse_delays("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn resolve_defaults_and_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("c.toml");
+        std::fs::write(&p, "plume_url='http://p'\nquestarr_url='http://q'\nquestarr_api_key='k'\nreconcile_minutes=0\n").unwrap();
+        let c = Config::resolve(Args {
+            config: Some(p),
+            scan_delays: Some("1s".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(c.plume_url, "http://p");
+        assert!(c.reconcile_interval.is_none());
+        assert_eq!(c.scan_delays, vec![Duration::from_secs(1)]);
+        assert_eq!(c.bind, "0.0.0.0:7879");
+        assert!(c.annotate_notes);
+        assert!(!format!("{c:?}").contains("api_key"));
+        assert!(Config::resolve(Args::default()).is_err());
+    }
+}

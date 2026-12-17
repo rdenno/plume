@@ -75,8 +75,6 @@ async fn catalog(State(m): M, Query(q): Query<HashMap<String, String>>) -> Respo
         "gog_catalog_upcoming.json"
     } else if has("releaseStatuses", "in:new-arrival") {
         "gog_catalog_new.json"
-    } else if has("discounted", "eq:true") {
-        "gog_catalog_deals.json"
     } else if has("genres", "in:rpg") {
         "gog_catalog_rpg.json"
     } else {
@@ -238,7 +236,7 @@ async fn home_sections_order_and_dedup() {
             "spotlight",
             "trending",
             "new",
-            "deals",
+            "top_rated",
             "upcoming",
             "top_sellers",
             "genre_rpg",
@@ -251,7 +249,7 @@ async fn home_sections_order_and_dedup() {
     assert_eq!(section(&h, "spotlight").layout, SectionLayout::Hero);
     assert_eq!(section(&h, "trending").layout, SectionLayout::Shelf);
     assert_eq!(section(&h, "new").layout, SectionLayout::Capsules);
-    assert_eq!(section(&h, "deals").layout, SectionLayout::Capsules);
+    assert_eq!(section(&h, "top_rated").layout, SectionLayout::Capsules);
     assert_eq!(
         section(&h, "genre_rpg")
             .browse
@@ -262,8 +260,13 @@ async fn home_sections_order_and_dedup() {
         Some("genre:rpg")
     );
     assert_eq!(
-        section(&h, "deals").browse.as_ref().unwrap().on_sale,
-        Some(true)
+        section(&h, "top_rated")
+            .browse
+            .as_ref()
+            .unwrap()
+            .sort
+            .as_deref(),
+        Some("rating")
     );
     assert!(section(&h, "top_sellers").browse.is_none());
 
@@ -313,12 +316,6 @@ async fn home_sections_order_and_dedup() {
         bg3.stores.iter().any(|l| l.store == "gog")
             && bg3.stores.iter().any(|l| l.store == "steam")
     );
-    assert_eq!(bg3.price.as_ref().unwrap().final_formatted, "$38.99");
-    assert_eq!(bg3.price.as_ref().unwrap().discount_percent, 35);
-    assert_eq!(
-        bg3.price.as_ref().unwrap().base_formatted.as_deref(),
-        Some("$59.99")
-    );
     assert_eq!(bg3.release_date.as_deref(), Some("2023-08-03"));
     assert_eq!(bg3.release_year, Some(2023));
     assert_eq!(bg3.rating, Some(92.0));
@@ -353,7 +350,6 @@ async fn home_sections_order_and_dedup() {
         .as_deref()
         .unwrap()
         .ends_with("library_hero.jpg"));
-    assert_eq!(er.price.as_ref().unwrap().final_formatted, "$38.99");
     assert_eq!(
         top.items
             .iter()
@@ -363,10 +359,10 @@ async fn home_sections_order_and_dedup() {
     );
     assert_eq!(find(&top.items, "Baldur's Gate 3").key, "gog:1456460669");
 
-    // deals: one BG3, GOG price wins
-    let deals = section(&h, "deals");
+    // top rated: one BG3 (de-duplicated)
+    let top_rated = section(&h, "top_rated");
     assert_eq!(
-        deals
+        top_rated
             .items
             .iter()
             .filter(|i| i.title == "Baldur's Gate 3")
@@ -374,10 +370,10 @@ async fn home_sections_order_and_dedup() {
         1
     );
 
-    // upcoming: GOG coming-soon items (no price) plus Steam coming soon
+    // upcoming: GOG coming-soon items plus Steam coming soon
     let up = section(&h, "upcoming");
     let mr = find(&up.items, "MR. RECORDS");
-    assert!(mr.coming_soon && mr.price.is_none());
+    assert!(mr.coming_soon);
     assert!(up
         .items
         .iter()
@@ -455,7 +451,7 @@ async fn browse_params_map_to_gog_query() {
     let (s, m, _) = start(|_| {}).await;
     let page: BrowsePage = get_json(
         &s,
-        "/discover/browse?category=genre:rpg&sort=new&on_sale=true&page=2&drm_free_only=true",
+        "/discover/browse?category=genre:rpg&sort=new&page=2&drm_free_only=true",
     )
     .await;
     assert_eq!(page.page, 2);
@@ -467,7 +463,6 @@ async fn browse_params_map_to_gog_query() {
         ("order", "desc:releaseDate"),
         ("releaseStatuses", "in:new-arrival"),
         ("genres", "in:rpg"),
-        ("discounted", "eq:true"),
         ("page", "2"),
         ("limit", "48"),
         ("productType", "in:game,pack"),
@@ -480,7 +475,7 @@ async fn browse_params_map_to_gog_query() {
     }
     assert!(!q.contains_key("query") && !q.contains_key("tags"));
 
-    let cases: [(&str, &[(&str, &str)]); 7] = [
+    let cases: [(&str, &[(&str, &str)]); 5] = [
         (
             "sort=upcoming",
             &[
@@ -489,8 +484,6 @@ async fn browse_params_map_to_gog_query() {
             ],
         ),
         ("sort=rating", &[("order", "desc:rating")]),
-        ("sort=discount", &[("order", "desc:discount")]),
-        ("sort=price", &[("order", "asc:price")]),
         (
             "sort=title&category=tag:story-rich",
             &[("order", "asc:title"), ("tags", "in:story-rich")],
@@ -514,6 +507,8 @@ async fn browse_params_map_to_gog_query() {
 
     for bad in [
         "sort=sideways",
+        "sort=discount",
+        "sort=price",
         "category=genre:a%20b",
         "category=color:red",
     ] {
@@ -561,7 +556,6 @@ async fn browse_search_merges_steam() {
         ("steam:70", "Half-Life")
     );
     assert!(!last.drm_free);
-    assert_eq!(last.price.as_ref().unwrap().discount_percent, 50);
     assert_eq!(last.platforms, ["windows", "linux"]);
     assert_eq!(last.rating, Some(96.0));
     assert_eq!(
@@ -633,11 +627,6 @@ async fn detail_converts_html_and_collects_media() {
     let (s, _m, _) = start(|_| {}).await;
     let d: DiscoverDetail = get_json(&s, "/discover/items/gog:1456460669").await;
     assert_eq!(d.item.title, "Baldur's Gate 3");
-    assert_eq!(
-        d.item.price.as_ref().unwrap().final_formatted,
-        "$38.99",
-        "price from the catalog"
-    );
     let text = d.description.as_deref().unwrap();
     assert!(
         !text.contains('<') && !text.contains('>'),
@@ -673,8 +662,6 @@ async fn detail_converts_html_and_collects_media() {
     let d: DiscoverDetail = get_json(&s, "/discover/items/steam:504230").await;
     assert_eq!(d.item.title, "Celeste");
     assert_eq!(d.item.release_date.as_deref(), Some("2018-01-25"));
-    assert_eq!(d.item.price.as_ref().unwrap().final_formatted, "$4.99");
-    assert_eq!(d.item.price.as_ref().unwrap().discount_percent, 75);
     assert_eq!(d.item.genres, ["Action", "Adventure", "Indie"]);
     assert!(d.developers.contains(&"Maddy Makes Games Inc.".to_string()));
     assert!(d.features.contains(&"Single-player".to_string()));
@@ -839,10 +826,7 @@ async fn one_provider_failing_still_yields_a_page() {
     let h: DiscoverHome = get_json(&s, "/discover").await;
     assert_eq!(h.providers, ["steam"]);
     let ids: Vec<&str> = h.sections.iter().map(|s| s.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        ["spotlight", "new", "deals", "upcoming", "top_sellers"]
-    );
+    assert_eq!(ids, ["spotlight", "new", "upcoming", "top_sellers"]);
     assert!(h
         .sections
         .iter()

@@ -112,6 +112,13 @@ curl -X PATCH -H "Authorization: Bearer $PLUME_TOKEN" -H 'content-type: applicat
      -d '{"status":"downloading"}' "$PLUME_URL/api/v1/wishlist/$ITEM_ID"
 ```
 
+## Ready-made Questarr bridge
+
+[`contrib/plume-questarr`](../contrib/plume-questarr/README.md) is an optional, separate program
+that sends `wanted` wishlist items to Questarr and, on Questarr's `download.completed` /
+`download.failed` webhooks, updates wishlist items and triggers library scans. Neither project
+depends on the other. Removals are not mirrored (Questarr's import never deletes).
+
 ## Minimal webhook receiver
 
 Python, standard library only. It verifies the signature and starts a search for newly wishlisted

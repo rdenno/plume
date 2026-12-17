@@ -9,9 +9,7 @@ use async_trait::async_trait;
 use clap::{Parser, Subcommand};
 use dialoguer::{Confirm, Select};
 use indicatif::{ProgressBar, ProgressStyle};
-use plume_client::fmt::{
-    format_timestamp, human_bytes, human_duration, item_marks, price_label, relative_time,
-};
+use plume_client::fmt::{format_timestamp, human_bytes, human_duration, item_marks, relative_time};
 use plume_client::{
     default_launcher, BrowseQuery, Config, ConflictChoice, ConflictInfo, DiscoverItem, Error,
     FixedUi, GameInfo, GameView, InstallPhase, InstallProgress, LaunchPin, LaunchSource,
@@ -101,9 +99,9 @@ enum Cmd {
     },
     /// Ask the server to rescan its library.
     Scan,
-    /// Browse the store: games you don't own, deals, new releases; add to the wishlist.
+    /// Browse the store: games you don't own, new releases, top rated; add to the wishlist.
     Discover {
-        /// Show only this section of the front page (e.g. `trending`, `deals`).
+        /// Show only this section of the front page (e.g. `trending`, `top_rated`).
         #[arg(long)]
         section: Option<String>,
         #[command(subcommand)]
@@ -133,12 +131,9 @@ enum DiscoverCmd {
     Browse {
         #[arg(long)]
         category: Option<String>,
-        /// trending, new, upcoming, rating, discount, price or title.
+        /// trending, new, upcoming, rating or title.
         #[arg(long)]
         sort: Option<String>,
-        /// Only discounted games.
-        #[arg(long)]
-        sale: bool,
         /// Only DRM-free games.
         #[arg(long)]
         drm_free: bool,
@@ -926,14 +921,13 @@ fn item_rows(items: &[DiscoverItem]) -> Vec<Vec<String>> {
                         "-".into()
                     }
                 }),
-                price_label(i.price.as_ref()),
                 item_marks(i),
             ]
         })
         .collect()
 }
 
-const ITEM_HEADERS: [&str; 5] = ["KEY", "TITLE", "YEAR", "PRICE", "MARKS"];
+const ITEM_HEADERS: [&str; 4] = ["KEY", "TITLE", "YEAR", "MARKS"];
 
 async fn discover(
     plume: &Plume,
@@ -967,7 +961,6 @@ async fn discover(
         Some(DiscoverCmd::Browse {
             category,
             sort,
-            sale,
             drm_free,
             page,
             query,
@@ -980,7 +973,6 @@ async fn discover(
                     q,
                     page,
                     drm_free_only: drm_free.then_some(true),
-                    on_sale: sale.then_some(true),
                 })
                 .await?;
             if page.items.is_empty() {
@@ -1003,11 +995,7 @@ async fn discover(
             let d = plume.discover_item(&key).await?;
             let i = &d.item;
             println!("{} ({})", i.title, i.key);
-            println!(
-                "  price:      {}   marks: {}",
-                price_label(i.price.as_ref()),
-                item_marks(i)
-            );
+            println!("  marks:      {}", item_marks(i));
             if let Some(date) = &i.release_date {
                 println!("  released:   {date}");
             }

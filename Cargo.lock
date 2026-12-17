@@ -1584,6 +1584,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "plume-questarr"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "clap",
+ "hex",
+ "hmac",
+ "plume-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "plume-server"
 version = "0.1.0"
 dependencies = [

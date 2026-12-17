@@ -68,7 +68,6 @@ save_retention = 50
 # [discover]
 # enabled = true
 # country = "US"
-# currency = "USD"
 # locale = "en-US"
 # gog = true
 # steam = true

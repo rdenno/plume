@@ -315,7 +315,7 @@ New core types in `plume_core::api`: `LaunchSource`, `LaunchSources`, `LaunchCan
 `LaunchPin`, `SourceKind`, `UnpackStatus`, `GameSource`; `GameInfo.launch_sources`,
 `GameInfo.source`; wishlist `gog_id`, `cover_url`, `store_url`; Discover DTOs
 (`DiscoverHome`, `DiscoverSection`, `SectionLayout`, `DiscoverItem`, `DiscoverCategory`,
-`BrowseQuery`, `BrowsePage`, `DiscoverDetail`, `Price`, `StoreLink`, `VideoLink`).
+`BrowseQuery`, `BrowsePage`, `DiscoverDetail`, `StoreLink`, `VideoLink`).
 
 ### 5.1 Launch detection (pure, in `plume_core::launch_detect`)
 ```rust
@@ -398,10 +398,9 @@ Dockerfile: install `innoextract p7zip-full` (and `unrar-free` if available) in 
 Providers (keyless by default), all base URLs configurable, responses cached in memory +
 SQLite with TTL (home 1 h, browse 30 min, detail 24 h, categories 24 h), stale-while-
 revalidate, never fail the whole page if one provider errors:
-* **GOG catalog** `https://catalog.gog.com/v1/catalog?limit=48&page=N&order=desc:trending|desc:releaseDate|desc:discount|asc:price|desc:rating|asc:title&productType=in:game,pack&genres=in:<slug>&tags=in:<id>&discounted=eq:true&releaseStatuses=in:upcoming|new-arrival&query=like:<q>&countryCode=US&currencyCode=USD&locale=en-US`
+* **GOG catalog** `https://catalog.gog.com/v1/catalog?limit=48&page=N&order=desc:trending|desc:releaseDate|desc:rating|asc:title&productType=in:game,pack&genres=in:<slug>&tags=in:<id>&releaseStatuses=in:upcoming|new-arrival&query=like:<q>&countryCode=US&currencyCode=USD&locale=en-US`
   (fields: `id, slug, title, coverHorizontal, coverVertical, releaseDate (YYYY.MM.DD),
-  storeReleaseDate, genres[{name,slug}], tags[{name,slug}], operatingSystems, price{final,
-  base, discount ("-50%"), finalMoney{amount,currency}}, reviewsRating (0-50), productState,
+  storeReleaseDate, genres[{name,slug}], tags[{name,slug}], operatingSystems, reviewsRating (0-50), productState,
   developers, publishers, screenshots` with `{formatter}` → replace with `ggvgm_2x` /
   `product_card_v2_mobile_slider_639` etc. — check real responses). `filters.fullGenresList`
   / `fullTagsList` give categories.
@@ -409,8 +408,7 @@ revalidate, never fail the whole page if one provider errors:
   `description`, `_links.boxArtImage`, `_embedded.screenshots`, `videos`) — fall back to
   `https://api.gog.com/products/<id>?expand=description,screenshots,videos`.
 * **Steam store** `https://store.steampowered.com/api/featuredcategories?cc=us&l=en`
-  (`top_sellers`, `new_releases`, `coming_soon`, `specials` → `items[{id, name,
-  discounted, discount_percent, original_price, final_price, currency,
+  (`top_sellers`, `new_releases`, `coming_soon` → `items[{id, name,
   large_capsule_image, header_image, windows_available, linux_available, mac_available}]`),
   detail via `appdetails` (reuse the metadata provider), art via steamstatic
   (`library_600x900_2x.jpg`, `library_hero.jpg`, `header.jpg`). Steam search for browse
@@ -419,20 +417,20 @@ revalidate, never fail the whole page if one provider errors:
   by genre.
 Home sections (in order, skip empty): `spotlight` (Hero: mix of GOG trending + Steam top
 sellers with hero art), `trending` (GOG trending, DRM-free), `new` (GOG new arrivals +
-Steam new releases), `deals` (GOG discounted + Steam specials, Capsules), `upcoming`
+Steam new releases), `top_rated` (GOG `order=desc:rating`, Capsules), `upcoming`
 (GOG upcoming + Steam coming soon), `top_sellers` (Steam), then 3-4 genre shelves
 (RPG, Strategy, Indie, Adventure). De-duplicate across providers by normalized title
 (merge ids: an item may have both `gog_id` and `steam_appid`; prefer GOG data, mark
 `drm_free`). Annotate every item with `owned_game_id` (library match by gog_id /
 steam_appid / igdb_id / normalized title) and `wishlist_id`.
 Routes (authenticated): `GET /api/v1/discover` → `DiscoverHome`;
-`GET /api/v1/discover/browse?category=&sort=&q=&page=&drm_free_only=&on_sale=` →
+`GET /api/v1/discover/browse?category=&sort=&q=&page=&drm_free_only=` →
 `BrowsePage` (GOG-backed; when `q` set also merges Steam search results);
 `GET /api/v1/discover/categories` → `Vec<DiscoverCategory>`;
 `GET /api/v1/discover/items/{key}` → `DiscoverDetail` (404 unknown);
 `POST /api/v1/discover/items/{key}/wishlist` → 201 `WishlistItem` (creates from the item:
 title, ids, cover_url, store_url) — idempotent (returns existing).
-Config `[discover] enabled = true, country = "US", currency = "USD", locale = "en-US",
+Config `[discover] enabled = true, country = "US", locale = "en-US",
 gog = true, steam = true, gog_catalog_base_url, gog_api_base_url` (+ steam bases reuse).
 Wishlist fulfilment also matches `gog_id`.
 
@@ -451,7 +449,7 @@ impl Plume {
 ```
 `install` on a game whose `source.status != ready` → `Error::NotReady(status, message)`.
 CLI: `plume discover [--section ID]`, `plume discover browse [--category C] [--sort S]
-[--sale] [--drm-free] [--page N] [query]`, `plume discover show <key>`,
+[--drm-free] [--page N] [query]`, `plume discover show <key>`,
 `plume discover want <key>`, `plume launch <id>` (candidates + current),
 `plume launch <id> --pin <exe> [--platform P] [-- args]`, `plume launch <id> --unpin [--platform P]`.
 `plume games` shows `source.status` for non-ready games.

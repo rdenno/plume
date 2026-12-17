@@ -278,14 +278,13 @@ the server (see [SELF_HOSTING.md](SELF_HOSTING.md#discover)). All routes return 
 
 An item's `key` is `gog:<id>` or `steam:<id>` (URL-safe). `DiscoverItem`: `key`, `title`,
 `cover_url` (portrait), `header_url` (landscape), `hero_url`, `release_date`, `release_year`,
-`coming_soon`, `genres`, `price` (`{final_formatted, base_formatted, discount_percent, currency,
-is_free}`), `rating` (0-100), `drm_free`, `platforms`, `stores` (`[{store, url}]`), `igdb_id`,
+`coming_soon`, `genres`, `rating` (0-100), `drm_free`, `platforms`, `stores` (`[{store, url}]`, store pages for reference only), `igdb_id`,
 `steam_appid`, `gog_id`, and two per-request annotations: `owned_game_id` (library game you
 already have) and `wishlist_id`.
 
 `GET /discover` returns `{sections, categories, providers, generated_at}`. Each section has `id`,
 `title`, `layout` (`hero`, `shelf`, `capsules`), `items` and an optional `browse` query for "See
-all". Section ids: `spotlight`, `trending`, `new`, `deals`, `upcoming`, `top_sellers`,
+all". Section ids: `spotlight`, `trending`, `new`, `top_rated`, `upcoming`, `top_sellers`,
 `genre_rpg`, `genre_strategy`, `tag_indie`, `genre_adventure` (empty ones are omitted).
 
 ```sh
@@ -302,17 +301,16 @@ curl -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/categories
 | Parameter | Meaning |
 | --- | --- |
 | `category` | a `DiscoverCategory.id`: `genre:<slug>`, `tag:<slug>` or `feature:<slug>` (a bare slug means `genre:`) |
-| `sort` | `trending` (default), `new`, `upcoming`, `rating`, `discount`, `price`, `title` |
+| `sort` | `trending` (default), `new`, `upcoming`, `rating`, `title` (anything else is 400) |
 | `q` | search text (max 100 chars); page 1 of an uncategorised search also merges Steam results |
 | `page` | 1-based |
 | `drm_free_only` | `true` = GOG-sold DRM-free games only |
-| `on_sale` | `true` = discounted only |
 
 It returns `{items, page, total_pages, total_results}`.
 
 ```sh
 curl -G -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/browse \
-     --data-urlencode "category=genre:rpg" -d sort=rating -d on_sale=true -d page=1
+     --data-urlencode "category=genre:rpg" -d sort=rating -d page=1
 curl -G -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/browse --data-urlencode "q=hollow knight"
 ```
 

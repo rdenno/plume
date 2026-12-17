@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/plume-core", "crates/plume-server", "crates/plume-client"]
+members = ["crates/plume-core", "crates/plume-server", "crates/plume-client", "contrib/plume-questarr"]
 exclude = ["apps/desktop/src-tauri"]
 
 [workspace.package]
