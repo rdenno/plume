@@ -1,0 +1,17 @@
+services:
+  plume-server:
+    build: .
+    image: plume-server:local
+    restart: unless-stopped
+    ports:
+      - "7878:7878"
+    environment:
+      # Comma-separated bearer tokens. Generate one with: openssl rand -hex 24
+      PLUME_TOKENS: ${PLUME_TOKENS:?set PLUME_TOKENS}
+      # PLUME_BIND / PLUME_LIBRARY / PLUME_DATA_DIR default to 0.0.0.0:7878, /games, /data
+      # Optional: IGDB metadata (Twitch app credentials). Steam metadata/art works without them.
+      PLUME_IGDB_CLIENT_ID: ${PLUME_IGDB_CLIENT_ID:-}
+      PLUME_IGDB_CLIENT_SECRET: ${PLUME_IGDB_CLIENT_SECRET:-}
+    volumes:
+      - ./games:/games:ro
+      - ./data:/data

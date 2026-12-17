@@ -1,0 +1,304 @@
+<script lang="ts">
+  import { api } from "./api";
+  import { store } from "./store.svelte";
+  import type { GameView, SaveRevision, SavePathReport } from "./types";
+  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, short, statusLabel, statusMessage, when } from "./format";
+  import { platformLabel } from "./icons";
+  import Art from "./Art.svelte";
+
+  let { game, onclose }: { game: GameView; onclose: () => void } = $props();
+  const info = $derived(game.info);
+  const act = $derived(store.activity[info.id]);
+  const ready = $derived(isReady(game));
+  const st = $derived(info.source?.status ?? "ready");
+  const target = $derived(launchTargetFor(info));
+  const busy = $derived(!!act || (!game.install && !ready));
+  const md = $derived(info.metadata ?? null);
+  const developer = $derived(info.meta.developer ?? md?.developers?.join(", ") ?? null);
+  const publisher = $derived(info.meta.publisher ?? md?.publishers?.join(", ") ?? null);
+  const year = $derived(info.meta.release_year ?? md?.release_year ?? null);
+  const genres = $derived(info.meta.genres?.length ? info.meta.genres : (md?.genres ?? []));
+  const summary = $derived(info.meta.description ?? md?.summary ?? null);
+  const backdrop = $derived(hasArt(info, "hero") ? "hero" : hasArt(info, "header") ? "header" : hasArt(info, "cover") ? "cover" : null);
+  const shots = $derived(info.art?.screenshots ?? []);
+  let menuOpen = $state(false);
+  let savePaths = $state<SavePathReport | null>(null);
+  const pct = $derived(
+    act?.kind === "installing" && act.progress && act.progress.bytes_total
+      ? Math.min(100, (act.progress.bytes_done / act.progress.bytes_total) * 100)
+      : 0,
+  );
+
+  let history = $state<SaveRevision[]>([]);
+  let historyErr = $state<string | null>(null);
+  let confirmUninstall = $state(false);
+  let removePrefix = $state(false);
+
+  $effect(() => {
+    const id = info.id;
+    // refetch when the head changes too
+    void info.latest_save?.revision_id;
+    confirmUninstall = false;
+    menuOpen = false;
+    savePaths = null;
+    api.savePaths(id).then((r) => { if (id === info.id) savePaths = r; }).catch(() => {});
+    history = [];
+    historyErr = null;
+    api.saveHistory(id).then((h) => { if (id === info.id) history = h; }).catch((e) => { historyErr = String(e); });
+  });
+
+  const playLabel = $derived.by(() => {
+    if (!act && !game.install && !ready) return statusLabel(st);
+    if (!act) return game.install ? "Play" : "Install";
+    if (act.kind === "installing") return act.progress?.phase === "finalizing" ? "Finalizing…" : act.verify ? "Verifying…" : "Installing…";
+    if (act.kind === "syncing") return act.message || "Syncing…";
+    return "Running";
+  });
+
+  function primary() {
+    if (game.install) store.play(info.id);
+    else store.install(info.id);
+  }
+  async function doUninstall() {
+    confirmUninstall = false;
+    await store.uninstall(info.id, removePrefix);
+  }
+</script>
+
+<svelte:window onclick={() => (menuOpen = false)} />
+<aside class="detail">
+  <div class="hero">
+    {#if backdrop}
+      <div class="backdrop"><Art {info} kind={backdrop} /></div>
+    {/if}
+    <div class="shade"></div>
+    <button class="close btn ghost" onclick={onclose} aria-label="Close details">✕</button>
+    <div class="heroRow">
+      <div class="thumb"><Art {info} kind="cover"><span>{info.title.slice(0, 1)}</span></Art></div>
+      <div class="titles">
+        <div class="logo">
+          <Art {info} kind="logo" alt={info.title}><h2>{info.title}</h2></Art>
+        </div>
+        <div class="chips">
+          {#if game.install}<span class="chip ok">Installed</span>{/if}
+          {#if game.update_available}<span class="chip warn">Update available</span>{/if}
+          {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
+          {#each info.platforms as p}<span class="chip">{platformLabel[p] ?? p}</span>{/each}
+          {#if md?.rating != null}<span class="chip info" title="Aggregated rating">★ {Math.round(md.rating)}</span>{/if}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="body">
+    <div class="playrow">
+      <button class="btn primary big play" onclick={primary} disabled={busy}>
+        {playLabel}
+      </button>
+      {#if game.install && game.update_available && !busy}
+        <button class="btn" onclick={() => store.install(info.id)}>Update</button>
+      {/if}
+      <div class="menuwrap">
+        <button class="btn" onclick={(e) => { e.stopPropagation(); menuOpen = !menuOpen; }} aria-haspopup="menu" aria-expanded={menuOpen}>⋯ Options</button>
+        {#if menuOpen}
+          <div class="menu" role="menu">
+            {#if game.install}
+              <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.install(info.id, true); }}>Verify files</button>
+              <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.syncOnly(info.id); }}>Sync saves</button>
+              <button role="menuitem" onclick={() => { menuOpen = false; store.addToSteam([info.id]); }}>Add to Steam</button>
+              <button role="menuitem" onclick={() => { menuOpen = false; store.removeFromSteam([info.id]); }}>Remove from Steam</button>
+              <hr />
+            {/if}
+            <button role="menuitem" disabled={!ready} onclick={() => { menuOpen = false; store.launchFor = info.id; }}>Choose executable…</button>
+            <button role="menuitem" onclick={() => { menuOpen = false; store.refreshMetadata(info.id); }}>Refresh metadata</button>
+            <button role="menuitem" onclick={() => { menuOpen = false; store.matchFor = info.id; }}>Fix metadata match…</button>
+            {#if game.install}
+              <hr />
+              <button role="menuitem" class="danger" disabled={busy} onclick={() => { menuOpen = false; confirmUninstall = true; }}>Uninstall…</button>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    </div>
+
+    {#if !ready}
+      <div class="notice {st}" role="status">
+        {#if st === "unpacking" || st === "pending"}<span class="spin" aria-hidden="true"></span>{:else}<span class="ico" aria-hidden="true">{st === "failed" ? "✕" : "!"}</span>{/if}
+        <div>
+          <strong>{statusLabel(st)}</strong>
+          <p>{statusMessage(game)}</p>
+          {#if info.source?.files?.length}<p class="muted files">{info.source.kind === "installer" ? "Installer" : "Archive"}: {info.source.files.join(", ")}</p>{/if}
+        </div>
+      </div>
+    {/if}
+
+    {#if target}
+      <p class="launchline" title={target.exe}>
+        <span>Launches <b>{target.exe.split("/").pop()}</b></span>
+        <span class="muted">· {launchSourceLabel(target.source)}</span>
+        <button class="link" onclick={() => (store.launchFor = info.id)}>Change</button>
+      </p>
+    {/if}
+
+    {#if act?.kind === "installing"}
+      <div class="progress" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin="0" aria-valuemax="100">
+        <div class="track"><div class="fill" style:width="{pct}%"></div></div>
+        <div class="pinfo muted">
+          {#if act.progress}
+            <span>{act.progress.phase}{act.progress.current_file ? ` · ${act.progress.current_file}` : ""}</span>
+            <span>{bytes(act.progress.bytes_done)} / {bytes(act.progress.bytes_total)} · {act.progress.files_done}/{act.progress.files_total} files</span>
+          {:else}<span>Planning…</span>{/if}
+        </div>
+      </div>
+    {/if}
+
+    {#if game.install}
+      {#if confirmUninstall}
+        <div class="confirm">
+          <p>Remove <strong>{info.title}</strong> from this device? Cloud saves are not affected.</p>
+          <label class="check"><input type="checkbox" bind:checked={removePrefix} /> Also delete the Wine/Proton prefix</label>
+          <div class="actions">
+            <button class="btn danger" onclick={doUninstall}>Uninstall</button>
+            <button class="btn ghost" onclick={() => (confirmUninstall = false)}>Keep</button>
+          </div>
+        </div>
+      {/if}
+    {/if}
+
+    {#if summary}<p class="desc">{summary}</p>{/if}
+
+    {#if shots.length}
+      <div class="shots" aria-label="Screenshots">
+        {#each shots as src}<img {src} alt="Screenshot" loading="lazy" draggable="false" />{/each}
+      </div>
+    {/if}
+
+    <dl class="facts">
+      {#if developer}<dt>Developer</dt><dd>{developer}</dd>{/if}
+      {#if publisher}<dt>Publisher</dt><dd>{publisher}</dd>{/if}
+      {#if year}<dt>Released</dt><dd>{year}</dd>{/if}
+      {#if genres.length}<dt>Genres</dt><dd>{genres.join(", ")}</dd>{/if}
+      {#if md?.rating != null}<dt>Rating</dt><dd>{Math.round(md.rating)} / 100 <span class="muted">· {md.source === "igdb" ? "IGDB" : md.source === "steam" ? "Steam" : "manual"}</span></dd>{/if}
+      <dt>Version</dt><dd>{info.version ?? "—"}{#if game.install && game.install.version !== info.version} <span class="muted">(installed {game.install.version ?? "—"})</span>{/if}</dd>
+      <dt>Download size</dt><dd>{bytes(info.total_size)} · {info.file_count} files</dd>
+      {#if game.install}
+        <dt>Installed at</dt><dd class="path" title={game.install.install_dir}>{game.install.install_dir}</dd>
+        <dt>Last played</dt><dd>{ago(game.install.last_played_at)}</dd>
+        <dt>Play time</dt><dd>{duration(game.install.playtime_secs)}</dd>
+      {/if}
+    </dl>
+
+    <section>
+      <h3>Cloud saves</h3>
+      <p class="savestatus" class:auto={info.save_paths?.source && info.save_paths.source !== "none"}>
+        <span class="dot"></span>{saveStatus(info.save_paths?.source)}
+      </p>
+      {#if savePaths?.templates.length}
+        <details class="paths">
+          <summary>{savePaths.templates.length} save location{savePaths.templates.length === 1 ? "" : "s"}</summary>
+          <ul>{#each savePaths.templates as t}<li class="mono">{t}</li>{/each}</ul>
+        </details>
+      {/if}
+      <dl class="facts">
+        <dt>This device</dt>
+        <dd>
+          {#if game.install?.last_synced_rev}
+            <span class="mono">{short(game.install.last_synced_rev)}</span> · {ago(game.install.last_synced_at)}
+          {:else}<span class="muted">Not synced yet</span>{/if}
+          {#if game.pending_upload}<span class="chip info">pending upload</span>{/if}
+        </dd>
+        <dt>Latest in cloud</dt>
+        <dd>
+          {#if info.latest_save}
+            <span class="mono">{short(info.latest_save.revision_id)}</span>
+            · {info.latest_save.device_name ?? "unknown device"} · {when(info.latest_save.created_at)}
+          {:else}<span class="muted">No cloud saves</span>{/if}
+        </dd>
+      </dl>
+      {#if historyErr}
+        <p class="muted">{historyErr}</p>
+      {:else if history.length}
+        <ul class="history">
+          {#each history as r, i (r.revision_id)}
+            <li class:head={i === 0}>
+              <span class="mono">{short(r.revision_id)}</span>
+              <span class="grow">{r.device_name ?? "unknown"}<span class="muted"> · {when(r.created_at)}</span></span>
+              <span class="muted">{bytes(r.content_size)} · {r.file_count} files</span>
+              {#if i === 0}<span class="chip info">latest</span>{/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  </div>
+</aside>
+
+<style>
+  .detail { border-left: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+  .hero { position: relative; min-height: 210px; background: linear-gradient(160deg, #0c4a6e, #0b1320); display: flex; flex-direction: column; justify-content: flex-end; padding: 18px; flex: none; overflow: hidden; }
+  .backdrop { position: absolute; inset: -16px; filter: blur(7px) brightness(.62) saturate(1.1); }
+  .shade { position: absolute; inset: 0; background: linear-gradient(to top, var(--bg) 2%, #0b132099 55%, #0b132044); }
+  .hero > :not(.shade):not(.backdrop) { position: relative; }
+  .heroRow { display: flex; gap: 16px; align-items: flex-end; }
+  .thumb { width: 98px; aspect-ratio: 342 / 482; flex: none; border-radius: 8px; overflow: hidden; border: 1px solid #38bdf855; box-shadow: 0 8px 24px #000a; background: linear-gradient(160deg, #0c4a6e, #0b1320); display: grid; place-items: center; font-size: 34px; font-weight: 700; }
+  .titles { min-width: 0; display: grid; gap: 10px; }
+  .logo { width: 250px; height: 78px; display: flex; align-items: flex-end; }
+  .logo :global(img) { filter: drop-shadow(0 2px 8px #000c); }
+  .close { position: absolute !important; top: 8px; right: 8px; padding: 4px 10px; z-index: 2; }
+  h2 { font-size: 24px; text-shadow: 0 2px 10px #000; line-height: 1.15; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .body { padding: 18px; display: grid; gap: 16px; align-content: start; }
+  .playrow { display: flex; gap: 10px; align-items: center; }
+  .menuwrap { position: relative; }
+  .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 200px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px; box-shadow: 0 16px 40px #000c; display: grid; }
+  .menu button { background: none; border: 0; text-align: left; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+  .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--panel-2); }
+  .menu button:disabled { opacity: .4; cursor: not-allowed; }
+  .menu button.danger { color: var(--danger); }
+  .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
+  .shots { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin: 0 -2px; }
+  .shots img { height: 96px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); flex: none; }
+  .savestatus { margin: 0 0 10px; display: flex; align-items: center; gap: 8px; color: var(--muted); }
+  .savestatus .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+  .savestatus.auto { color: var(--text); }
+  .savestatus.auto .dot { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  .paths { margin: -4px 0 12px; font-size: 12px; color: var(--muted); }
+  .paths summary { cursor: pointer; }
+  .paths ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; word-break: break-all; }
+  .play { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .notice { display: flex; gap: 12px; align-items: flex-start; border-radius: 10px; padding: 12px 14px; border: 1px solid #075985; background: #0a2236; }
+  .notice p { margin: 2px 0 0; font-size: 13px; color: #cfe3f5; }
+  .notice .files { font-size: 12px; word-break: break-all; }
+  .notice.failed { border-color: #7f1d1d; background: #2a1116; } .notice.failed strong, .notice.failed .ico { color: var(--danger); }
+  .notice.unsupported { border-color: #78350f; background: #2a1d09; } .notice.unsupported strong, .notice.unsupported .ico { color: var(--warn); }
+  .notice.unpacking strong, .notice.pending strong { color: var(--accent); }
+  .ico { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 2px solid currentColor; display: grid; place-items: center; font-size: 12px; margin-top: 1px; }
+  .spin { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 3px solid #38bdf833; border-top-color: var(--accent); animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .launchline { margin: -4px 0 0; font-size: 12.5px; display: flex; gap: 6px; align-items: baseline; min-width: 0; color: #bcd3ea; }
+  .launchline span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .launchline b { font-weight: 600; color: var(--text); }
+  .link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: 12.5px; margin-left: auto; }
+  .link:hover { text-decoration: underline; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .progress { display: grid; gap: 6px; }
+  .track { height: 8px; background: var(--bg-deep); border-radius: 99px; overflow: hidden; border: 1px solid var(--line); }
+  .fill { height: 100%; background: linear-gradient(90deg, var(--accent-dim), var(--accent)); transition: width .2s; }
+  .pinfo { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
+  .pinfo span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .confirm { background: #2a1116; border: 1px solid #7f1d1d; border-radius: 10px; padding: 12px; display: grid; gap: 10px; }
+  .confirm p { margin: 0; }
+  .check { display: flex; align-items: center; gap: 8px; }
+  .check input { width: auto; }
+  .desc { margin: 0; line-height: 1.55; color: #bcd3ea; }
+  h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--accent); margin-bottom: 8px; }
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; min-width: 0; }
+  .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .mono { font-family: ui-monospace, monospace; color: var(--accent); }
+  .history { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px; max-height: 260px; overflow: auto; }
+  .history li { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; background: var(--panel); font-size: 12px; }
+  .history li.head { border: 1px solid #075985; }
+  .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>

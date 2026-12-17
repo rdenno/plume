@@ -1,0 +1,69 @@
+<script lang="ts">
+  import { store } from "./store.svelte";
+  import { trapScope } from "./nav";
+  import Glyph from "./Glyph.svelte";
+  import { isReady } from "./format";
+
+  let { id, onclose }: { id: string; onclose: () => void } = $props();
+  const game = $derived(store.games.find((g) => g.info.id === id));
+  const ready = $derived(game ? isReady(game) : true);
+  const busy = $derived(!!store.activity[id]);
+  let confirming = $state(false);
+
+  function run(fn: () => void) {
+    onclose();
+    fn();
+  }
+  function back() {
+    if (confirming) confirming = false;
+    else onclose();
+  }
+</script>
+
+{#if game}
+  <div class="backdrop">
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Game options" use:trapScope={{ onBack: back }}>
+      <h2>{game.info.title}</h2>
+      {#if confirming}
+        <p>Remove this game from this device? Cloud saves are not affected.</p>
+        <button class="item danger" data-autofocus onclick={() => run(() => store.uninstall(id, false))}>Uninstall</button>
+        <button class="item danger" onclick={() => run(() => store.uninstall(id, true))}>Uninstall and delete Wine prefix</button>
+        <button class="item" onclick={() => (confirming = false)}>Keep</button>
+      {:else}
+        {#if game.install}
+          <button class="item" data-autofocus disabled={busy} onclick={() => run(() => store.play(id))}>Play</button>
+          <button class="item" disabled={busy} onclick={() => run(() => store.syncOnly(id))}>Sync saves</button>
+          <button class="item" disabled={busy} onclick={() => run(() => store.install(id, true))}>Verify files</button>
+          <button class="item" onclick={() => run(() => store.addToSteam([id]))}>Add to Steam</button>
+          <button class="item" onclick={() => run(() => store.removeFromSteam([id]))}>Remove from Steam</button>
+        {:else}
+          <button class="item" data-autofocus disabled={busy || !ready} onclick={() => run(() => store.install(id))}>{ready ? "Install" : "Install (not ready)"}</button>
+        {/if}
+        <button class="item" disabled={!ready} onclick={() => run(() => (store.launchFor = id))}>Choose executable…</button>
+        <button class="item" onclick={() => run(() => store.refreshMetadata(id))}>Refresh metadata</button>
+        <button class="item" onclick={() => run(() => (store.matchFor = id))}>Fix metadata match…</button>
+        {#if game.install}
+          <button class="item danger" disabled={busy} onclick={() => (confirming = true)}>Uninstall…</button>
+        {/if}
+      {/if}
+      <div class="hints">
+        <span><Glyph btn="A" size={22} /> Select</span>
+        <span><Glyph btn="B" size={22} /> Back</span>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .backdrop { position: absolute; inset: 0; background: #020617d9; backdrop-filter: blur(6px); display: grid; place-items: center; z-index: 40; animation: fade .15s; }
+  @keyframes fade { from { opacity: 0; } }
+  .modal { width: 560px; max-height: 92%; overflow: auto; display: grid; gap: 8px; background: var(--bg); border: 2px solid var(--accent-dim); border-radius: 22px; padding: 28px 32px; box-shadow: 0 30px 80px #000c; }
+  h2 { font-size: 26px; margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  p { margin: 0 0 8px; color: var(--muted); font-size: 18px; }
+  .item { background: var(--panel); border: 2px solid transparent; border-radius: 12px; text-align: left; padding: 13px 20px; font-size: 20px; cursor: pointer; transition: transform .12s, border-color .12s, box-shadow .12s; }
+  .item:focus { outline: none; border-color: var(--accent); background: var(--panel-2); transform: scale(1.03); box-shadow: 0 0 22px #38bdf866; }
+  .item:disabled { opacity: .4; }
+  .item.danger { color: var(--danger); }
+  .hints { display: flex; gap: 22px; justify-content: center; margin-top: 10px; color: var(--muted); font-size: 15px; }
+  .hints span { display: inline-flex; gap: 8px; align-items: center; }
+</style>

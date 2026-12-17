@@ -1,0 +1,61 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  Config, ServerInfo, GameView, SaveRevision, WishlistItem, NewWishlistItem,
+  ScanReport, ConflictChoice, PlayReport, SyncOutcome, ArtKind, GameInfo, MetadataCandidate,
+  MetadataMatchRequest, SavePathReport, SteamStatus, SteamShortcutResult, LaunchArgs,
+  BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
+} from "./types";
+
+export const api = {
+  getConfig: () => invoke<Config>("get_config"),
+  saveConfig: (config: Config) => invoke<ServerInfo>("save_config", { config }),
+  testConnection: (config: Config) => invoke<ServerInfo>("test_connection", { config }),
+  serverInfo: () => invoke<ServerInfo>("server_info"),
+  listGames: () => invoke<GameView[]>("list_games"),
+  game: (id: string) => invoke<GameView>("game", { id }),
+  install: (id: string) => invoke<void>("install", { id }),
+  verify: (id: string) => invoke<void>("verify", { id }),
+  uninstall: (id: string, removePrefix: boolean) => invoke<void>("uninstall", { id, removePrefix }),
+  play: (id: string, skipSync = false) => invoke<PlayReport>("play", { id, skipSync }),
+  syncSaves: (id: string) => invoke<SyncOutcome>("sync_saves", { id }),
+  saveHistory: (id: string) => invoke<SaveRevision[]>("save_history", { id }),
+  art: (id: string, kind: ArtKind) => invoke<string | null>("art", { id, kind }),
+  metadataSearch: (q: string) => invoke<MetadataCandidate[]>("metadata_search", { q }),
+  metadataMatch: (id: string, req: MetadataMatchRequest) => invoke<GameInfo>("metadata_match", { id, req }),
+  metadataRefresh: (id: string) => invoke<GameInfo>("metadata_refresh", { id }),
+  savePaths: (id: string) => invoke<SavePathReport>("save_paths", { id }),
+  steamStatus: () => invoke<SteamStatus>("steam_status"),
+  steamAddShortcuts: (ids: string[]) => invoke<SteamShortcutResult[]>("steam_add_shortcuts", { ids }),
+  steamRemoveShortcuts: (ids: string[]) => invoke<number>("steam_remove_shortcuts", { ids }),
+  getLaunchArgs: () => invoke<LaunchArgs>("get_launch_args"),
+  exitApp: () => invoke<void>("exit_app"),
+  wishlist: () => invoke<WishlistItem[]>("wishlist"),
+  wishlistAdd: (item: NewWishlistItem) => invoke<WishlistItem>("wishlist_add", { item }),
+  wishlistRemove: (id: number) => invoke<void>("wishlist_remove", { id }),
+  discoverHome: () => invoke<DiscoverHome>("discover_home"),
+  discoverBrowse: (query: BrowseQuery) => invoke<BrowsePage>("discover_browse", { query }),
+  discoverCategories: () => invoke<DiscoverCategory[]>("discover_categories"),
+  discoverItem: (key: string) => invoke<DiscoverDetail>("discover_item", { key }),
+  discoverWishlist: (key: string) => invoke<WishlistItem>("discover_wishlist", { key }),
+  launchCandidates: (id: string) => invoke<LaunchCandidate[]>("launch_candidates", { id }),
+  pinLaunch: (id: string, pin: LaunchPin) => invoke<GameInfo>("pin_launch", { id, pin }),
+  unpinLaunch: (id: string, platform: Platform) => invoke<GameInfo>("unpin_launch", { id, platform }),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
+  scanLibrary: () => invoke<ScanReport>("scan_library"),
+  resolveSyncPrompt: (requestId: string, choice: ConflictChoice | "launch" | "abort") =>
+    invoke<void>("resolve_sync_prompt", { requestId, choice }),
+};
+
+export function errMsg(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+}
+
+/** Opens a URL in the system browser (falls back to `window.open` in the browser preview). */
+export async function openExternal(url: string): Promise<void> {
+  if (!/^https?:\/\//i.test(url)) return;
+  try {
+    await api.openUrl(url);
+  } catch {
+    window.open(url, "_blank", "noopener");
+  }
+}

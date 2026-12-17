@@ -1,0 +1,81 @@
+//! HTTP routing.
+
+mod dashboard;
+mod discover;
+mod games;
+mod launch;
+mod metadata;
+mod saves;
+mod wishlist;
+
+use axum::extract::State;
+use axum::http::header;
+use axum::middleware;
+use axum::routing::{delete, get, patch, post};
+use axum::{Json, Router};
+use plume_core::api::ServerInfo;
+use tower_http::cors::CorsLayer;
+use tower_http::trace::TraceLayer;
+
+use crate::{auth, AppState};
+
+async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
+    Json(ServerInfo {
+        name: "Plume".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        api_version: plume_core::API_VERSION.to_string(),
+        auth_required: state.config().auth_required(),
+    })
+}
+
+pub fn router(state: AppState) -> Router {
+    let protected = Router::new()
+        .route("/games", get(games::list))
+        .route("/games/{id}", get(games::get_one))
+        .route("/games/{id}/manifest", get(games::manifest))
+        .route("/games/{id}/files/{*path}", get(games::file))
+        .route("/games/{id}/cover", get(games::cover))
+        .route("/games/{id}/art/{kind}", get(games::art))
+        .route(
+            "/games/{id}/save-paths/detected",
+            post(games::detected_paths),
+        )
+        .route("/games/{id}/launch", post(launch::pin))
+        .route("/games/{id}/launch/candidates", get(launch::candidates))
+        .route("/games/{id}/launch/{platform}", delete(launch::unpin))
+        .route("/games/{id}/metadata/match", post(metadata::match_game))
+        .route("/games/{id}/metadata/refresh", post(metadata::refresh))
+        .route("/metadata/search", get(metadata::search))
+        .route("/games/{id}/saves", get(saves::history).put(saves::upload))
+        .route("/games/{id}/saves/latest", get(saves::latest))
+        .route("/games/{id}/saves/{rev}", get(saves::download))
+        .route("/discover", get(discover::home))
+        .route("/discover/browse", get(discover::browse))
+        .route("/discover/categories", get(discover::categories))
+        .route("/discover/items/{key}", get(discover::item))
+        .route("/discover/items/{key}/wishlist", post(discover::wishlist))
+        .route("/wishlist", get(wishlist::list).post(wishlist::create))
+        .route(
+            "/wishlist/{id}",
+            patch(wishlist::update).delete(wishlist::remove),
+        )
+        .route("/library/scan", post(games::scan))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ));
+
+    Router::new()
+        .route("/", get(dashboard::index))
+        .route("/assets/plume-icon.svg", get(dashboard::icon))
+        .route("/api/v1/info", get(info))
+        .nest("/api/v1", protected)
+        .fallback(|| async { crate::AppError::not_found("no such route") })
+        .layer(CorsLayer::permissive().expose_headers([
+            header::CONTENT_RANGE,
+            header::ACCEPT_RANGES,
+            header::CONTENT_LENGTH,
+        ]))
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}

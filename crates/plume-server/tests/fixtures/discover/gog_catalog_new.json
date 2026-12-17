@@ -1,0 +1,404 @@
+{
+ "pages": 60,
+ "currentlyShownProductCount": 180,
+ "productCount": 180,
+ "products": [
+  {
+   "id": "1565043253",
+   "slug": "sakura_no_uta_to_dance_over_the_cherry_blossoms",
+   "features": [
+    {
+     "name": "Overlay",
+     "slug": "overlay"
+    },
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/6167c81823896cf788583e8d14136bd77263fad3299ecc99c156104bfb104b9c_{formatter}.jpg",
+    "https://images.gog-statics.com/b1b4432c83d14fa90e5e453d1e4dd7c559d564a4d460664a77eb315e6d0d6cb9_{formatter}.jpg"
+   ],
+   "releaseDate": "2026.12.17",
+   "storeReleaseDate": "2026.12.17",
+   "productType": "game",
+   "title": "Sakura no Uta -To Dance Over the Cherry Blossoms-",
+   "coverHorizontal": "https://images.gog-statics.com/17e6deb3b303d7b8795eab255119dff84cde2402a7bfb78942bfc394b905ee10.png",
+   "coverVertical": "https://images.gog-statics.com/9a1752bd9e399b278d3fce27cae6d1922e6cf41daf1550b3313425d2697fd019.jpg",
+   "logo": "https://images.gog-statics.com/8a8ce6beb276edabea5f29fc8e147298e1fb68558a9397aadd5675d135051d17.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/77b34b4cbee22ec1a410ace2f5f227dda18856e1393f81ce616f8af2100d7a6c.jpg",
+   "developers": [
+    "Makura"
+   ],
+   "publishers": [
+    "Shiravune"
+   ],
+   "operatingSystems": [
+    "windows"
+   ],
+   "price": {
+    "final": "$27.99",
+    "base": "$34.99",
+    "discount": "-20%",
+    "finalMoney": {
+     "amount": "27.99",
+     "currency": "USD",
+     "discount": "7.00"
+    },
+    "baseMoney": {
+     "amount": "34.99",
+     "currency": "USD"
+    }
+   },
+   "productState": "default",
+   "genres": [
+    {
+     "name": "Adventure",
+     "slug": "adventure"
+    },
+    {
+     "name": "Mystery",
+     "slug": "mystery"
+    },
+    {
+     "name": "Visual Novel",
+     "slug": "visual-novel"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Adventure",
+     "slug": "adventure"
+    },
+    {
+     "name": "Story Rich",
+     "slug": "story-rich"
+    },
+    {
+     "name": "Atmospheric",
+     "slug": "atmospheric"
+    },
+    {
+     "name": "2D",
+     "slug": "two-dimensional"
+    },
+    {
+     "name": "Casual",
+     "slug": "casual"
+    }
+   ],
+   "reviewsRating": 0,
+   "reviewsCount": 0,
+   "editions": [],
+   "storeLink": "https://www.gog.com/en/game/sakura_no_uta_to_dance_over_the_cherry_blossoms"
+  },
+  {
+   "id": "1904413710",
+   "slug": "sanitarium_enhanced",
+   "features": [
+    {
+     "name": "Achievements",
+     "slug": "achievements"
+    },
+    {
+     "name": "Cloud saves",
+     "slug": "cloud_saves"
+    },
+    {
+     "name": "Controller support",
+     "slug": "controller_support"
+    },
+    {
+     "name": "Overlay",
+     "slug": "overlay"
+    },
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/ea5b61a5d7b32581251d5e64bb9cd562d3ecdd4904c5b51d44f681f8980b9804_{formatter}.jpg",
+    "https://images.gog-statics.com/8a04a9157f8b3a1e4376bda59ad5c3f03d0558813f501bc70aa34d6aba4e8951_{formatter}.jpg"
+   ],
+   "releaseDate": "2026.12.15",
+   "storeReleaseDate": "2026.12.15",
+   "productType": "pack",
+   "title": "Sanitarium Enhanced",
+   "coverHorizontal": "https://images.gog-statics.com/e0e757b91a9b745865432955b5738e19abbb0f46bc6adbc62ff9a2f843710c42.png",
+   "coverVertical": "https://images.gog-statics.com/ee94684f4ffe013cc526a1c44ab43b3786bd555c158bd6400d7e2a9295fa9fdc.jpg",
+   "logo": "https://images.gog-statics.com/96eeb4fde27974bf5a3b39747641cc46c77e14e33fa2bc54a81055b781c4f95f.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/d5e0e232eb593a4bd52506c6a65fde629a5cb61d81760a440c5cedf3bc2ff8a2.jpg",
+   "developers": [
+    "QUByte Game Studio LLC",
+    "DreamForge Intertainment"
+   ],
+   "publishers": [
+    "Ziggurat Interactive"
+   ],
+   "operatingSystems": [
+    "windows"
+   ],
+   "price": {
+    "final": "$11.99",
+    "base": "$14.99",
+    "discount": "-20%",
+    "finalMoney": {
+     "amount": "11.99",
+     "currency": "USD",
+     "discount": "3.00"
+    },
+    "baseMoney": {
+     "amount": "14.99",
+     "currency": "USD"
+    }
+   },
+   "productState": "default",
+   "genres": [
+    {
+     "name": "Action",
+     "slug": "action"
+    },
+    {
+     "name": "Horror",
+     "slug": "horror"
+    },
+    {
+     "name": "Adventure",
+     "slug": "adventure"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Adventure",
+     "slug": "adventure"
+    },
+    {
+     "name": "Action",
+     "slug": "action"
+    },
+    {
+     "name": "Story Rich",
+     "slug": "story-rich"
+    },
+    {
+     "name": "Atmospheric",
+     "slug": "atmospheric"
+    },
+    {
+     "name": "Puzzle",
+     "slug": "puzzle"
+    }
+   ],
+   "reviewsRating": 42,
+   "reviewsCount": 14,
+   "editions": [],
+   "storeLink": "https://www.gog.com/en/game/sanitarium_enhanced"
+  },
+  {
+   "id": "2083551243",
+   "slug": "alphadia_f",
+   "features": [
+    {
+     "name": "Achievements",
+     "slug": "achievements"
+    },
+    {
+     "name": "Cloud saves",
+     "slug": "cloud_saves"
+    },
+    {
+     "name": "Controller support",
+     "slug": "controller_support"
+    },
+    {
+     "name": "Overlay",
+     "slug": "overlay"
+    },
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/cc8e534c467fb3ed65b49c8c8766fa9a75882073b4b85c97b40ce5da8c302d67_{formatter}.jpg",
+    "https://images.gog-statics.com/4132fa9d5037a55ddbab4b2e8acbb1bc772551d1276b4a224d7cf3b867ad1a40_{formatter}.jpg"
+   ],
+   "releaseDate": "2026.12.11",
+   "storeReleaseDate": "2026.12.14",
+   "productType": "game",
+   "title": "Alphadia F",
+   "coverHorizontal": "https://images.gog-statics.com/254ffded0e658683927c16181d38b1601f6fd74e11443100c190b0aa8d4f1e38.png",
+   "coverVertical": "https://images.gog-statics.com/c445e40f6c306539986b2577e65204cf059cfce526c39e8562d60c0132fded0d.jpg",
+   "logo": "https://images.gog-statics.com/675f6de97f228b3223572b49bdb20adf6d6daed68e1ba9ef4d818ef1f8097e74.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/14f6f83808fd1acdd6ee4448b5110fb80bd6555c31b02fb63e24520bd8bfbead.jpg",
+   "developers": [
+    "Exe Create Inc."
+   ],
+   "publishers": [
+    "KEMCO"
+   ],
+   "operatingSystems": [
+    "windows"
+   ],
+   "price": {
+    "final": "$17.99",
+    "base": "$19.99",
+    "discount": "-10%",
+    "finalMoney": {
+     "amount": "17.99",
+     "currency": "USD",
+     "discount": "2.00"
+    },
+    "baseMoney": {
+     "amount": "19.99",
+     "currency": "USD"
+    }
+   },
+   "productState": "default",
+   "genres": [
+    {
+     "name": "Role-playing",
+     "slug": "rpg"
+    },
+    {
+     "name": "Turn-based",
+     "slug": "turnbased"
+    },
+    {
+     "name": "JRPG",
+     "slug": "jrpg"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Indie",
+     "slug": "indie"
+    },
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    },
+    {
+     "name": "Story Rich",
+     "slug": "story-rich"
+    },
+    {
+     "name": "Role-playing",
+     "slug": "role-playing"
+    },
+    {
+     "name": "2D",
+     "slug": "two-dimensional"
+    }
+   ],
+   "reviewsRating": 0,
+   "reviewsCount": 0,
+   "editions": [],
+   "storeLink": "https://www.gog.com/en/game/alphadia_f"
+  }
+ ],
+ "dreamlistGames": [],
+ "filters": {
+  "genres": [
+   {
+    "name": "Action",
+    "slug": "action"
+   },
+   {
+    "name": "Adventure",
+    "slug": "adventure"
+   },
+   {
+    "name": "Racing",
+    "slug": "racing"
+   },
+   {
+    "name": "Role-playing",
+    "slug": "rpg"
+   },
+   {
+    "name": "Shooter",
+    "slug": "shooter"
+   },
+   {
+    "name": "Simulation",
+    "slug": "simulation"
+   },
+   {
+    "name": "Sports",
+    "slug": "sports"
+   },
+   {
+    "name": "Strategy",
+    "slug": "strategy"
+   }
+  ],
+  "tags": [
+   {
+    "name": "Adventure",
+    "slug": "adventure"
+   },
+   {
+    "name": "Indie",
+    "slug": "indie"
+   },
+   {
+    "name": "Action",
+    "slug": "action"
+   },
+   {
+    "name": "Story Rich",
+    "slug": "story-rich"
+   },
+   {
+    "name": "Atmospheric",
+    "slug": "atmospheric"
+   },
+   {
+    "name": "Fantasy",
+    "slug": "fantasy"
+   },
+   {
+    "name": "2D",
+    "slug": "two-dimensional"
+   },
+   {
+    "name": "Strategy",
+    "slug": "strategy"
+   },
+   {
+    "name": "Role-playing",
+    "slug": "role-playing"
+   },
+   {
+    "name": "Exploration",
+    "slug": "exploration"
+   }
+  ],
+  "releaseStatuses": [
+   {
+    "slug": "new-arrival",
+    "name": "New Arrivals"
+   },
+   {
+    "slug": "upcoming",
+    "name": "Upcoming"
+   },
+   {
+    "slug": "early-access",
+    "name": "Early Access"
+   }
+  ],
+  "types": [
+   "game",
+   "dlc",
+   "extras",
+   "pack"
+  ],
+  "fullGenresList": [],
+  "fullTagsList": []
+ },
+ "searchAlgo": "default"
+}

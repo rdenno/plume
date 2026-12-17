@@ -1,0 +1,229 @@
+//! Public data types and callback traits of the client facade.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use plume_core::api::{GameInfo, SavePathSource};
+use plume_core::meta::Platform;
+use plume_core::sync::ConflictChoice;
+use serde::{Deserialize, Serialize};
+
+/// A library game as seen from this device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameView {
+    /// Server-side metadata.
+    pub info: GameInfo,
+    /// Local install record, if installed.
+    pub install: Option<InstallRecord>,
+    /// Installed, and the server has a different build than the installed one.
+    pub update_available: bool,
+    /// Local saves changed but could not be uploaded yet.
+    pub pending_upload: bool,
+}
+
+/// What this device knows about an installed game.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InstallRecord {
+    pub game_id: String,
+    pub title: String,
+    pub install_dir: PathBuf,
+    pub version: Option<String>,
+    pub manifest_hash: String,
+    /// Unix seconds.
+    pub installed_at: i64,
+    pub size_bytes: u64,
+    /// Save revision last pulled from / pushed to the server.
+    pub last_synced_rev: Option<String>,
+    pub last_synced_at: Option<i64>,
+    /// Local saves changed after a failed/offline upload.
+    pub pending_upload: bool,
+    pub last_played_at: Option<i64>,
+    pub playtime_secs: u64,
+}
+
+/// Receives install / verify progress. Calls are throttled and may come from any thread.
+pub trait ProgressSink: Send + Sync {
+    fn on_progress(&self, p: &InstallProgress);
+}
+
+/// A [`ProgressSink`] that ignores everything.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NullProgress;
+
+impl ProgressSink for NullProgress {
+    fn on_progress(&self, _p: &InstallProgress) {}
+}
+
+impl NullProgress {
+    /// Convenience constructor returning an `Arc<dyn ProgressSink>`.
+    pub fn arc() -> Arc<dyn ProgressSink> {
+        Arc::new(NullProgress)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InstallProgress {
+    pub game_id: String,
+    pub phase: InstallPhase,
+    pub current_file: Option<String>,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub files_done: usize,
+    pub files_total: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallPhase {
+    /// Hashing local files and diffing against the manifest.
+    Planning,
+    Downloading,
+    /// Removing stale files and writing the install record.
+    Finalizing,
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallReport {
+    pub game_id: String,
+    pub downloaded_files: usize,
+    pub downloaded_bytes: u64,
+    pub removed_files: usize,
+    pub up_to_date_files: usize,
+}
+
+/// User interaction needed by save sync.
+#[async_trait]
+pub trait SyncUi: Send + Sync {
+    /// The server cannot be reached. Return `true` to launch anyway (risking divergence).
+    async fn confirm_offline(&self, game_id: &str, title: &str) -> bool;
+    /// Both local and cloud saves changed. Pick one side or cancel.
+    async fn resolve_conflict(&self, conflict: &ConflictInfo) -> ConflictChoice;
+    /// Informational status line ("Downloading cloud save...").
+    fn on_status(&self, _game_id: &str, _message: &str) {}
+}
+
+/// A [`SyncUi`] that answers every question with fixed values. Used for `--yes`.
+#[derive(Debug, Clone, Copy)]
+pub struct FixedUi {
+    pub launch_offline: bool,
+    pub conflict: ConflictChoice,
+}
+
+impl FixedUi {
+    /// Launch when offline, abort on conflicts.
+    pub fn non_interactive() -> Self {
+        FixedUi {
+            launch_offline: true,
+            conflict: ConflictChoice::Cancel,
+        }
+    }
+}
+
+#[async_trait]
+impl SyncUi for FixedUi {
+    async fn confirm_offline(&self, _game_id: &str, _title: &str) -> bool {
+        self.launch_offline
+    }
+    async fn resolve_conflict(&self, _conflict: &ConflictInfo) -> ConflictChoice {
+        self.conflict
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConflictInfo {
+    pub game_id: String,
+    pub title: String,
+    pub local: SaveSide,
+    pub cloud: SaveSide,
+}
+
+/// One side of a save conflict.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaveSide {
+    pub revision: String,
+    pub device_name: Option<String>,
+    /// Unix seconds: newest file mtime (local) or upload time (cloud).
+    pub modified_at: Option<i64>,
+    /// Uncompressed size of the save files.
+    pub size_bytes: u64,
+    pub file_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum SyncOutcome {
+    UpToDate,
+    Pulled { revision: String },
+    Pushed { revision: String },
+    KeptLocal { revision: String },
+    UsedCloud { revision: String },
+    Offline,
+    Cancelled,
+    PendingUpload,
+    NoSavePaths,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlayOptions {
+    /// Do not sync saves before/after the game.
+    pub skip_sync: bool,
+    /// Sync saves and build the launch command, but do not start the game.
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayReport {
+    pub game_id: String,
+    pub pre_sync: SyncOutcome,
+    /// Program followed by its arguments (empty when the launch was cancelled).
+    pub command: Vec<String>,
+    pub exit_code: Option<i32>,
+    pub played_secs: u64,
+    pub post_sync: Option<SyncOutcome>,
+}
+
+/// Effective save path templates of a game on this device and where they came from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavePathReport {
+    pub game_id: String,
+    /// `manifest` (plume.toml), `ludusavi`, `detected` or `none`.
+    pub source: SavePathSource,
+    /// Platform whose templates apply to this device's run mode (`windows` under Proton).
+    pub platform: Platform,
+    pub templates: Vec<String>,
+    /// Templates resolved to directories on this machine (inside the Wine prefix for
+    /// Windows builds under Proton).
+    pub roots: Vec<PathBuf>,
+}
+
+/// Steam installation(s) found on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SteamStatus {
+    pub steam_root: Option<PathBuf>,
+    /// Steam user ids (`userdata/<id>`).
+    pub users: Vec<String>,
+    /// Steam appears to be running (it must be restarted to see new shortcuts).
+    pub running: bool,
+}
+
+/// How a Steam shortcut starts a game.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SteamLauncher {
+    /// `"<exe>"` with launch options `--play <id>` (the desktop app).
+    Desktop { exe: PathBuf },
+    /// `"<exe>"` with launch options `play <id> --yes` (the CLI).
+    Cli { exe: PathBuf },
+}
+
+/// One shortcut written to one Steam user's `shortcuts.vdf`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SteamShortcutResult {
+    pub game_id: String,
+    pub app_id: u32,
+    pub user: String,
+    /// Grid art files written (`<appid>p.jpg`, ...).
+    pub art_written: Vec<String>,
+}

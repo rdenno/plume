@@ -1,0 +1,144 @@
+<script lang="ts">
+  import { onMount, tick } from "svelte";
+  import { store } from "./store.svelte";
+  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, statusLabel, statusMessage } from "./format";
+  import { pushLayer } from "./nav";
+  import Art from "./Art.svelte";
+  import type { ArtKind } from "./types";
+
+  let { id, onclose, onoptions }: { id: string; onclose: () => void; onoptions: (id: string) => void } = $props();
+  const game = $derived(store.games.find((g) => g.info.id === id));
+  const info = $derived(game?.info);
+  const act = $derived(store.activity[id]);
+  const ready = $derived(game ? isReady(game) : true);
+  const st = $derived(info?.source?.status ?? "ready");
+  const target = $derived(info ? launchTargetFor(info) : null);
+  const busy = $derived(!!act || (!!game && !game.install && !ready));
+  const md = $derived(info?.metadata ?? null);
+  const developer = $derived(info?.meta.developer ?? md?.developers?.join(", ") ?? null);
+  const year = $derived(info?.meta.release_year ?? md?.release_year ?? null);
+  const genres = $derived(info?.meta.genres?.length ? info.meta.genres : (md?.genres ?? []));
+  const summary = $derived(info?.meta.description ?? md?.summary ?? null);
+  const shots = $derived((info?.art?.screenshots ?? []).slice(0, 5));
+  const backdrop = $derived<ArtKind | null>(
+    !info ? null : hasArt(info, "hero") ? "hero" : hasArt(info, "header") ? "header" : hasArt(info, "cover") ? "cover" : null,
+  );
+  const pct = $derived(
+    act?.kind === "installing" && act.progress && act.progress.bytes_total
+      ? Math.min(100, (act.progress.bytes_done / act.progress.bytes_total) * 100)
+      : 0,
+  );
+  const label = $derived.by(() => {
+    if (!game) return "";
+    if (!act && !game.install && !ready) return statusLabel(st);
+    if (!act) return game.install ? "Play" : "Install";
+    if (act.kind === "installing") return act.progress?.phase === "finalizing" ? "Finalizing…" : act.verify ? "Verifying…" : "Installing…";
+    if (act.kind === "syncing") return act.message || "Syncing…";
+    return "Running";
+  });
+
+  function primary() {
+    if (!game) return;
+    if (game.install) void store.play(id);
+    else void store.install(id);
+  }
+
+  let playBtn: HTMLButtonElement | undefined = $state();
+  onMount(() => {
+    void tick().then(() => playBtn?.focus({ preventScroll: true }));
+    return pushLayer((a) => {
+      if (a === "back") { onclose(); return true; }
+      if (a === "x") { onoptions(id); return true; }
+      return a === "lb" || a === "rb" || a === "start";
+    });
+  });
+</script>
+
+{#if game && info}
+  <div class="detail">
+    <div class="bg">
+      {#if backdrop}<div class="img" class:portrait={backdrop === "cover"}><Art {info} kind={backdrop} /></div>{/if}
+      <div class="shade"></div>
+    </div>
+    <div class="content">
+      <div class="poster"><Art {info} kind="cover"><span class="ph">{info.title}</span></Art></div>
+      <div class="main">
+        <div class="logo"><Art {info} kind="logo" alt={info.title}><h1>{info.title}</h1></Art></div>
+        <div class="chips">
+          {#if game.install}<span class="chip ok">Installed</span>{:else}<span class="chip">Not installed</span>{/if}
+          {#if game.update_available}<span class="chip warn">Update available</span>{/if}
+          {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
+          {#if md?.rating != null}<span class="chip info">★ {Math.round(md.rating)}</span>{/if}
+        </div>
+        <p class="line">
+          {#if year}<span>{year}</span>{/if}
+          {#if developer}<span>{developer}</span>{/if}
+          {#if genres.length}<span>{genres.slice(0, 3).join(" · ")}</span>{/if}
+          <span>{bytes(info.total_size)}</span>
+          {#if game.install}<span>{duration(game.install.playtime_secs)} played · {ago(game.install.last_played_at)}</span>{/if}
+        </p>
+        {#if summary}<p class="summary">{summary}</p>{/if}
+        {#if !ready}<p class="notice {st}"><b>{statusLabel(st)}</b> {statusMessage(game)}</p>{/if}
+        {#if target}<p class="launch">Launches <b>{target.exe.split("/").pop()}</b> · {launchSourceLabel(target.source)}</p>{/if}
+        <p class="saves" class:auto={info.save_paths?.source && info.save_paths.source !== "none"}><span class="dot"></span>{saveStatus(info.save_paths?.source)}</p>
+
+        <div class="actions">
+          <button class="btn primary big play" bind:this={playBtn} disabled={busy} onclick={primary}>{label}</button>
+          {#if game.install && game.update_available && !busy}
+            <button class="btn big" onclick={() => store.install(id)}>Update</button>
+          {/if}
+          {#if game.install}
+            <button class="btn big" disabled={busy} onclick={() => store.syncOnly(id)}>Sync saves</button>
+          {/if}
+          <button class="btn big" onclick={() => onoptions(id)}>Options</button>
+        </div>
+        {#if act?.kind === "installing"}
+          <div class="track"><div class="fill" style:width="{pct}%"></div></div>
+        {/if}
+      </div>
+    </div>
+    {#if shots.length}
+      <div class="shots">
+        {#each shots as src}<img {src} alt="" loading="lazy" draggable="false" />{/each}
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .detail { position: absolute; inset: 0 0 64px 0; z-index: 20; background: var(--bg-deep); display: flex; flex-direction: column; padding: 56px 64px 28px; animation: in .22s ease-out; overflow: hidden; }
+  @keyframes in { from { opacity: 0; transform: scale(1.02); } }
+  .bg { position: absolute; inset: 0; }
+  .bg .img { position: absolute; inset: -20px; filter: blur(3px) brightness(.55) saturate(1.1); }
+  .bg .img.portrait { filter: blur(34px) brightness(.45) saturate(1.3); }
+  .shade { position: absolute; inset: 0; background: linear-gradient(90deg, #060a12f2 0%, #060a12cc 38%, #060a1255 100%), linear-gradient(to top, #060a12 0%, transparent 45%); }
+  .content { position: relative; display: flex; gap: 44px; flex: 1; min-height: 0; align-items: flex-start; }
+  .poster { width: 268px; aspect-ratio: 342 / 482; flex: none; border-radius: 16px; overflow: hidden; box-shadow: 0 24px 60px #000d, 0 0 0 2px #38bdf855; background: linear-gradient(160deg, #0c4a6e, #0b1320); display: grid; place-items: center; }
+  .ph { font-size: 26px; font-weight: 800; padding: 20px; text-align: center; }
+  .main { display: grid; gap: 14px; align-content: start; min-width: 0; flex: 1; }
+  .logo { height: 96px; width: 460px; display: flex; align-items: flex-end; }
+  .logo :global(img) { filter: drop-shadow(0 4px 14px #000d); }
+  h1 { font-size: 50px; line-height: 1.05; text-shadow: 0 4px 20px #000; letter-spacing: -.01em; }
+  .chips { display: flex; gap: 8px; }
+  .chips .chip { font-size: 14px; padding: 4px 12px; }
+  .line { margin: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; color: #b6cde6; font-size: 17px; }
+  .line span + span::before { content: "·"; margin-right: 18px; color: var(--muted); }
+  .summary { margin: 0; font-size: 18px; line-height: 1.5; color: #d3e6f7; max-width: 760px; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .saves { margin: 0; display: flex; gap: 10px; align-items: center; color: var(--muted); font-size: 16px; }
+  .saves .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); }
+  .saves.auto { color: #bfe3f9; }
+  .saves.auto .dot { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .notice { margin: 0; font-size: 17px; padding: 10px 16px; border-radius: 12px; background: #0a2236; border: 1px solid #075985; color: #cfe3f5; max-width: 760px; }
+  .notice b { color: var(--accent); margin-right: 6px; }
+  .notice.failed { background: #2a1116; border-color: #7f1d1d; } .notice.failed b { color: var(--danger); }
+  .notice.unsupported { background: #2a1d09; border-color: #78350f; } .notice.unsupported b { color: var(--warn); }
+  .launch { margin: 0; color: var(--muted); font-size: 15px; } .launch b { color: #cfe3f5; font-weight: 600; }
+  .actions { display: flex; gap: 14px; margin-top: 6px; }
+  .btn.big { padding: 16px 34px; font-size: 22px; border-radius: 14px; transition: transform .14s, box-shadow .14s; }
+  .play { min-width: 230px; }
+  .btn:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px #38bdf866, 0 0 30px #38bdf88a; transform: scale(1.06); }
+  .track { height: 10px; background: #0b1320; border-radius: 99px; overflow: hidden; border: 1px solid var(--line); max-width: 560px; }
+  .fill { height: 100%; background: linear-gradient(90deg, var(--accent-dim), var(--accent)); }
+  .shots { position: relative; display: flex; gap: 12px; flex: none; }
+  .shots img { height: 110px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; border: 1px solid #38bdf833; box-shadow: 0 8px 20px #0009; }
+</style>

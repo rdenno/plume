@@ -1,0 +1,74 @@
+# Example plume-server configuration. Run with:
+#   plume-server --config examples/server/plume-server.toml
+# Command-line flags and PLUME_* environment variables override these values.
+
+# Address to listen on.
+bind = "0.0.0.0:7878"
+
+# One directory per game: <library_dir>/<slug>/ (slug: [a-z0-9._-]).
+library_dir = "./examples/library"
+
+# plume.db and saves/<game_id>/<revision>.tar.zst live here.
+data_dir = "./data"
+
+# Accepted bearer tokens. Leave empty or omit to DISABLE authentication (not recommended).
+tokens = ["change-me"]
+
+# Seconds between periodic library rescans; 0 disables (use POST /api/v1/library/scan).
+scan_interval_secs = 300
+
+# Maximum uncompressed size of one save upload, in bytes (512 MiB).
+max_save_bytes = 536870912
+
+# Save revisions kept per game. The current head is never pruned.
+save_retention = 50
+
+# Webhooks (repeatable). Omit `events` or leave it empty to receive every event:
+# wishlist.added, wishlist.removed, wishlist.updated, library.game_added,
+# library.game_updated, library.game_removed, save.uploaded, metadata.updated
+# [[webhooks]]
+# url = "http://questarr-bridge:8080/plume"
+# events = ["wishlist.added", "wishlist.removed"]
+# secret = "hmac-secret"        # optional; adds X-Plume-Signature: sha256=<hex>
+
+# Online metadata and artwork (description, genres, cover/hero/logo/header). Works with no
+# configuration through the keyless Steam store. For better coverage add IGDB: create a free
+# application at https://dev.twitch.tv/console (one time, for the whole server) and paste its
+# Client ID and secret. Env vars: PLUME_IGDB_CLIENT_ID, PLUME_IGDB_CLIENT_SECRET, PLUME_METADATA.
+# [metadata]
+# enabled = true
+# igdb_client_id = ""
+# igdb_client_secret = ""
+# steam = true               # keyless Steam store provider / fallback
+# refresh_days = 30          # refetch metadata older than this
+# request_delay_ms = 250     # pause between lookups
+
+# Save locations come from the community Ludusavi manifest, downloaded and refreshed by the
+# server, so players never configure paths. Env var: PLUME_LUDUSAVI.
+# [ludusavi]
+# enabled = true             # false: no download (a cached <data_dir>/ludusavi/manifest.yaml is still used)
+# refresh_hours = 168        # conditional (ETag) refresh interval; 0 = only at startup
+# url = "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/master/data/manifest.yaml"
+
+# Archives and installers dropped into the library (loose .zip/.7z/.tar.*/.rar files, GOG
+# setup_*.exe + .bin parts, GOG Linux .sh, or a folder holding only such files) are unpacked by
+# a background worker into <data_dir>/unpacked/<slug>. Needs `innoextract` (GOG / Inno Setup .exe),
+# `7z` (NSIS .exe, .rar fallback) and optionally `unrar`; the Docker image has innoextract and 7z.
+# [unpack]
+# enabled = true
+# dir = "./data/unpacked"            # default: <data_dir>/unpacked
+# delete_source_after = false        # true: delete the archive/installer after a successful unpack
+# max_unpack_bytes = 549755813888    # cap per game (512 GiB)
+# innoextract = "innoextract"        # program name on PATH or an absolute path
+# sevenzip = "7z"
+# unrar = "unrar"
+
+# Discover page: browse games you do not own (GOG catalogue + Steam store, keyless). Only the
+# server contacts these services; responses are cached. Env var: PLUME_DISCOVER, flag --discover.
+# [discover]
+# enabled = true
+# country = "US"
+# locale = "en-US"
+# gog = true
+# steam = true
+# hide_adult = true     # leave out adult-only games (GOG nsfw/hentai tags)

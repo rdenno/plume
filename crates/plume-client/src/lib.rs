@@ -1,0 +1,774 @@
+//! `plume-client` — the Plume launcher core: install games from a Plume server, launch them
+//! (natively or through umu-launcher/Proton) and keep their saves in sync.
+//!
+//! The entry point is the [`Plume`] facade. Interactive decisions (offline launch, save
+//! conflicts) go through the [`SyncUi`] trait; install progress through [`ProgressSink`].
+//!
+//! Modules: [`config`], [`launch`] (command construction), [`saves`] (save roots), [`fmt`];
+//! the rest is internal (HTTP client, state file, install engine, sync state machine, save
+//! detection in `detect`, Steam shortcuts in `steam`).
+//!
+//! Save locations need no user work: the server resolves them (plume.toml, its Ludusavi
+//! manifest, paths other devices detected) and the client falls back to detecting them by
+//! diffing the filesystem around a play session. `Config::ludusavi_manifest` is only an
+//! optional offline fallback.
+
+mod api;
+pub mod config;
+mod detect;
+pub mod error;
+pub mod fmt;
+mod install;
+pub mod launch;
+pub mod saves;
+mod savesync;
+mod state;
+mod steam;
+mod types;
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+
+pub use plume_core;
+pub use plume_core::api::{
+    BrowsePage, BrowseQuery, DetectedSavePaths, DiscoverCategory, DiscoverDetail, DiscoverHome,
+    DiscoverItem, DiscoverSection, GameArt, GameInfo, GameMetadata, GameSource, LaunchCandidate,
+    LaunchPin, LaunchSource, LaunchSources, MetadataCandidate, MetadataMatchRequest,
+    MetadataSource, NewWishlistItem, SavePathSet, SavePathSource, SaveRevision, ScanReport,
+    SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus, VideoLink, WishlistItem,
+    ART_KINDS,
+};
+pub use plume_core::meta::Platform;
+pub use plume_core::sync::ConflictChoice;
+
+pub use crate::config::Config;
+pub use crate::error::{Error, Result};
+pub use crate::steam::default_launcher;
+pub use crate::types::*;
+
+use crate::api::ApiClient;
+use crate::savesync::GameCtx;
+use crate::state::{State, StateStore};
+use plume_core::meta::GameMeta;
+use plume_core::savepath::{effective_templates, resolve_roots};
+
+fn now_secs() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+/// Shared state behind [`Plume`].
+pub(crate) struct Inner {
+    config: RwLock<Config>,
+    config_path: Option<PathBuf>,
+    api: RwLock<Arc<ApiClient>>,
+    state: Mutex<StateStore>,
+    busy: Mutex<HashSet<String>>,
+    ludusavi: Mutex<Option<(PathBuf, Arc<saves::LudusaviIndex>)>>,
+}
+
+impl Inner {
+    pub(crate) fn cfg(&self) -> Config {
+        self.config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub(crate) fn api(&self) -> Arc<ApiClient> {
+        self.api.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Read state. The lock is never held across an `.await`.
+    pub(crate) fn read_state<R>(&self, f: impl FnOnce(&State) -> R) -> R {
+        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        f(&g.state)
+    }
+
+    /// Mutate state and persist it atomically.
+    pub(crate) fn with_state<R>(&self, f: impl FnOnce(&mut State) -> R) -> Result<R> {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let r = f(&mut g.state);
+        g.save()?;
+        Ok(r)
+    }
+
+    fn record(&self, id: &str) -> Result<InstallRecord> {
+        self.read_state(|s| s.games.get(id).cloned())
+            .ok_or_else(|| Error::NotInstalled(id.to_string()))
+    }
+
+    /// Latest `plume.toml` and save path set from the server (cached in `state.json`), or
+    /// the cached copies when offline. The set is completed with templates this device
+    /// detected for platforms the server does not know yet; those are (re)reported.
+    async fn game_data(&self, id: &str) -> Result<(GameMeta, SavePathSet)> {
+        let api = self.api();
+        match api.game(id).await {
+            Ok(info) => {
+                let meta = info.meta.clone();
+                let server_set = info.save_paths.clone();
+                let pending = self.with_state(|s| {
+                    s.meta.insert(id.to_string(), info.meta);
+                    s.save_paths.insert(id.to_string(), info.save_paths);
+                    // The server's value wins as soon as it has one for a platform.
+                    let det = s.detected.entry(id.to_string()).or_default();
+                    det.retain(|d| server_set.for_platform(d.platform).is_empty());
+                    det.clone()
+                })?;
+                for d in &pending {
+                    if let Err(e) = api.post_detected(id, d).await {
+                        tracing::debug!("re-reporting detected save paths of {id}: {e}");
+                        break;
+                    }
+                }
+                Ok((meta, saves::merged_server_set(Some(&server_set), &pending)))
+            }
+            Err(Error::Unreachable(msg)) => {
+                let meta = self
+                    .read_state(|s| s.meta.get(id).cloned())
+                    .ok_or(Error::Unreachable(msg))?;
+                let (set, det) = self.read_state(|s| {
+                    (
+                        s.save_paths.get(id).cloned(),
+                        s.detected.get(id).cloned().unwrap_or_default(),
+                    )
+                });
+                Ok((meta, saves::merged_server_set(set.as_ref(), &det)))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn ludusavi_index(&self) -> Option<Arc<saves::LudusaviIndex>> {
+        let path = self.cfg().ludusavi_manifest?;
+        {
+            let g = self.ludusavi.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((p, idx)) = g.as_ref() {
+                if *p == path {
+                    return Some(idx.clone());
+                }
+            }
+        }
+        let p2 = path.clone();
+        let loaded = tokio::task::spawn_blocking(move || saves::load_ludusavi(&p2))
+            .await
+            .ok()?;
+        match loaded {
+            Ok(idx) => {
+                let idx = Arc::new(idx);
+                *self.ludusavi.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((path, idx.clone()));
+                Some(idx)
+            }
+            Err(e) => {
+                tracing::warn!("cannot load Ludusavi manifest: {e}");
+                None
+            }
+        }
+    }
+
+    /// Resolve effective save templates (`plume.toml`, then the server's set, then the
+    /// optional local Ludusavi manifest) into roots for this machine.
+    async fn game_ctx(
+        &self,
+        id: &str,
+        title: &str,
+        install_dir: &Path,
+        meta: &GameMeta,
+        set: &SavePathSet,
+        mode: launch::RunMode,
+    ) -> GameCtx {
+        let cfg = self.cfg();
+        let platform = saves::mode_platform(mode);
+        let known = !meta.saves.disabled
+            && (!plume_core::savepath::templates_for(meta, platform, None).is_empty()
+                || !set.for_platform(platform).is_empty());
+        let index = if !known && !meta.saves.disabled && cfg.ludusavi_manifest.is_some() {
+            self.ludusavi_index().await
+        } else {
+            None
+        };
+        let lud = index
+            .as_ref()
+            .and_then(|i| saves::find_ludusavi(i, meta, title));
+        let templates = effective_templates(meta, Some(set), platform, lud);
+        let source = saves::template_source(meta, set, platform, lud.is_some());
+        let pctx = saves::path_context(&cfg, id, install_dir, mode);
+        let roots = resolve_roots(&pctx, &templates);
+        GameCtx {
+            id: id.to_string(),
+            title: title.to_string(),
+            roots,
+            templates,
+            source,
+            platform,
+            pctx,
+        }
+    }
+
+    /// Snapshot-diff after a play session: derive templates, cache and report them, and
+    /// switch `ctx` to the detected roots so the post-exit upload uses them.
+    async fn detect_after(&self, ctx: &mut GameCtx, plan: &DetectPlan, before: detect::Snapshot) {
+        let after = match detect::snapshot_async(plan.roots.clone(), plan.skip.clone()).await {
+            Ok(a) => a,
+            Err(e) => {
+                tracing::warn!("save detection for {} failed: {e}", ctx.id);
+                return;
+            }
+        };
+        let pctx = ctx.pctx.clone();
+        let roots = plan.roots.clone();
+        let manifest = plan.manifest.clone();
+        let templates = tokio::task::spawn_blocking(move || {
+            detect::derive_templates(&pctx, &roots, &manifest, &before, &after)
+        })
+        .await
+        .unwrap_or_default();
+        if templates.is_empty() {
+            tracing::debug!("save detection for {}: nothing plausible changed", ctx.id);
+            return;
+        }
+        tracing::info!("detected save locations for {}: {templates:?}", ctx.id);
+        let report = DetectedSavePaths {
+            platform: ctx.platform,
+            templates: templates.clone(),
+        };
+        let stored = report.clone();
+        let _ = self.with_state(|s| {
+            let list = s.detected.entry(ctx.id.clone()).or_default();
+            list.retain(|d| d.platform != stored.platform);
+            list.push(stored);
+        });
+        match self.api().post_detected(&ctx.id, &report).await {
+            Ok(true) => {}
+            Ok(false) => tracing::debug!("server does not support detected save paths"),
+            Err(e) => tracing::warn!("reporting detected save paths of {}: {e}", ctx.id),
+        }
+        ctx.roots = resolve_roots(&ctx.pctx, &templates);
+        ctx.templates = templates;
+        ctx.source = SavePathSource::Detected;
+    }
+
+    fn mode_for(meta: &plume_core::meta::GameMeta) -> launch::RunMode {
+        let platform = plume_core::meta::Platform::current();
+        launch::select_target(meta, platform)
+            .map(|(m, _)| m)
+            .unwrap_or(launch::RunMode::Native(platform))
+    }
+}
+
+/// What to watch while a game without known save locations runs.
+struct DetectPlan {
+    roots: Vec<detect::Root>,
+    skip: Vec<PathBuf>,
+    /// Install-relative paths of the game's own files.
+    manifest: HashSet<String>,
+}
+
+/// Marks a game as busy until dropped.
+struct BusyGuard {
+    inner: Arc<Inner>,
+    id: String,
+}
+
+impl BusyGuard {
+    fn acquire(inner: &Arc<Inner>, id: &str) -> Result<Self> {
+        let mut set = inner.busy.lock().unwrap_or_else(|e| e.into_inner());
+        if !set.insert(id.to_string()) {
+            return Err(Error::Busy(id.to_string()));
+        }
+        Ok(BusyGuard {
+            inner: inner.clone(),
+            id: id.to_string(),
+        })
+    }
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.inner
+            .busy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
+    }
+}
+
+/// The Plume client facade. Cheap to clone (shared inner state); safe to use from many tasks.
+#[derive(Clone)]
+pub struct Plume {
+    inner: Arc<Inner>,
+}
+
+impl Plume {
+    /// Create a client from an in-memory configuration (not persisted by
+    /// [`Plume::set_config`]). State lives in `<config.data_dir>/state.json`.
+    pub fn new(config: Config) -> Result<Plume> {
+        Self::build(config, None)
+    }
+
+    /// Load the config from [`Config::default_path`] (creating defaults) and keep it in
+    /// sync: [`Plume::set_config`] writes back to that file.
+    pub fn load() -> Result<Plume> {
+        Self::open(Config::default_path())
+    }
+
+    /// Like [`Plume::load`] with an explicit config file.
+    pub fn open(path: impl Into<PathBuf>) -> Result<Plume> {
+        let path = path.into();
+        let config = Config::load_from(&path)?;
+        Self::build(config, Some(path))
+    }
+
+    fn build(config: Config, config_path: Option<PathBuf>) -> Result<Plume> {
+        let api = ApiClient::new(&config)?;
+        let state = StateStore::open(&config.data_dir)?;
+        Ok(Plume {
+            inner: Arc::new(Inner {
+                config: RwLock::new(config),
+                config_path,
+                api: RwLock::new(Arc::new(api)),
+                state: Mutex::new(state),
+                busy: Mutex::new(HashSet::new()),
+                ludusavi: Mutex::new(None),
+            }),
+        })
+    }
+
+    /// Current configuration.
+    pub fn config(&self) -> Config {
+        self.inner.cfg()
+    }
+
+    /// Replace the configuration (server URL/token take effect immediately; `data_dir`
+    /// changes need a restart). Persisted when this client was created with
+    /// [`Plume::load`] / [`Plume::open`].
+    pub fn set_config(&self, config: Config) -> Result<()> {
+        let api = ApiClient::new(&config)?;
+        if let Some(path) = &self.inner.config_path {
+            config.save_to(path)?;
+        }
+        *self.inner.api.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(api);
+        *self.inner.config.write().unwrap_or_else(|e| e.into_inner()) = config;
+        Ok(())
+    }
+
+    /// `GET /api/v1/info` (works without a token).
+    pub async fn server_info(&self) -> Result<ServerInfo> {
+        self.inner.api().info().await
+    }
+
+    /// All library games, merged with local install state.
+    pub async fn list_games(&self) -> Result<Vec<GameView>> {
+        let infos = self.inner.api().games().await?;
+        Ok(infos.into_iter().map(|i| self.view(i)).collect())
+    }
+
+    /// One library game.
+    pub async fn game(&self, id: &str) -> Result<GameView> {
+        let info = self.inner.api().game(id).await?;
+        Ok(self.view(info))
+    }
+
+    fn view(&self, info: GameInfo) -> GameView {
+        let install = self.inner.read_state(|s| s.games.get(&info.id).cloned());
+        let update_available = install
+            .as_ref()
+            .is_some_and(|r| r.manifest_hash != info.manifest_hash);
+        let pending_upload = install.as_ref().is_some_and(|r| r.pending_upload);
+        GameView {
+            info,
+            install,
+            update_available,
+            pending_upload,
+        }
+    }
+
+    /// Install (or update to the server's current build). Resumes interrupted downloads.
+    pub async fn install(
+        &self,
+        id: &str,
+        progress: Arc<dyn ProgressSink>,
+    ) -> Result<InstallReport> {
+        self.install_impl(id, progress, false).await
+    }
+
+    /// Re-hash every installed file and re-download anything missing or corrupt.
+    pub async fn verify(&self, id: &str, progress: Arc<dyn ProgressSink>) -> Result<InstallReport> {
+        if self.inner.read_state(|s| !s.games.contains_key(id)) {
+            return Err(Error::NotInstalled(id.to_string()));
+        }
+        self.install_impl(id, progress, true).await
+    }
+
+    async fn install_impl(
+        &self,
+        id: &str,
+        progress: Arc<dyn ProgressSink>,
+        force_rehash: bool,
+    ) -> Result<InstallReport> {
+        let _guard = BusyGuard::acquire(&self.inner, id)?;
+        let cfg = self.inner.cfg();
+        let api = self.inner.api();
+        let info = api.game(id).await?;
+        if info.source.status != UnpackStatus::Ready {
+            let status = serde_json::to_value(info.source.status)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_else(|| "not_ready".into());
+            return Err(Error::NotReady(
+                status,
+                info.source.message.clone().unwrap_or_default(),
+            ));
+        }
+        let manifest = api.manifest(id).await?;
+        let install_dir = self
+            .inner
+            .read_state(|s| s.games.get(id).map(|r| r.install_dir.clone()))
+            .unwrap_or_else(|| cfg.library_dir.join(id));
+        let previous = self
+            .inner
+            .read_state(|s| s.files.get(id).cloned().unwrap_or_default());
+        let outcome = install::run(install::InstallJob {
+            api,
+            concurrency: cfg.download_concurrency,
+            install_dir: install_dir.clone(),
+            manifest: manifest.clone(),
+            previous,
+            force_rehash,
+            progress,
+        })
+        .await;
+        let outcome = match outcome {
+            Ok(o) => o,
+            Err(e) => return Err(e),
+        };
+        let now = now_secs();
+        self.inner.with_state(|s| {
+            let old = s.games.get(id).cloned();
+            s.games.insert(
+                id.to_string(),
+                InstallRecord {
+                    game_id: id.to_string(),
+                    title: info.title.clone(),
+                    install_dir,
+                    version: manifest.version.clone(),
+                    manifest_hash: manifest.manifest_hash.clone(),
+                    installed_at: old.as_ref().map_or(now, |o| o.installed_at),
+                    size_bytes: manifest.total_size,
+                    last_synced_rev: old.as_ref().and_then(|o| o.last_synced_rev.clone()),
+                    last_synced_at: old.as_ref().and_then(|o| o.last_synced_at),
+                    pending_upload: old.as_ref().is_some_and(|o| o.pending_upload),
+                    last_played_at: old.as_ref().and_then(|o| o.last_played_at),
+                    playtime_secs: old.as_ref().map_or(0, |o| o.playtime_secs),
+                },
+            );
+            s.files.insert(id.to_string(), outcome.files);
+            s.meta.insert(id.to_string(), info.meta);
+        })?;
+        Ok(outcome.report)
+    }
+
+    /// Remove the game files (and optionally its Wine prefix). Save backups are kept.
+    pub async fn uninstall(&self, id: &str, remove_prefix: bool) -> Result<()> {
+        let _guard = BusyGuard::acquire(&self.inner, id)?;
+        let rec = self.inner.record(id)?;
+        let cfg = self.inner.cfg();
+        let dir = rec.install_dir.clone();
+        let prefix = cfg.prefixes_dir.join(id);
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            if dir.exists() {
+                std::fs::remove_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
+            }
+            if remove_prefix && prefix.exists() {
+                std::fs::remove_dir_all(&prefix).map_err(|e| Error::io(&prefix, e))?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| Error::Other(format!("uninstall task failed: {e}")))??;
+        self.inner.with_state(|s| {
+            s.games.remove(id);
+            s.files.remove(id);
+        })
+    }
+
+    /// Run the save sync state machine on demand (the same one `play` runs before launch).
+    pub async fn sync_saves(&self, id: &str, ui: Arc<dyn SyncUi>) -> Result<SyncOutcome> {
+        let _guard = BusyGuard::acquire(&self.inner, id)?;
+        let rec = self.inner.record(id)?;
+        let (meta, set) = self.inner.game_data(id).await?;
+        let mode = Inner::mode_for(&meta);
+        let ctx = self
+            .inner
+            .game_ctx(id, &rec.title, &rec.install_dir, &meta, &set, mode)
+            .await;
+        self.inner.pre_sync(&ctx, ui.as_ref()).await
+    }
+
+    /// Sync saves, launch the game, wait for it to exit, sync again.
+    ///
+    /// Returns with `pre_sync == Cancelled` (and does not launch) if the user cancels the
+    /// offline or conflict dialog. With `dry_run` the saves are still synced but the game
+    /// is not started.
+    pub async fn play(
+        &self,
+        id: &str,
+        ui: Arc<dyn SyncUi>,
+        opts: PlayOptions,
+    ) -> Result<PlayReport> {
+        let _guard = BusyGuard::acquire(&self.inner, id)?;
+        let rec = self.inner.record(id)?;
+        let cfg = self.inner.cfg();
+        let (meta, set) = self.inner.game_data(id).await?;
+        let platform = Platform::current();
+        let cmd = launch::build_launch_command(&cfg, id, &meta, &rec.install_dir, platform)?;
+        let mut ctx = self
+            .inner
+            .game_ctx(id, &rec.title, &rec.install_dir, &meta, &set, cmd.mode)
+            .await;
+
+        let pre_sync = if opts.skip_sync {
+            SyncOutcome::NoSavePaths
+        } else {
+            self.inner.pre_sync(&ctx, ui.as_ref()).await?
+        };
+        let mut report = PlayReport {
+            game_id: id.to_string(),
+            pre_sync,
+            command: Vec::new(),
+            exit_code: None,
+            played_secs: 0,
+            post_sync: None,
+        };
+        if report.pre_sync == SyncOutcome::Cancelled {
+            return Ok(report);
+        }
+        report.command = cmd.argv();
+        if opts.dry_run {
+            return Ok(report);
+        }
+        if cmd.mode == launch::RunMode::Proton {
+            if !launch::program_exists(&cmd.program) {
+                return Err(Error::UmuMissing(cmd.program.clone()));
+            }
+            let prefix = cfg.prefixes_dir.join(id);
+            std::fs::create_dir_all(&prefix).map_err(|e| Error::io(&prefix, e))?;
+        }
+        // Watch the filesystem around this session (§4.2) when there are no known save
+        // locations, or when the known (non-plume.toml) ones hold nothing yet — if they are
+        // still empty after the game exits, the Ludusavi/detected guess was wrong.
+        let known_empty = !ctx.templates.is_empty()
+            && ctx.source != SavePathSource::Manifest
+            && roots_empty(&ctx.roots).await;
+        let plan = ((ctx.templates.is_empty() || known_empty) && !meta.saves.disabled).then(|| {
+            DetectPlan {
+                roots: detect::candidate_roots(&ctx.pctx, &rec.install_dir),
+                skip: detect::skip_paths(&cfg, &ctx.pctx),
+                manifest: self
+                    .inner
+                    .read_state(|s| s.files.get(id).map(|f| f.keys().cloned().collect()))
+                    .unwrap_or_default(),
+            }
+        });
+        let before = match &plan {
+            Some(p) => {
+                ui.on_status(id, "Preparing save detection...");
+                match detect::snapshot_async(p.roots.clone(), p.skip.clone()).await {
+                    Ok(b) => Some(b),
+                    Err(e) => {
+                        tracing::warn!("save detection snapshot failed: {e}");
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
+        ui.on_status(id, "Launching game...");
+        let (exit_code, played_secs) = launch::run(&cmd, || ui.on_status(id, "Running")).await?;
+        report.exit_code = exit_code;
+        report.played_secs = played_secs;
+        if let (Some(plan), Some(before)) = (&plan, before) {
+            if ctx.templates.is_empty() || roots_empty(&ctx.roots).await {
+                ui.on_status(id, "Detecting save locations...");
+                let known = std::mem::take(&mut ctx.templates);
+                self.inner.detect_after(&mut ctx, plan, before).await;
+                if ctx.templates.is_empty() {
+                    ctx.templates = known; // nothing detected: keep what we had
+                } else {
+                    // Keep the known paths too (the server merges them the same way).
+                    for t in known.into_iter().rev() {
+                        if !ctx.templates.contains(&t) {
+                            ctx.templates.insert(0, t);
+                        }
+                    }
+                    ctx.roots = resolve_roots(&ctx.pctx, &ctx.templates);
+                }
+            }
+        }
+        let finished = now_secs();
+        self.inner.with_state(|s| {
+            if let Some(r) = s.games.get_mut(id) {
+                r.last_played_at = Some(finished);
+                r.playtime_secs += played_secs;
+            }
+        })?;
+        if !opts.skip_sync {
+            ui.on_status(id, "Syncing saves...");
+            report.post_sync = Some(match self.inner.post_sync(&ctx).await {
+                Ok(o) => o,
+                Err(e) => {
+                    tracing::warn!("post-exit sync of {id} failed: {e}");
+                    self.inner.set_pending_upload(id, true)?;
+                    SyncOutcome::PendingUpload
+                }
+            });
+        }
+        Ok(report)
+    }
+
+    /// Cloud save history of a game, newest first.
+    pub async fn save_history(&self, id: &str) -> Result<Vec<SaveRevision>> {
+        self.inner.api().saves(id).await
+    }
+
+    /// Cover image as `(content-type, bytes)`, or `None` when the game has none.
+    pub async fn cover(&self, id: &str) -> Result<Option<(String, Vec<u8>)>> {
+        match self.art(id, "cover").await {
+            Ok(Some(c)) => Ok(Some(c)),
+            Ok(None) | Err(Error::NotFound(_)) => self.inner.api().cover(id).await,
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Artwork of `kind` (`cover`, `hero`, `logo` or `header`; see [`ART_KINDS`]) as
+    /// `(content-type, bytes)`, or `None` when the game has none.
+    pub async fn art(&self, id: &str, kind: &str) -> Result<Option<(String, Vec<u8>)>> {
+        if !ART_KINDS.contains(&kind) {
+            return Err(Error::Other(format!(
+                "unknown art kind '{kind}' (valid: {})",
+                ART_KINDS.join(", ")
+            )));
+        }
+        self.inner.api().art(id, kind).await
+    }
+
+    /// Search IGDB / Steam for metadata candidates (`GET /api/v1/metadata/search`).
+    pub async fn metadata_search(&self, q: &str) -> Result<Vec<MetadataCandidate>> {
+        self.inner.api().metadata_search(q).await
+    }
+
+    /// Pin the metadata match of a game (fixes a wrong guess) and refetch it.
+    pub async fn metadata_match(&self, id: &str, req: MetadataMatchRequest) -> Result<GameInfo> {
+        self.inner.api().metadata_match(id, &req).await
+    }
+
+    /// Refetch a game's metadata and art from the provider it is matched to.
+    pub async fn metadata_refresh(&self, id: &str) -> Result<GameInfo> {
+        self.inner.api().metadata_refresh(id).await
+    }
+
+    /// Effective save templates for this device's run mode, where they came from and what
+    /// they resolve to here. Works offline from the cached server answer.
+    pub async fn save_paths(&self, id: &str) -> Result<SavePathReport> {
+        let (meta, set) = self.inner.game_data(id).await?;
+        let (title, install_dir) = match self.inner.read_state(|s| s.games.get(id).cloned()) {
+            Some(r) => (r.title, r.install_dir),
+            None => (id.to_string(), self.inner.cfg().library_dir.join(id)),
+        };
+        let mode = Inner::mode_for(&meta);
+        let ctx = self
+            .inner
+            .game_ctx(id, &title, &install_dir, &meta, &set, mode)
+            .await;
+        let roots = ctx
+            .templates
+            .iter()
+            .filter_map(|t| ctx.pctx.expand(t))
+            .map(PathBuf::from)
+            .collect();
+        Ok(SavePathReport {
+            game_id: id.to_string(),
+            source: ctx.source,
+            platform: ctx.platform,
+            templates: ctx.templates,
+            roots,
+        })
+    }
+
+    pub async fn wishlist(&self) -> Result<Vec<WishlistItem>> {
+        self.inner.api().wishlist().await
+    }
+
+    pub async fn wishlist_add(&self, item: NewWishlistItem) -> Result<WishlistItem> {
+        self.inner.api().wishlist_add(&item).await
+    }
+
+    pub async fn wishlist_remove(&self, id: i64) -> Result<()> {
+        self.inner.api().wishlist_remove(id).await
+    }
+
+    /// The store front page (sections + categories).
+    pub async fn discover_home(&self) -> Result<DiscoverHome> {
+        self.inner.api().discover_home().await
+    }
+
+    pub async fn discover_browse(&self, q: BrowseQuery) -> Result<BrowsePage> {
+        self.inner.api().discover_browse(&q).await
+    }
+
+    pub async fn discover_categories(&self) -> Result<Vec<DiscoverCategory>> {
+        self.inner.api().discover_categories().await
+    }
+
+    /// Store page for a Discover key such as `gog:1207658924`.
+    pub async fn discover_item(&self, key: &str) -> Result<DiscoverDetail> {
+        self.inner.api().discover_item(key).await
+    }
+
+    /// Add a Discover item to the wishlist (idempotent).
+    pub async fn discover_wishlist(&self, key: &str) -> Result<WishlistItem> {
+        self.inner.api().discover_wishlist(key).await
+    }
+
+    /// All launch candidates the server found for a game.
+    pub async fn launch_candidates(&self, id: &str) -> Result<Vec<LaunchCandidate>> {
+        self.inner.api().launch_candidates(id).await
+    }
+
+    pub async fn pin_launch(&self, id: &str, pin: LaunchPin) -> Result<GameInfo> {
+        self.inner.api().pin_launch(id, &pin).await
+    }
+
+    pub async fn unpin_launch(&self, id: &str, platform: Platform) -> Result<GameInfo> {
+        self.inner.api().unpin_launch(id, platform).await
+    }
+
+    /// Ask the server to rescan its library now.
+    pub async fn scan_library(&self) -> Result<ScanReport> {
+        self.inner.api().scan().await
+    }
+
+    /// Installed games (works offline), sorted by game id.
+    pub fn installed(&self) -> Vec<InstallRecord> {
+        self.inner
+            .read_state(|s| s.games.values().cloned().collect())
+    }
+
+    /// Directory with local save backups of `id` (`save-backups/<id>/`).
+    pub fn backup_dir(&self, id: &str) -> PathBuf {
+        saves::backup_dir(&self.inner.cfg(), id)
+    }
+}
+
+/// True when the save roots currently contain no files.
+async fn roots_empty(roots: &[plume_core::bundle::SaveRoot]) -> bool {
+    let roots = roots.to_vec();
+    tokio::task::spawn_blocking(move || {
+        plume_core::bundle::collect_save_files(&roots)
+            .map(|f| f.is_empty())
+            .unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false)
+}

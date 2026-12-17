@@ -1,0 +1,382 @@
+export interface Config {
+  server_url: string;
+  token: string | null;
+  device_id: string;
+  device_name: string;
+  library_dir: string;
+  prefixes_dir: string;
+  data_dir: string;
+  umu_run: string;
+  default_proton: string | null;
+  ludusavi_manifest: string | null;
+  download_concurrency: number;
+}
+
+export interface ServerInfo {
+  name: string;
+  version: string;
+  api_version: string;
+  auth_required: boolean;
+}
+
+export interface SaveRevision {
+  game_id: string;
+  revision_id: string;
+  parent_rev: string | null;
+  device_id: string;
+  device_name: string | null;
+  created_at: number;
+  size_bytes: number;
+  content_size: number;
+  file_count: number;
+}
+
+export interface GameMeta {
+  title?: string | null;
+  version?: string | null;
+  description?: string | null;
+  developer?: string | null;
+  publisher?: string | null;
+  release_year?: number | null;
+  genres?: string[];
+  igdb_id?: number | null;
+  steam_appid?: number | null;
+  launch?: Partial<Record<Platform, LaunchTarget | null>>;
+}
+
+export type Platform = "windows" | "linux" | "macos";
+export interface LaunchTarget {
+  exe: string;
+  args?: string[];
+  working_dir?: string | null;
+}
+export type LaunchSource = "manifest" | "pinned" | "gog" | "ludusavi" | "detected" | "none";
+export type LaunchSources = Record<Platform, LaunchSource>;
+export interface LaunchCandidate {
+  platform: Platform;
+  exe: string;
+  args: string[];
+  working_dir: string | null;
+  source: LaunchSource;
+  score: number;
+  reason: string;
+}
+export interface LaunchPin {
+  platform: Platform;
+  exe: string;
+  args?: string[];
+  working_dir?: string | null;
+}
+export type SourceKind = "directory" | "archive" | "installer";
+export type UnpackStatus = "ready" | "pending" | "unpacking" | "failed" | "unsupported";
+export interface GameSource {
+  kind: SourceKind;
+  files: string[];
+  status: UnpackStatus;
+  message: string | null;
+}
+
+export interface GameArt {
+  cover: boolean;
+  hero: boolean;
+  logo: boolean;
+  header: boolean;
+  screenshots: string[];
+}
+export type ArtKind = "cover" | "hero" | "logo" | "header";
+
+export type MetadataSource = "igdb" | "steam" | "manual";
+
+export interface GameMetadata {
+  source: MetadataSource;
+  title: string;
+  igdb_id?: number | null;
+  steam_appid?: number | null;
+  summary?: string | null;
+  genres: string[];
+  developers: string[];
+  publishers: string[];
+  release_year?: number | null;
+  /** 0-100 */
+  rating?: number | null;
+  website?: string | null;
+  fetched_at: number;
+}
+
+export type SavePathSource = "manifest" | "ludusavi" | "detected" | "none";
+export interface SavePathSet {
+  source: SavePathSource;
+  ludusavi_name?: string | null;
+  windows: string[];
+  linux: string[];
+  macos: string[];
+}
+export interface SavePathReport {
+  game_id: string;
+  source: SavePathSource;
+  platform: string;
+  templates: string[];
+  roots: string[];
+}
+
+export interface MetadataCandidate {
+  source: MetadataSource;
+  title: string;
+  igdb_id: number | null;
+  steam_appid: number | null;
+  release_year: number | null;
+  cover_url: string | null;
+}
+export interface MetadataMatchRequest {
+  igdb_id?: number | null;
+  steam_appid?: number | null;
+  search?: string | null;
+}
+
+export interface SteamStatus {
+  steam_root: string | null;
+  users: string[];
+  running: boolean;
+}
+export interface SteamShortcutResult {
+  game_id: string;
+  app_id: number;
+  user: string;
+  art_written: string[];
+}
+
+export interface LaunchArgs {
+  big_picture: boolean;
+  /** `--big-picture` was passed explicitly (overrides the stored preference). */
+  forced: boolean;
+  play: string | null;
+}
+
+export interface GameInfo {
+  id: string;
+  title: string;
+  version: string | null;
+  total_size: number;
+  file_count: number;
+  manifest_hash: string;
+  has_cover: boolean;
+  art?: GameArt;
+  platforms: string[];
+  meta: GameMeta;
+  metadata?: GameMetadata | null;
+  save_paths?: SavePathSet;
+  launch_sources?: Partial<LaunchSources>;
+  source?: GameSource;
+  latest_save: SaveRevision | null;
+  updated_at: number;
+}
+
+export interface InstallRecord {
+  game_id: string;
+  title: string;
+  install_dir: string;
+  version: string | null;
+  manifest_hash: string;
+  installed_at: number;
+  size_bytes: number;
+  last_synced_rev: string | null;
+  last_synced_at: number | null;
+  pending_upload: boolean;
+  last_played_at: number | null;
+  playtime_secs: number;
+}
+
+export interface GameView {
+  info: GameInfo;
+  install: InstallRecord | null;
+  update_available: boolean;
+  pending_upload: boolean;
+}
+
+export type InstallPhase = "planning" | "downloading" | "finalizing" | "done";
+
+export interface InstallProgress {
+  game_id: string;
+  phase: InstallPhase;
+  current_file: string | null;
+  bytes_done: number;
+  bytes_total: number;
+  files_done: number;
+  files_total: number;
+}
+
+export interface SaveSide {
+  revision: string;
+  device_name: string | null;
+  modified_at: number | null;
+  size_bytes: number;
+  file_count: number;
+}
+
+export interface ConflictInfo {
+  game_id: string;
+  title: string;
+  local: SaveSide;
+  cloud: SaveSide;
+}
+
+export type ConflictChoice = "keep_local" | "use_cloud" | "cancel";
+
+export interface ConflictEvent {
+  request_id: string;
+  conflict: ConflictInfo;
+}
+export interface OfflineEvent {
+  request_id: string;
+  game_id: string;
+  title: string;
+}
+export interface SyncStatusEvent {
+  game_id: string;
+  message: string;
+}
+
+export type SyncOutcome =
+  | { outcome: "up_to_date" }
+  | { outcome: "pulled"; revision: string }
+  | { outcome: "pushed"; revision: string }
+  | { outcome: "kept_local"; revision: string }
+  | { outcome: "used_cloud"; revision: string }
+  | { outcome: "offline" }
+  | { outcome: "cancelled" }
+  | { outcome: "pending_upload" }
+  | { outcome: "no_save_paths" };
+
+export interface PlayReport {
+  game_id: string;
+  pre_sync: SyncOutcome;
+  command: string[];
+  exit_code: number | null;
+  played_secs: number;
+  post_sync: SyncOutcome | null;
+}
+
+export type WishlistStatus = "wanted" | "downloading" | "available";
+
+export interface WishlistItem {
+  id: number;
+  title: string;
+  igdb_id: number | null;
+  steam_appid: number | null;
+  platform: string | null;
+  status: WishlistStatus;
+  game_id: string | null;
+  notes: string | null;
+  gog_id?: number | null;
+  cover_url?: string | null;
+  store_url?: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface NewWishlistItem {
+  title: string;
+  igdb_id?: number | null;
+  steam_appid?: number | null;
+  platform?: string | null;
+  notes?: string | null;
+  gog_id?: number | null;
+  cover_url?: string | null;
+  store_url?: string | null;
+}
+
+export interface ScanReport {
+  added: string[];
+  updated: string[];
+  removed: string[];
+  unchanged: number;
+  wishlist_fulfilled: number[];
+  errors: string[];
+  duration_ms: number;
+}
+
+/** Transient per-game UI activity state. */
+export type Activity =
+  | { kind: "installing"; progress: InstallProgress | null; verify: boolean }
+  | { kind: "syncing"; message: string }
+  | { kind: "running" };
+
+// ---- Discover -------------------------------------------------------------------------------
+
+export interface StoreLink {
+  /** `gog`, `steam` or `igdb`. */
+  store: string;
+  url: string;
+}
+export interface DiscoverItem {
+  /** `<provider>:<id>`, e.g. `gog:1207658924`. */
+  key: string;
+  title: string;
+  cover_url?: string | null;
+  header_url?: string | null;
+  hero_url?: string | null;
+  release_date?: string | null;
+  release_year?: number | null;
+  coming_soon?: boolean;
+  genres?: string[];
+  /** 0-100 */
+  rating?: number | null;
+  drm_free?: boolean;
+  platforms?: string[];
+  stores?: StoreLink[];
+  igdb_id?: number | null;
+  steam_appid?: number | null;
+  gog_id?: number | null;
+  owned_game_id?: string | null;
+  wishlist_id?: number | null;
+}
+export type SectionLayout = "hero" | "shelf" | "capsules";
+export interface BrowseQuery {
+  category?: string | null;
+  /** trending | new | upcoming | rating | title */
+  sort?: string | null;
+  q?: string | null;
+  page?: number | null;
+  drm_free_only?: boolean | null;
+}
+export interface DiscoverSection {
+  id: string;
+  title: string;
+  layout: SectionLayout;
+  items: DiscoverItem[];
+  browse?: BrowseQuery | null;
+}
+export interface DiscoverCategory {
+  id: string;
+  name: string;
+  /** `genre`, `tag` or `feature` */
+  kind: string;
+}
+export interface DiscoverHome {
+  sections: DiscoverSection[];
+  categories: DiscoverCategory[];
+  providers: string[];
+  generated_at: number;
+}
+export interface BrowsePage {
+  items: DiscoverItem[];
+  page: number;
+  total_pages: number | null;
+  total_results: number | null;
+}
+export interface VideoLink {
+  thumbnail: string | null;
+  url: string | null;
+  page_url: string | null;
+}
+export interface DiscoverDetail {
+  item: DiscoverItem;
+  description: string | null;
+  developers?: string[];
+  publishers?: string[];
+  tags?: string[];
+  features?: string[];
+  screenshots?: string[];
+  videos?: VideoLink[];
+  similar?: DiscoverItem[];
+}

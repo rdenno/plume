@@ -1,0 +1,16 @@
+title = "Proton Demo"
+version = "0.1.0"
+description = "Metadata-only example of a Windows game run through Proton."
+steam_appid = 480
+
+[launch.windows]
+exe = "Game.exe"
+args = ["-windowed"]
+
+[compat]
+umu_game_id = "umu-480"
+proton = "GE-Proton"
+
+[saves]
+windows = ["<winDocuments>/My Games/ProtonDemo/Saves"]
+# or: ludusavi = "Some Game Title"

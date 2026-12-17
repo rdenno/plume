@@ -1,0 +1,871 @@
+//! Blocking extraction of archives and installers into a staging directory.
+//!
+//! Every extractor validates entry paths (no absolute paths, no `..`), skips symlinks and
+//! hard links (manifests cannot represent them) and counts the bytes it writes against the
+//! configured cap, so a hostile or corrupt archive cannot escape the staging directory or
+//! fill the disk. External tools (`innoextract`, `7z`, `unrar`) get a final tree sanitising
+//! pass that enforces the same rules.
+
+use std::fs::{self, File};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+use crate::config::UnpackConfig;
+
+#[derive(Debug)]
+pub enum UnpackError {
+    /// Recognised format, but nothing available to unpack it.
+    Unsupported(String),
+    Failed(String),
+}
+
+impl UnpackError {
+    pub fn failed(msg: impl Into<String>) -> Self {
+        UnpackError::Failed(msg.into())
+    }
+}
+
+impl From<std::io::Error> for UnpackError {
+    fn from(e: std::io::Error) -> Self {
+        UnpackError::Failed(format!("I/O error: {e}"))
+    }
+}
+
+type Res<T> = Result<T, UnpackError>;
+
+/// Detected format of a source file (by name).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Zip,
+    SevenZ,
+    Tar(TarComp),
+    Rar,
+    /// GOG Linux MojoSetup installer (`.sh` with an embedded zip).
+    MojoSh,
+    /// Windows `.exe` installer (Inno Setup / GOG, NSIS).
+    Exe,
+    /// `.dmg` / `.pkg`.
+    Apple,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TarComp {
+    None,
+    Gz,
+    Xz,
+    Zst,
+    Bz2,
+}
+
+impl Format {
+    pub fn from_name(name: &str) -> Option<Format> {
+        let n = name.to_ascii_lowercase();
+        let ends = |s: &str| n.ends_with(s);
+        Some(if ends(".zip") {
+            Format::Zip
+        } else if ends(".7z") {
+            Format::SevenZ
+        } else if ends(".tar.gz") || ends(".tgz") {
+            Format::Tar(TarComp::Gz)
+        } else if ends(".tar.xz") || ends(".txz") {
+            Format::Tar(TarComp::Xz)
+        } else if ends(".tar.zst") || ends(".tzst") {
+            Format::Tar(TarComp::Zst)
+        } else if ends(".tar.bz2") || ends(".tar.bz") || ends(".tbz2") || ends(".tbz") {
+            Format::Tar(TarComp::Bz2)
+        } else if ends(".tar") {
+            Format::Tar(TarComp::None)
+        } else if ends(".rar") {
+            Format::Rar
+        } else if ends(".sh") {
+            Format::MojoSh
+        } else if ends(".exe") {
+            Format::Exe
+        } else if ends(".dmg") || ends(".pkg") {
+            Format::Apple
+        } else {
+            return None;
+        })
+    }
+
+    /// Archives (as opposed to installers) get single-top-level-directory unwrapping.
+    pub fn is_archive(self) -> bool {
+        matches!(
+            self,
+            Format::Zip | Format::SevenZ | Format::Tar(_) | Format::Rar
+        )
+    }
+}
+
+// ---- helpers ---------------------------------------------------------------------------
+
+/// Resolve a program name or path to an existing executable file.
+pub fn find_tool(name: &str) -> Option<PathBuf> {
+    if name.is_empty() {
+        return None;
+    }
+    let p = Path::new(name);
+    if p.components().count() > 1 || p.is_absolute() {
+        return is_exec_file(p).then(|| p.to_path_buf());
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|d| d.join(name))
+        .find(|c| is_exec_file(c))
+}
+
+fn is_exec_file(p: &Path) -> bool {
+    let Ok(md) = fs::metadata(p) else {
+        return false;
+    };
+    if !md.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        md.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Validate an archive entry name and turn it into a relative path. `None` for an empty path
+/// (the archive root); `Err` for absolute paths and `..`.
+pub fn safe_rel(name: &str) -> Res<Option<PathBuf>> {
+    let norm = name.replace('\\', "/");
+    if norm.contains('\0') {
+        return Err(UnpackError::failed(format!(
+            "unsafe path in archive: {name:?}"
+        )));
+    }
+    let mut out = PathBuf::new();
+    for c in Path::new(&norm).components() {
+        match c {
+            Component::Normal(s) => out.push(s),
+            Component::CurDir => {}
+            _ => {
+                return Err(UnpackError::failed(format!(
+                    "unsafe path in archive (absolute or ..): {name:?}"
+                )))
+            }
+        }
+    }
+    // Windows-style drive paths (`C:/x`) are normal components on Unix.
+    if norm.len() >= 2 && norm.as_bytes()[1] == b':' && norm.as_bytes()[0].is_ascii_alphabetic() {
+        return Err(UnpackError::failed(format!(
+            "unsafe path in archive (drive letter): {name:?}"
+        )));
+    }
+    Ok((!out.as_os_str().is_empty()).then_some(out))
+}
+
+/// Byte budget shared by all extractions of one game.
+pub struct Budget {
+    max: u64,
+    written: u64,
+    pub skipped_links: usize,
+}
+
+impl Budget {
+    pub fn new(max: u64) -> Self {
+        Budget {
+            max,
+            written: 0,
+            skipped_links: 0,
+        }
+    }
+    fn charge(&mut self, n: u64) -> Res<()> {
+        self.written = self.written.saturating_add(n);
+        if self.written > self.max {
+            return Err(UnpackError::failed(format!(
+                "extracted size exceeds max_unpack_bytes ({} bytes)",
+                self.max
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn write_capped(reader: &mut dyn Read, dest: &Path, budget: &mut Budget, exec: bool) -> Res<()> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    // Never write through a pre-existing symlink.
+    if let Ok(md) = fs::symlink_metadata(dest) {
+        if md.file_type().is_symlink() {
+            fs::remove_file(dest)?;
+        }
+    }
+    let mut f = File::create(dest)?;
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        budget.charge(n as u64)?;
+        f.write_all(&buf[..n])?;
+    }
+    drop(f);
+    set_mode(dest, exec);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_mode(p: &Path, exec: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = fs::set_permissions(
+        p,
+        fs::Permissions::from_mode(if exec { 0o755 } else { 0o644 }),
+    );
+}
+#[cfg(not(unix))]
+fn set_mode(_: &Path, _: bool) {}
+
+// ---- zip ------------------------------------------------------------------------------
+
+fn extract_zip<R: Read + Seek>(
+    mut zip: zip::ZipArchive<R>,
+    out: &Path,
+    budget: &mut Budget,
+    prefix: Option<&str>,
+) -> Res<usize> {
+    let mut files = 0;
+    for i in 0..zip.len() {
+        let mut f = zip
+            .by_index(i)
+            .map_err(|e| UnpackError::failed(format!("reading zip entry: {e}")))?;
+        let name = f.name().to_string();
+        let rel_name = match prefix {
+            Some(p) => match name.strip_prefix(p) {
+                Some(rest) => rest.to_string(),
+                None => continue,
+            },
+            None => name.clone(),
+        };
+        let Some(rel) = safe_rel(&rel_name)? else {
+            continue;
+        };
+        if let Some(mode) = f.unix_mode() {
+            if mode & 0o170000 == 0o120000 {
+                budget.skipped_links += 1;
+                continue;
+            }
+        }
+        let dest = out.join(&rel);
+        if f.is_dir() {
+            fs::create_dir_all(&dest)?;
+            continue;
+        }
+        if f.size() > budget.max.saturating_sub(budget.written) {
+            return Err(UnpackError::failed(format!(
+                "extracted size exceeds max_unpack_bytes ({} bytes)",
+                budget.max
+            )));
+        }
+        let exec = f.unix_mode().is_some_and(|m| m & 0o111 != 0);
+        write_capped(&mut f, &dest, budget, exec)?;
+        files += 1;
+    }
+    Ok(files)
+}
+
+fn open_zip(file: &Path, out: &Path, budget: &mut Budget) -> Res<()> {
+    let f = BufReader::new(File::open(file)?);
+    let zip = zip::ZipArchive::new(f)
+        .map_err(|e| UnpackError::failed(format!("not a valid zip: {e}")))?;
+    extract_zip(zip, out, budget, None)?;
+    Ok(())
+}
+
+// ---- GOG MojoSetup ----------------------------------------------------------------------
+
+/// A window onto a file starting at `start` (so a zip appended to a shell script opens as if
+/// it began at offset 0).
+struct OffsetReader {
+    inner: BufReader<File>,
+    start: u64,
+    len: u64,
+    pos: u64,
+}
+
+impl OffsetReader {
+    fn new(mut f: File, start: u64) -> std::io::Result<Self> {
+        let total = f.seek(SeekFrom::End(0))?;
+        f.seek(SeekFrom::Start(start))?;
+        Ok(OffsetReader {
+            inner: BufReader::new(f),
+            start,
+            len: total - start,
+            pos: 0,
+        })
+    }
+}
+
+impl Read for OffsetReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for OffsetReader {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        let target = match pos {
+            SeekFrom::Start(p) => p as i64,
+            SeekFrom::End(d) => self.len as i64 + d,
+            SeekFrom::Current(d) => self.pos as i64 + d,
+        };
+        if target < 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "seek before start",
+            ));
+        }
+        self.inner
+            .seek(SeekFrom::Start(self.start + target as u64))?;
+        self.pos = target as u64;
+        Ok(self.pos)
+    }
+}
+
+/// Offsets of every `PK\x03\x04` local-file-header signature (bounded).
+fn local_header_offsets(path: &Path, limit: usize) -> std::io::Result<Vec<u64>> {
+    let mut f = BufReader::with_capacity(1 << 20, File::open(path)?);
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut carry: Vec<u8> = Vec::new();
+    let mut base = 0u64;
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        let mut data = std::mem::take(&mut carry);
+        let carried = data.len() as u64;
+        data.extend_from_slice(&buf[..n]);
+        let mut i = 0;
+        while i + 4 <= data.len() {
+            if &data[i..i + 4] == b"PK\x03\x04" {
+                out.push(base - carried + i as u64);
+                if out.len() >= limit {
+                    return Ok(out);
+                }
+                i += 4;
+            } else {
+                i += 1;
+            }
+        }
+        let keep = data.len().min(3);
+        carry = data[data.len() - keep..].to_vec();
+        base += n as u64;
+    }
+    Ok(out)
+}
+
+fn extract_mojo(file: &Path, out: &Path, budget: &mut Budget) -> Res<()> {
+    const PREFIX: &str = "data/noarch/";
+    let try_open = |start: u64| -> Option<zip::ZipArchive<OffsetReader>> {
+        let r = OffsetReader::new(File::open(file).ok()?, start).ok()?;
+        zip::ZipArchive::new(r).ok()
+    };
+    let has_game_data =
+        |z: &zip::ZipArchive<OffsetReader>| z.file_names().any(|n| n.starts_with(PREFIX));
+    // The zip crate copes with data prepended to an archive; if that fails try each local
+    // file header as the start of the embedded zip.
+    let mut zip = try_open(0).filter(has_game_data);
+    if zip.is_none() {
+        for off in local_header_offsets(file, 64)? {
+            if let Some(z) = try_open(off).filter(has_game_data) {
+                zip = Some(z);
+                break;
+            }
+        }
+    }
+    let zip = zip.ok_or_else(|| {
+        UnpackError::failed(
+            "not a GOG MojoSetup installer: no embedded zip with data/noarch/ found",
+        )
+    })?;
+    let n = extract_zip(zip, out, budget, Some(PREFIX))?;
+    if n == 0 {
+        return Err(UnpackError::failed("installer contains no game files"));
+    }
+    Ok(())
+}
+
+// ---- 7z -------------------------------------------------------------------------------
+
+fn extract_7z(file: &Path, out: &Path, budget: &mut Budget) -> Res<()> {
+    let mut reader = sevenz_rust::SevenZReader::open(file, sevenz_rust::Password::empty())
+        .map_err(|e| UnpackError::failed(format!("not a valid 7z archive: {e}")))?;
+    let mut failure: Option<UnpackError> = None;
+    let res = reader.for_each_entries(|entry, r| {
+        let step = (|| -> Res<()> {
+            let Some(rel) = safe_rel(entry.name())? else {
+                return Ok(());
+            };
+            let dest = out.join(rel);
+            if entry.is_directory() {
+                fs::create_dir_all(&dest)?;
+            } else if entry.has_stream() {
+                if entry.size() > budget.max.saturating_sub(budget.written) {
+                    return Err(UnpackError::failed(format!(
+                        "extracted size exceeds max_unpack_bytes ({} bytes)",
+                        budget.max
+                    )));
+                }
+                write_capped(r, &dest, budget, false)?;
+            } else {
+                write_capped(&mut std::io::empty(), &dest, budget, false)?;
+            }
+            Ok(())
+        })();
+        match step {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                failure = Some(e);
+                Err(sevenz_rust::Error::other("aborted"))
+            }
+        }
+    });
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    res.map_err(|e| UnpackError::failed(format!("7z extraction failed: {e}")))
+}
+
+// ---- tar ------------------------------------------------------------------------------
+
+fn extract_tar_stream<R: Read>(r: R, out: &Path, budget: &mut Budget) -> Res<()> {
+    let mut ar = tar::Archive::new(r);
+    let entries = ar
+        .entries()
+        .map_err(|e| UnpackError::failed(format!("not a valid tar archive: {e}")))?;
+    for entry in entries {
+        let mut entry = entry.map_err(|e| UnpackError::failed(format!("reading tar: {e}")))?;
+        let ty = entry.header().entry_type();
+        let name = entry
+            .path()
+            .map_err(|e| UnpackError::failed(format!("bad tar path: {e}")))?
+            .to_string_lossy()
+            .into_owned();
+        if ty.is_symlink() || ty.is_hard_link() {
+            // Still validate the entry name so hostile archives fail loudly.
+            safe_rel(&name)?;
+            budget.skipped_links += 1;
+            continue;
+        }
+        let Some(rel) = safe_rel(&name)? else {
+            continue;
+        };
+        let dest = out.join(rel);
+        if ty.is_dir() {
+            fs::create_dir_all(&dest)?;
+        } else if ty.is_file() || ty.is_contiguous() {
+            let exec = entry.header().mode().is_ok_and(|m| m & 0o111 != 0);
+            write_capped(&mut entry, &dest, budget, exec)?;
+        }
+        // Other entry kinds (devices, fifos, pax extension headers) are ignored.
+    }
+    Ok(())
+}
+
+fn extract_tar(file: &Path, comp: TarComp, out: &Path, budget: &mut Budget) -> Res<()> {
+    let f = BufReader::new(File::open(file)?);
+    match comp {
+        TarComp::None => extract_tar_stream(f, out, budget),
+        TarComp::Gz => extract_tar_stream(flate2::read::MultiGzDecoder::new(f), out, budget),
+        TarComp::Bz2 => extract_tar_stream(bzip2::read::MultiBzDecoder::new(f), out, budget),
+        TarComp::Zst => {
+            let d = zstd::stream::read::Decoder::new(f)?;
+            extract_tar_stream(d, out, budget)
+        }
+        TarComp::Xz => {
+            // lzma-rs only decodes into a writer: go through a capped temporary file.
+            let tmp = out.with_extension("xz-tmp.tar");
+            struct CapWriter<'a> {
+                f: File,
+                budget: &'a mut Budget,
+            }
+            impl Write for CapWriter<'_> {
+                fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                    self.budget
+                        .charge(b.len() as u64)
+                        .map_err(|_| std::io::Error::other("size cap exceeded"))?;
+                    self.f.write(b)
+                }
+                fn flush(&mut self) -> std::io::Result<()> {
+                    self.f.flush()
+                }
+            }
+            let mut input = f;
+            let before = budget.written;
+            let res = {
+                let mut w = CapWriter {
+                    f: File::create(&tmp)?,
+                    budget,
+                };
+                lzma_rs::xz_decompress(&mut input, &mut w)
+            };
+            // The temporary tar does not count towards the final size.
+            budget.written = before;
+            let result = match res {
+                Ok(()) => extract_tar_stream(BufReader::new(File::open(&tmp)?), out, budget),
+                Err(e) => Err(UnpackError::failed(format!("xz decompression failed: {e}"))),
+            };
+            let _ = fs::remove_file(&tmp);
+            result
+        }
+    }
+}
+
+// ---- external tools -----------------------------------------------------------------------
+
+fn run_tool(mut cmd: Command, what: &str) -> Res<()> {
+    let output = cmd
+        .output()
+        .map_err(|e| UnpackError::failed(format!("running {what}: {e}")))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let mut text = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if text.is_empty() {
+        text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    }
+    let tail: String = text
+        .lines()
+        .rev()
+        .take(5)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n");
+    Err(UnpackError::failed(format!(
+        "{what} failed ({}){}{}",
+        output.status,
+        if tail.is_empty() { "" } else { ": " },
+        tail
+    )))
+}
+
+fn sevenzip_extract(tool: &Path, file: &Path, out: &Path) -> Res<()> {
+    let mut o = std::ffi::OsString::from("-o");
+    o.push(out);
+    let mut cmd = Command::new(tool);
+    cmd.arg("x").arg("-y").arg("-bd").arg(o).arg(file);
+    run_tool(cmd, "7z")
+}
+
+fn unrar_extract(tool: &Path, file: &Path, out: &Path) -> Res<()> {
+    let mut dest = out.as_os_str().to_os_string();
+    dest.push("/");
+    let mut cmd = Command::new(tool);
+    cmd.arg("x").arg("-y").arg("-idq").arg(file).arg(dest);
+    run_tool(cmd, "unrar")
+}
+
+fn innoextract_run(tool: &Path, file: &Path, out: &Path) -> Res<()> {
+    let mut cmd = Command::new(tool);
+    cmd.arg("--gog")
+        .arg("--silent")
+        .arg("-d")
+        .arg(out)
+        .arg(file);
+    run_tool(cmd, "innoextract")
+}
+
+/// Does the exe look like an Inno Setup installer? (name or marker in the first MiBs)
+fn sniff_inno(file: &Path) -> bool {
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if name.starts_with("setup_") {
+        return true;
+    }
+    let mut buf = Vec::new();
+    if let Ok(f) = File::open(file) {
+        let _ = f.take(8 << 20).read_to_end(&mut buf);
+    }
+    buf.windows(15).any(|w| w == b"Inno Setup Setu")
+}
+
+fn extract_exe(file: &Path, out: &Path, cfg: &UnpackConfig) -> Res<()> {
+    let inno = find_tool(&cfg.innoextract);
+    let sevenz = find_tool(&cfg.sevenzip);
+    let is_inno = sniff_inno(file);
+    match (inno, sevenz) {
+        (Some(i), z) => match innoextract_run(&i, file, out) {
+            Ok(()) => Ok(()),
+            Err(e) => match z {
+                Some(z) if !is_inno => {
+                    reset_dir(out)?;
+                    sevenzip_extract(&z, file, out).map_err(|_| e)
+                }
+                _ => Err(e),
+            },
+        },
+        (None, _) if is_inno => Err(UnpackError::Unsupported(
+            "this looks like a GOG / Inno Setup installer: install innoextract on the server \
+             (or set [unpack] innoextract) to unpack it"
+                .into(),
+        )),
+        (None, Some(z)) => sevenzip_extract(&z, file, out).map_err(|e| match e {
+            UnpackError::Failed(m) => UnpackError::Failed(format!(
+                "{m}; if this is an Inno Setup installer, install innoextract"
+            )),
+            o => o,
+        }),
+        (None, None) => Err(UnpackError::Unsupported(
+            "unpacking .exe installers needs innoextract (GOG / Inno Setup) or 7z (NSIS) on \
+             the server: install innoextract or p7zip-full"
+                .into(),
+        )),
+    }
+}
+
+fn reset_dir(dir: &Path) -> std::io::Result<()> {
+    let _ = fs::remove_dir_all(dir);
+    fs::create_dir_all(dir)
+}
+
+fn extract_rar(file: &Path, out: &Path, cfg: &UnpackConfig) -> Res<()> {
+    if let Some(u) = find_tool(&cfg.unrar) {
+        return unrar_extract(&u, file, out);
+    }
+    if let Some(z) = find_tool(&cfg.sevenzip) {
+        return sevenzip_extract(&z, file, out);
+    }
+    Err(UnpackError::Unsupported(
+        "unpacking .rar archives needs unrar or 7z on the server: install unrar (or p7zip-full)"
+            .into(),
+    ))
+}
+
+// ---- tree post-processing -----------------------------------------------------------------
+
+/// Drop symlinks, enforce the size cap on what external tools produced.
+fn sanitize_tree(dir: &Path, budget: &mut Budget, count: bool) -> Res<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let p = entry.path();
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            fs::remove_file(&p)?;
+            budget.skipped_links += 1;
+        } else if ft.is_dir() {
+            sanitize_tree(&p, budget, count)?;
+        } else if ft.is_file() && count {
+            budget.charge(entry.metadata()?.len())?;
+        }
+    }
+    Ok(())
+}
+
+fn is_junk_name(n: &str) -> bool {
+    matches!(n, "__MACOSX" | ".DS_Store" | "Thumbs.db")
+}
+
+/// If `dir` contains exactly one directory (ignoring macOS junk), return it.
+fn single_subdir(dir: &Path) -> Option<PathBuf> {
+    let mut only = None;
+    for e in fs::read_dir(dir).ok()? {
+        let e = e.ok()?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if is_junk_name(&name) {
+            continue;
+        }
+        if only.is_some() || !e.file_type().ok()?.is_dir() {
+            return None;
+        }
+        only = Some(e.path());
+    }
+    only
+}
+
+fn finalize_root(format: Format, dir: &Path) -> PathBuf {
+    for junk in ["__MACOSX", ".DS_Store", "Thumbs.db"] {
+        let p = dir.join(junk);
+        if p.is_dir() {
+            let _ = fs::remove_dir_all(&p);
+        } else if p.exists() {
+            let _ = fs::remove_file(&p);
+        }
+    }
+    match format {
+        Format::Exe => {
+            let drop_dirs = |d: &Path, names: &[&str]| {
+                for n in names {
+                    let _ = fs::remove_dir_all(d.join(n));
+                }
+            };
+            drop_dirs(dir, &["__redist", "tmp", "commonappdata"]);
+            let app = dir.join("app");
+            if app.is_dir() {
+                drop_dirs(&app, &["__redist"]);
+                return app;
+            }
+            dir.to_path_buf()
+        }
+        f if f.is_archive() => {
+            let mut root = dir.to_path_buf();
+            // Wrap `Game/...` (also `Game/Game/...` once).
+            for _ in 0..2 {
+                match single_subdir(&root) {
+                    Some(s) => root = s,
+                    None => break,
+                }
+            }
+            root
+        }
+        _ => dir.to_path_buf(),
+    }
+}
+
+fn is_empty_dir(dir: &Path) -> bool {
+    fs::read_dir(dir)
+        .map(|mut r| r.next().is_none())
+        .unwrap_or(true)
+}
+
+/// Move the contents of `src` into `dst`, merging directories and replacing files.
+fn merge_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for e in fs::read_dir(src)? {
+        let e = e?;
+        let to = dst.join(e.file_name());
+        let is_dir = e.file_type()?.is_dir();
+        match fs::symlink_metadata(&to) {
+            Ok(md) if md.is_dir() && is_dir => merge_dir(&e.path(), &to)?,
+            Ok(md) => {
+                if md.is_dir() {
+                    fs::remove_dir_all(&to)?;
+                } else {
+                    fs::remove_file(&to)?;
+                }
+                fs::rename(e.path(), &to)?;
+            }
+            Err(_) => fs::rename(e.path(), &to)?,
+        }
+    }
+    Ok(())
+}
+
+// ---- entry point ---------------------------------------------------------------------------
+
+pub struct Unpacked {
+    pub files: usize,
+    pub skipped_links: usize,
+}
+
+/// Unpack `sources` (in order, later files overlay earlier ones) into a fresh staging
+/// directory under `unpack_dir`, then atomically swap it in as `<unpack_dir>/<slug>`.
+pub fn unpack_game(
+    cfg: &UnpackConfig,
+    slug: &str,
+    sources: &[PathBuf],
+    unpack_dir: &Path,
+) -> Res<Unpacked> {
+    let staging_root = unpack_dir.join(".staging");
+    fs::create_dir_all(&staging_root)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let staging = staging_root.join(format!("{slug}-{nanos}"));
+    fs::create_dir_all(&staging)?;
+    let result = unpack_into(cfg, sources, &staging).and_then(|merged| {
+        let stats = count_files(&merged.0);
+        let final_dir = unpack_dir.join(slug);
+        let old = staging.join("old");
+        if final_dir.exists() {
+            fs::rename(&final_dir, &old)?;
+        }
+        if let Err(e) = fs::rename(&merged.0, &final_dir) {
+            if old.exists() {
+                let _ = fs::rename(&old, &final_dir);
+            }
+            return Err(e.into());
+        }
+        Ok(Unpacked {
+            files: stats,
+            skipped_links: merged.1,
+        })
+    });
+    let _ = fs::remove_dir_all(&staging);
+    result
+}
+
+fn count_files(dir: &Path) -> usize {
+    let mut n = 0;
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => n += count_files(&e.path()),
+                Ok(_) => n += 1,
+                Err(_) => {}
+            }
+        }
+    }
+    n
+}
+
+fn unpack_into(cfg: &UnpackConfig, sources: &[PathBuf], staging: &Path) -> Res<(PathBuf, usize)> {
+    let mut budget = Budget::new(cfg.max_unpack_bytes);
+    let merged = staging.join("out");
+    for (i, src) in sources.iter().enumerate() {
+        let name = src
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let format = Format::from_name(&name)
+            .ok_or_else(|| UnpackError::failed(format!("unrecognised file type: {name}")))?;
+        let part = staging.join(format!("part{i}"));
+        fs::create_dir_all(&part)?;
+        extract_one(cfg, format, src, &part, &mut budget)?;
+        let external = matches!(format, Format::Rar | Format::Exe);
+        // Native extractors already counted bytes; external tools are measured afterwards.
+        sanitize_tree(&part, &mut budget, external)?;
+        let root = finalize_root(format, &part);
+        if is_empty_dir(&root) {
+            return Err(UnpackError::failed(format!(
+                "{name}: no files were extracted"
+            )));
+        }
+        if i == 0 && !merged.exists() {
+            fs::rename(&root, &merged)?;
+        } else {
+            merge_dir(&root, &merged)?;
+        }
+    }
+    Ok((merged, budget.skipped_links))
+}
+
+fn extract_one(
+    cfg: &UnpackConfig,
+    format: Format,
+    file: &Path,
+    out: &Path,
+    budget: &mut Budget,
+) -> Res<()> {
+    match format {
+        Format::Zip => open_zip(file, out, budget),
+        Format::SevenZ => extract_7z(file, out, budget),
+        Format::Tar(c) => extract_tar(file, c, out, budget),
+        Format::MojoSh => extract_mojo(file, out, budget),
+        Format::Rar => extract_rar(file, out, cfg),
+        Format::Exe => extract_exe(file, out, cfg),
+        Format::Apple => Err(UnpackError::Unsupported(
+            "macOS .dmg/.pkg installers cannot be unpacked on the server: extract the game \
+             and place its folder in the library instead"
+                .into(),
+        )),
+    }
+}

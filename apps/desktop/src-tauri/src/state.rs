@@ -1,0 +1,143 @@
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::AtomicU64;
+use std::sync::Mutex;
+
+use plume_client::{Config, Plume};
+use plume_core::sync::ConflictChoice;
+use tokio::sync::oneshot;
+
+/// The answer to a pending UI prompt.
+#[derive(Debug, Clone, Copy)]
+pub enum PromptAnswer {
+    Conflict(ConflictChoice),
+    Offline(bool),
+}
+
+pub struct AppState {
+    /// `Err` holds a startup failure message (e.g. unreadable config).
+    pub plume: Result<Plume, String>,
+    pub pending: Mutex<HashMap<String, oneshot::Sender<PromptAnswer>>>,
+    pub request_seq: AtomicU64,
+    pub art: Mutex<ArtCache>,
+}
+
+impl AppState {
+    pub fn load() -> Self {
+        let plume = Config::load()
+            .and_then(Plume::new)
+            .map_err(|e| format!("failed to load Plume config: {e}"));
+        Self {
+            plume,
+            pending: Mutex::new(HashMap::new()),
+            request_seq: AtomicU64::new(1),
+            art: Mutex::new(ArtCache::new(256, 96 * 1024 * 1024)),
+        }
+    }
+
+    pub fn plume(&self) -> Result<Plume, String> {
+        self.plume.clone()
+    }
+}
+
+/// Bounded LRU cache of art data URLs keyed by `(game id, kind)`. Evicts the least recently
+/// used entries once either the entry count or the total byte size exceeds its limit.
+pub struct ArtCache {
+    map: HashMap<(String, String), String>,
+    order: VecDeque<(String, String)>,
+    bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl ArtCache {
+    pub fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+            bytes: 0,
+            max_entries,
+            max_bytes,
+        }
+    }
+
+    fn touch(&mut self, key: &(String, String)) {
+        if let Some(pos) = self.order.iter().position(|k| k == key) {
+            self.order.remove(pos);
+        }
+        self.order.push_back(key.clone());
+    }
+
+    pub fn get(&mut self, id: &str, kind: &str) -> Option<String> {
+        let key = (id.to_string(), kind.to_string());
+        let hit = self.map.get(&key).cloned();
+        if hit.is_some() {
+            self.touch(&key);
+        }
+        hit
+    }
+
+    pub fn insert(&mut self, id: &str, kind: &str, url: String) {
+        let key = (id.to_string(), kind.to_string());
+        if let Some(old) = self.map.insert(key.clone(), url.clone()) {
+            self.bytes -= old.len();
+        }
+        self.bytes += url.len();
+        self.touch(&key);
+        while (self.map.len() > self.max_entries || self.bytes > self.max_bytes)
+            && self.map.len() > 1
+        {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(v) = self.map.remove(&oldest) {
+                self.bytes -= v.len();
+            }
+        }
+    }
+
+    /// Drops all cached art of one game (after its metadata changed).
+    pub fn remove_game(&mut self, id: &str) {
+        self.order.retain(|(g, _)| g != id);
+        self.map.retain(|(g, _), v| {
+            let keep = g != id;
+            if !keep {
+                self.bytes -= v.len();
+            }
+            keep
+        });
+    }
+
+    pub fn clear(&mut self) {
+        self.map.clear();
+        self.order.clear();
+        self.bytes = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evicts_least_recently_used() {
+        let mut c = ArtCache::new(2, 1024);
+        c.insert("a", "cover", "1".into());
+        c.insert("b", "cover", "2".into());
+        assert!(c.get("a", "cover").is_some()); // a is now most recent
+        c.insert("c", "cover", "3".into());
+        assert!(c.get("b", "cover").is_none());
+        assert!(c.get("a", "cover").is_some());
+        assert!(c.get("c", "cover").is_some());
+    }
+
+    #[test]
+    fn bounded_by_bytes_and_removes_game() {
+        let mut c = ArtCache::new(10, 10);
+        c.insert("a", "cover", "xxxxxx".into());
+        c.insert("a", "hero", "yyyyyy".into());
+        assert!(c.get("a", "cover").is_none());
+        c.remove_game("a");
+        assert!(c.get("a", "hero").is_none());
+        assert_eq!(c.bytes, 0);
+    }
+}

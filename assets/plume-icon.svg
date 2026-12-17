@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="v1-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1320"/>
+      <stop offset="100%" stop-color="#060a12"/>
+    </linearGradient>
+    <linearGradient id="v1-border" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.8"/>
+      <stop offset="50%" stop-color="#0284c7" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.6"/>
+    </linearGradient>
+    <radialGradient id="v1-glow" cx="52%" cy="48%" r="42%">
+      <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.28"/>
+      <stop offset="65%" stop-color="#0369a1" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0b1320" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="v1-blue" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0369a1"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="v1-mid" x1="0%" y1="100%" x2="80%" y2="0%">
+      <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#bae6fd" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="v1-steam" x1="20%" y1="100%" x2="80%" y2="0%">
+      <stop offset="0%" stop-color="#bae6fd" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.92"/>
+    </linearGradient>
+    <radialGradient id="v1-crown-puff" cx="45%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="65%" stop-color="#e0f2fe" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#bae6fd" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="v1-quill" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="35%" stop-color="#7dd3fc"/>
+      <stop offset="65%" stop-color="#e0f2fe"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+  </defs>
+
+  <!-- App Icon Base -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#v1-bg)" stroke="url(#v1-border)" stroke-width="4"/>
+  <circle cx="256" cy="256" r="190" fill="url(#v1-glow)"/>
+
+  <!-- Feather / Steam Lobes (Ordered Bottom-to-Top) -->
+  <g transform="rotate(14, 256, 260)">
+    <!-- Lower Blue Barbs -->
+    <path d="M252 382 C190 385, 165 335, 198 296 C215 276, 244 286, 254 316 Z" fill="url(#v1-blue)" opacity="0.85"/>
+    <path d="M260 382 C322 385, 344 332, 312 296 C295 276, 268 286, 258 316 Z" fill="url(#v1-blue)" opacity="0.72"/>
+
+    <!-- Mid-Lower Lobes -->
+    <path d="M250 328 C178 326, 154 268, 192 226 C212 204, 245 218, 254 256 Z" fill="url(#v1-mid)" opacity="0.88"/>
+    <path d="M262 328 C334 326, 354 266, 318 226 C298 204, 266 218, 258 256 Z" fill="url(#v1-mid)" opacity="0.75"/>
+
+    <!-- Mid-Upper Transition Lobes -->
+    <path d="M250 264 C180 256, 162 192, 204 152 C226 132, 252 152, 256 196 Z" fill="url(#v1-steam)" opacity="0.8"/>
+    <path d="M262 264 C332 256, 348 192, 308 152 C286 132, 260 152, 256 196 Z" fill="url(#v1-steam)" opacity="0.7"/>
+
+    <!-- Top Billowing Steam Crown -->
+    <path d="M256 206 C206 196, 196 126, 234 92 C254 74, 286 78, 298 106 C312 138, 296 194, 256 206 Z" fill="url(#v1-steam)" opacity="0.92"/>
+    <circle cx="268" cy="116" r="52" fill="url(#v1-crown-puff)"/>
+
+    <!-- Central Tapered Quill / Rachis with Subtly Curved Natural Tip -->
+    <path d="M243 434
+             C247.5 416, 252 392, 252.5 360
+             C253 310, 254 210, 260.5 112
+             C260.8 109.5, 263.5 109.5, 263.5 112
+             C259.5 210, 259 310, 259.5 360
+             C260 393, 254.5 418, 246.5 435.5
+             C245.2 438, 242.3 436.8, 243 434 Z"
+          fill="url(#v1-quill)"/>
+    <!-- Subtle Specular Highlight along Lower Quill -->
+    <path d="M245.5 426 C250.5 406, 254.5 380, 255 344" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" opacity="0.65"/>
+
+    <!-- Delicate Steam Swirl Linework -->
+    <path d="M255 344 C216 336, 206 296, 232 282 C246 274, 256 286, 256 298" fill="none" stroke="#e0f2fe" stroke-width="2.5" stroke-linecap="round" opacity="0.75"/>
+    <path d="M256 276 C214 262, 208 214, 238 200 C252 194, 260 206, 258 220" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity="0.8"/>
+    <path d="M260 202 C298 188, 306 144, 282 130" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" opacity="0.65"/>
+
+    <!-- Outer Vapor Accents & Droplets -->
+    <path d="M174 224 C162 200, 166 174, 182 158" fill="none" stroke="#7dd3fc" stroke-width="2" stroke-linecap="round" opacity="0.6"/>
+    <path d="M326 154 C338 134, 336 110, 322 96" fill="none" stroke="#e0f2fe" stroke-width="2" stroke-linecap="round" opacity="0.6"/>
+    <circle cx="172" cy="142" r="4.5" fill="#e0f2fe" opacity="0.85"/>
+    <circle cx="158" cy="252" r="3.5" fill="#38bdf8" opacity="0.75"/>
+    <circle cx="342" cy="186" r="4" fill="#bae6fd" opacity="0.75"/>
+    <circle cx="318" cy="84" r="3" fill="#ffffff" opacity="0.8"/>
+  </g>
+</svg>

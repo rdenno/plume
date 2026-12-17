@@ -1,0 +1,34 @@
+[package]
+name = "plume-questarr"
+description = "Optional bridge between Plume (wishlist, library scans) and Questarr (acquisition manager)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "plume-questarr"
+path = "src/main.rs"
+
+[dependencies]
+plume-core.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+hex.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+clap.workspace = true
+axum.workspace = true
+reqwest.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,97 @@
+//! Minimal Plume API client (wishlist + scan).
+
+use std::time::Duration;
+
+use anyhow::{bail, Context};
+use plume_core::api::{ScanReport, ServerInfo, WishlistItem, WishlistStatus};
+use serde_json::json;
+
+#[derive(Clone)]
+pub struct PlumeClient {
+    base: String,
+    token: Option<String>,
+    http: reqwest::Client,
+}
+
+impl PlumeClient {
+    pub fn new(base: &str, token: Option<String>) -> anyhow::Result<Self> {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(5))
+            .user_agent(concat!("plume-questarr/", env!("CARGO_PKG_VERSION")))
+            .build()?;
+        Ok(Self {
+            base: base.trim_end_matches('/').to_string(),
+            token,
+            http,
+        })
+    }
+
+    fn req(&self, m: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let r = self.http.request(m, format!("{}/api/v1{path}", self.base));
+        match &self.token {
+            Some(t) => r.bearer_auth(t),
+            None => r,
+        }
+    }
+
+    async fn send(
+        &self,
+        r: reqwest::RequestBuilder,
+        what: &str,
+    ) -> anyhow::Result<reqwest::Response> {
+        let resp = r.send().await.with_context(|| format!("plume: {what}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            bail!("plume: {what} returned HTTP {status}");
+        }
+        Ok(resp)
+    }
+
+    pub async fn info(&self) -> anyhow::Result<ServerInfo> {
+        let r = self
+            .send(self.req(reqwest::Method::GET, "/info"), "GET /info")
+            .await?;
+        Ok(r.json().await?)
+    }
+
+    pub async fn wishlist(&self) -> anyhow::Result<Vec<WishlistItem>> {
+        let r = self
+            .send(self.req(reqwest::Method::GET, "/wishlist"), "GET /wishlist")
+            .await?;
+        Ok(r.json().await?)
+    }
+
+    /// PATCH status and/or notes.
+    pub async fn patch(
+        &self,
+        id: i64,
+        status: Option<WishlistStatus>,
+        notes: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let mut body = serde_json::Map::new();
+        if let Some(s) = status {
+            body.insert("status".into(), json!(s.as_str()));
+        }
+        if let Some(n) = notes {
+            body.insert("notes".into(), json!(n));
+        }
+        self.send(
+            self.req(reqwest::Method::PATCH, &format!("/wishlist/{id}"))
+                .json(&body),
+            "PATCH /wishlist/{id}",
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn scan(&self) -> anyhow::Result<ScanReport> {
+        let r = self
+            .send(
+                self.req(reqwest::Method::POST, "/library/scan"),
+                "POST /library/scan",
+            )
+            .await?;
+        Ok(r.json().await?)
+    }
+}
