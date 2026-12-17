@@ -16,6 +16,12 @@ use crate::config::DiscoverConfig;
 const DEFAULT_STORE: &str = "https://store.steampowered.com";
 const DEFAULT_CDN: &str = "https://shared.steamstatic.com";
 
+/// The appid in a store asset URL (`…/steam/apps/<id>/…`).
+fn appid_from_url(url: &str) -> Option<u64> {
+    let rest = url.split("/apps/").nth(1)?;
+    rest.split('/').next()?.parse().ok()
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Featured {
     pub top_sellers: Vec<DiscoverItem>,
@@ -259,6 +265,37 @@ impl Steam {
             "unexpected featuredcategories response"
         );
         Ok(f)
+    }
+
+    /// Steam's top sellers ranking (games only, no hardware), up to 50. Keyless: the store
+    /// search's JSON mode, which gives a name and a capsule URL carrying the appid.
+    pub async fn top_sellers(&self) -> anyhow::Result<Vec<DiscoverItem>> {
+        let v = self
+            .get_json(
+                "/search/results/",
+                &[
+                    ("filter", "topsellers"),
+                    ("json", "1"),
+                    ("count", "50"),
+                    ("category1", "998"), // games
+                    ("hidef2p", "1"),     // no free-to-play online games
+                    ("cc", &self.cc),
+                    ("l", "english"),
+                ],
+            )
+            .await?;
+        let items = v["items"]
+            .as_array()
+            .context("unexpected Steam search response")?;
+        let mut seen = std::collections::HashSet::new();
+        Ok(items
+            .iter()
+            .filter_map(|i| {
+                let title = s(&i["name"])?;
+                let id = appid_from_url(i["logo"].as_str()?)?;
+                (!is_noise(&title) && seen.insert(id)).then(|| self.base_item(id, title))
+            })
+            .collect())
     }
 
     pub async fn search(&self, term: &str, limit: usize) -> anyhow::Result<Vec<DiscoverItem>> {

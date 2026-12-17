@@ -71,3 +71,4 @@ save_retention = 50
 # locale = "en-US"
 # gog = true
 # steam = true
+# hide_adult = true     # leave out adult-only games (GOG nsfw/hentai tags)

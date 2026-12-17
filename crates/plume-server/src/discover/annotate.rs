@@ -20,6 +20,8 @@ pub struct Annotator {
     wish_steam: HashMap<u64, i64>,
     wish_igdb: HashMap<u64, i64>,
     wish_title: HashMap<String, i64>,
+    /// Lower-case genre -> number of library games with it (for Discover relevance).
+    library_genres: HashMap<String, u32>,
 }
 
 impl Annotator {
@@ -52,6 +54,7 @@ impl Annotator {
             let mut titles = vec![g.title.clone(), g.id.clone()];
             let (mut igdb, mut steam) = (g.igdb_id, g.steam_appid);
             if let Some(md) = md {
+                a.add_library_genres(&md.genres);
                 titles.push(md.title.clone());
                 igdb = igdb.or(md.igdb_id.map(|v| v as i64));
                 steam = steam.or(md.steam_appid.map(|v| v as i64));
@@ -93,6 +96,26 @@ impl Annotator {
             }
         }
         Ok(a)
+    }
+
+    /// Count one library game's genres.
+    pub fn add_library_genres(&mut self, genres: &[String]) {
+        let mut seen = std::collections::HashSet::new();
+        for g in genres {
+            let g = g.trim().to_lowercase();
+            if !g.is_empty() && seen.insert(g.clone()) {
+                *self.library_genres.entry(g).or_default() += 1;
+            }
+        }
+    }
+
+    pub fn library_genres(&self) -> &HashMap<String, u32> {
+        &self.library_genres
+    }
+
+    #[cfg(test)]
+    pub fn mark_owned_title(&mut self, title: &str, game_id: &str) {
+        self.owned_title.insert(loose_key(title), game_id.into());
     }
 
     pub fn owned(&self, i: &DiscoverItem) -> Option<String> {

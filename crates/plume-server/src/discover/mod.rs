@@ -7,6 +7,7 @@
 
 pub mod annotate;
 pub mod cache;
+pub mod curate;
 pub mod gog;
 pub mod html;
 pub mod steam;
@@ -17,13 +18,14 @@ use std::time::Duration;
 
 use plume_core::api::{
     BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, DiscoverItem,
-    DiscoverSection, SectionLayout, StoreLink,
+    StoreLink,
 };
 use plume_core::meta::normalize_title;
 use sqlx::SqlitePool;
 
 use crate::config::Config;
 use cache::{Cache, Fetched, NotFound};
+use curate::HomePools;
 use gog::{CatalogQuery, Gog};
 use steam::Steam;
 
@@ -34,7 +36,8 @@ pub const TTL_CATEGORIES: Duration = Duration::from_secs(24 * 3600);
 /// TTL of a page that was built while a provider was failing.
 pub const TTL_PARTIAL: Duration = Duration::from_secs(5 * 60);
 
-const HOME_LIMIT: u32 = 20;
+/// Depth of each home-page pool (sections pick from these, see [`curate`]).
+const HOME_POOL: u32 = 48;
 const BROWSE_LIMIT: u32 = 48;
 
 /// The request itself is invalid (maps to `bad_request`).
@@ -285,11 +288,17 @@ impl Discover {
 
     // ---------------------------------------------------------------- home
 
-    pub async fn home(&self) -> anyhow::Result<DiscoverHome> {
+    /// The store front for one request: cached provider pools, curated for this library
+    /// and today (see [`curate`]). Also annotates owned / wishlisted items.
+    pub async fn home(&self, ann: &annotate::Annotator) -> anyhow::Result<DiscoverHome> {
         let (gog, steam) = (self.gog.clone(), self.steam.clone());
-        self.cache
-            .get_or_fetch("home", TTL_HOME, move || build_home(gog, steam))
-            .await
+        let pools: HomePools = self
+            .cache
+            .get_or_fetch("home_pools", TTL_HOME, move || build_home(gog, steam))
+            .await?;
+        let mut home = curate::curate(&pools, ann, curate::day_seed());
+        annotate_home(ann, &mut home);
+        Ok(home)
     }
 
     // ---------------------------------------------------------------- categories
@@ -387,33 +396,33 @@ fn take<T: Default>(
     }
 }
 
-async fn build_home(
-    gog: Option<Gog>,
-    steam: Option<Steam>,
-) -> anyhow::Result<Fetched<DiscoverHome>> {
+async fn build_home(gog: Option<Gog>, steam: Option<Steam>) -> anyhow::Result<Fetched<HomePools>> {
+    use futures::future::join_all;
     use futures::join;
-    let l = HOME_LIMIT;
-    let (trending, new, top_rated, upcoming, rpg, strategy, indie, adventure, cats, featured) = join!(
+    let l = HOME_POOL;
+    let shelf_queries = curate::SHELVES.iter().map(|spec| {
+        let q = CatalogQuery::new("desc:trending", l);
+        let q = if spec.is_tag {
+            q.tag(spec.slug)
+        } else {
+            q.genre(spec.slug)
+        };
+        let gog = gog.clone();
+        async move { (spec, catalog(&gog, q).await) }
+    });
+    let (trending, new, top_rated, upcoming, shelves, cats, featured, sellers) = join!(
         catalog(&gog, CatalogQuery::new("desc:trending", l)),
+        // the popular recent releases, not every upload of the week
         catalog(
             &gog,
-            CatalogQuery::new("desc:releaseDate", l).status("new-arrival")
+            CatalogQuery::new("desc:trending", l).status("new-arrival")
         ),
         catalog(&gog, CatalogQuery::new("desc:rating", l)),
         catalog(
             &gog,
             CatalogQuery::new("desc:trending", l).status("upcoming")
         ),
-        catalog(&gog, CatalogQuery::new("desc:trending", l).genre("rpg")),
-        catalog(
-            &gog,
-            CatalogQuery::new("desc:trending", l).genre("strategy")
-        ),
-        catalog(&gog, CatalogQuery::new("desc:trending", l).tag("indie")),
-        catalog(
-            &gog,
-            CatalogQuery::new("desc:trending", l).genre("adventure")
-        ),
+        join_all(shelf_queries),
         async {
             match &gog {
                 Some(g) => Some(g.categories().await),
@@ -423,6 +432,12 @@ async fn build_home(
         async {
             match &steam {
                 Some(s) => Some(s.featured().await),
+                None => None,
+            }
+        },
+        async {
+            match &steam {
+                Some(s) => Some(s.top_sellers().await),
                 None => None,
             }
         },
@@ -439,29 +454,16 @@ async fn build_home(
         .filter(|i| i.rating.is_some_and(|r| r > 0.0))
         .collect();
     let upcoming = page(upcoming, "GOG upcoming");
-    let shelves = [
-        (
-            "genre_rpg",
-            "Role-playing",
-            "genre:rpg",
-            page(rpg, "GOG rpg"),
-        ),
-        (
-            "genre_strategy",
-            "Strategy",
-            "genre:strategy",
-            page(strategy, "GOG strategy"),
-        ),
-        ("tag_indie", "Indie", "tag:indie", page(indie, "GOG indie")),
-        (
-            "genre_adventure",
-            "Adventure",
-            "genre:adventure",
-            page(adventure, "GOG adventure"),
-        ),
-    ];
+    let shelves: Vec<(&curate::ShelfSpec, Vec<DiscoverItem>)> = shelves
+        .into_iter()
+        .map(|(spec, r)| (spec, page(r, spec.id)))
+        .collect();
     let categories = take(cats, "GOG categories", &mut gog_ok, &mut failed);
     let st = take(featured, "Steam featured", &mut steam_ok, &mut failed);
+    let mut top_sellers = take(sellers, "Steam top sellers", &mut steam_ok, &mut failed);
+    if top_sellers.is_empty() {
+        top_sellers = st.top_sellers.clone();
+    }
 
     if !gog_ok && !steam_ok && (gog.is_some() || steam.is_some()) {
         anyhow::bail!("no Discover provider is reachable");
@@ -471,136 +473,79 @@ async fn build_home(
     for list in [&trending, &new, &top_rated, &upcoming] {
         linker.learn(list);
     }
-    for s in &shelves {
-        linker.learn(&s.3);
+    for (_, items) in &shelves {
+        linker.learn(items);
     }
-    for list in [&st.top_sellers, &st.new_releases, &st.coming_soon] {
+    for list in [&top_sellers, &st.new_releases, &st.coming_soon] {
         linker.learn(list);
     }
-
-    let n = l as usize;
-    let mut sections = Vec::new();
-    let mut push = |id: &str,
-                    title: &str,
-                    layout: SectionLayout,
-                    items: Vec<DiscoverItem>,
-                    browse: Option<BrowseQuery>| {
-        if !items.is_empty() {
-            sections.push(DiscoverSection {
-                id: id.into(),
-                title: title.into(),
-                layout,
-                items,
-                browse,
-            });
+    // Steam's featured new / coming-soon lists are chronological (mostly obscure uploads):
+    // only a fallback when GOG has nothing.
+    let or_steam = |gog: Vec<DiscoverItem>, steam: &[DiscoverItem]| {
+        if gog.is_empty() {
+            (gog, steam.to_vec())
+        } else {
+            (gog, Vec::new())
         }
     };
-    let bq = |sort: &str, category: Option<&str>| BrowseQuery {
-        sort: Some(sort.into()),
-        category: category.map(Into::into),
-        ..BrowseQuery::default()
+    let (new, new_steam) = or_steam(new, &st.new_releases);
+    let (upcoming, upcoming_steam) = or_steam(upcoming, &st.coming_soon);
+
+    let n = l as usize;
+    let mut pools = HomePools {
+        spotlight: linker.combine(
+            trending.iter().take(16).cloned().collect(),
+            top_sellers.iter().take(16).cloned().collect(),
+            n,
+        ),
+        trending: linker.combine(trending, vec![], n),
+        new: linker.combine(new, new_steam, n),
+        top_rated: linker.combine(top_rated, vec![], n),
+        upcoming: linker.combine(upcoming, upcoming_steam, n),
+        top_sellers: linker.combine(vec![], top_sellers, n),
+        shelves: shelves
+            .into_iter()
+            .map(|(spec, items)| (spec.id.to_string(), linker.combine(items, vec![], n)))
+            .collect(),
+        categories,
+        providers: Vec::new(),
+        generated_at: chrono::Utc::now().timestamp(),
     };
 
-    let spotlight: Vec<DiscoverItem> = linker
-        .combine(
-            trending.iter().take(5).cloned().collect(),
-            st.top_sellers.iter().take(5).cloned().collect(),
-            20,
-        )
-        .into_iter()
-        .filter(|i| i.hero_url.is_some())
-        .take(8)
-        .collect();
-    push(
-        "spotlight",
-        "Featured",
-        SectionLayout::Hero,
-        spotlight,
-        None,
-    );
-    push(
-        "trending",
-        "Trending DRM-free",
-        SectionLayout::Shelf,
-        linker.combine(trending, vec![], n),
-        Some(bq("trending", None)),
-    );
-    push(
-        "new",
-        "New releases",
-        SectionLayout::Capsules,
-        linker.combine(new, st.new_releases.clone(), n),
-        Some(bq("new", None)),
-    );
-    push(
-        "top_rated",
-        "Top rated",
-        SectionLayout::Capsules,
-        linker.combine(top_rated, vec![], n),
-        Some(bq("rating", None)),
-    );
-    push(
-        "upcoming",
-        "Coming soon",
-        SectionLayout::Shelf,
-        linker.combine(upcoming, st.coming_soon.clone(), n),
-        Some(bq("upcoming", None)),
-    );
-    push(
-        "top_sellers",
-        "Top sellers on Steam",
-        SectionLayout::Shelf,
-        linker.combine(vec![], st.top_sellers.clone(), n),
-        None,
-    );
-    for (id, title, cat, items) in shelves {
-        push(
-            id,
-            title,
-            SectionLayout::Shelf,
-            linker.combine(items, vec![], n),
-            Some(bq("trending", Some(cat))),
-        );
-    }
-
     if let Some(steam) = &steam {
-        let mut all: Vec<DiscoverItem> = sections.iter().flat_map(|s| s.items.clone()).collect();
+        // Steam-only items: keep only art that exists on the CDN.
+        let mut lists: Vec<&mut Vec<DiscoverItem>> = vec![
+            &mut pools.spotlight,
+            &mut pools.trending,
+            &mut pools.new,
+            &mut pools.top_rated,
+            &mut pools.upcoming,
+            &mut pools.top_sellers,
+        ];
+        lists.extend(pools.shelves.values_mut());
+        let mut all: Vec<DiscoverItem> = lists.iter().flat_map(|l| l.iter().cloned()).collect();
         steam.verify_art(&mut all).await;
         let fixed: HashMap<String, DiscoverItem> =
             all.into_iter().map(|i| (i.key.clone(), i)).collect();
-        for item in sections.iter_mut().flat_map(|s| s.items.iter_mut()) {
+        for item in lists.into_iter().flat_map(|l| l.iter_mut()) {
             if let Some(f) = fixed.get(&item.key) {
                 item.cover_url = f.cover_url.clone();
                 item.hero_url = f.hero_url.clone();
             }
         }
-        // a spotlight item needs hero art
-        sections.retain_mut(|s| {
-            if s.id == "spotlight" {
-                s.items.retain(|i| i.hero_url.is_some());
-                s.items.truncate(6);
-            }
-            !s.items.is_empty()
-        });
     }
+    pools.spotlight.retain(|i| i.hero_url.is_some());
 
-    let mut providers = Vec::new();
     if gog_ok {
-        providers.push("gog".to_string());
+        pools.providers.push("gog".to_string());
     }
     if steam_ok {
-        providers.push("steam".to_string());
+        pools.providers.push("steam".to_string());
     }
-    let home = DiscoverHome {
-        sections,
-        categories,
-        providers,
-        generated_at: chrono::Utc::now().timestamp(),
-    };
     Ok(if failed {
-        Fetched::with_ttl(home, TTL_PARTIAL)
+        Fetched::with_ttl(pools, TTL_PARTIAL)
     } else {
-        Fetched::new(home)
+        Fetched::new(pools)
     })
 }
 

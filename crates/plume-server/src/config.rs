@@ -105,6 +105,9 @@ pub struct DiscoverConfig {
     pub locale: String,
     pub gog: bool,
     pub steam: bool,
+    /// Leave out adult-only games (GOG's `nsfw` / `hentai` tags). Mainstream mature games
+    /// are not affected.
+    pub hide_adult: bool,
     /// Overrides for tests / mirrors. `None` = the public endpoints. Steam endpoints reuse
     /// `[metadata] steam_store_base_url` / `steam_cdn_base_url`.
     pub gog_catalog_base_url: Option<String>,
@@ -119,6 +122,7 @@ impl Default for DiscoverConfig {
             locale: "en-US".to_string(),
             gog: true,
             steam: true,
+            hide_adult: true,
             gog_catalog_base_url: None,
             gog_api_base_url: None,
         }

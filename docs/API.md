@@ -285,7 +285,10 @@ already have) and `wishlist_id`.
 `GET /discover` returns `{sections, categories, providers, generated_at}`. Each section has `id`,
 `title`, `layout` (`hero`, `shelf`, `capsules`), `items` and an optional `browse` query for "See
 all". Section ids: `spotlight`, `trending`, `new`, `top_rated`, `upcoming`, `top_sellers`,
-`genre_rpg`, `genre_strategy`, `tag_indie`, `genre_adventure` (empty ones are omitted).
+then four of `genre_rpg`, `genre_strategy`, `genre_adventure`, `genre_action`,
+`genre_shooter`, `genre_simulation`, `genre_racing`, `genre_sports`, `tag_indie` (sparse
+sections are omitted). Owned games are not listed on the home page (browse and search still
+show them, annotated). A game appears in at most one section, and the selection changes daily.
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover

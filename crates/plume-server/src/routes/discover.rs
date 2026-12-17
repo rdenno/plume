@@ -34,9 +34,8 @@ fn map_err(e: anyhow::Error) -> AppError {
 }
 
 pub async fn home(State(state): State<AppState>) -> AppResult<Json<DiscoverHome>> {
-    let mut home = service(&state)?.home().await.map_err(map_err)?;
     let ann = Annotator::load(state.db()).await?;
-    discover::annotate_home(&ann, &mut home);
+    let home = service(&state)?.home(&ann).await.map_err(map_err)?;
     Ok(Json(home))
 }
 

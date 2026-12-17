@@ -182,13 +182,16 @@ impl Gog {
         }
     }
 
-    /// Catalog product -> item (no annotations).
+    /// Catalog product -> item (no annotations). `None` for a product that is not shown.
     pub fn parse_product(&self, p: &Value) -> Option<DiscoverItem> {
         let id: u64 = p["id"]
             .as_str()
             .and_then(|i| i.parse().ok())
             .or_else(|| p["id"].as_u64())?;
         let title = s(&p["title"])?;
+        if self.cfg.hide_adult && is_adult(p) {
+            return None;
+        }
         let screenshots: Vec<&str> = p["screenshots"]
             .as_array()
             .map(|a| a.iter().filter_map(Value::as_str).collect())
@@ -521,6 +524,18 @@ fn parse_v1(id: u64, v: &Value) -> Option<GogDetail> {
         store_url: s(&v["links"]["product_card"]),
         release_date: s(&v["release_date"]).and_then(|d| iso_date(&d)),
         ..GogDetail::default()
+    })
+}
+
+/// GOG tags that mark adult-only games (mainstream games tagged `mature`, `nudity` or
+/// `sexual-content` are not adult-only).
+const ADULT_TAGS: &[&str] = &["nsfw", "hentai"];
+
+fn is_adult(p: &Value) -> bool {
+    p["tags"].as_array().is_some_and(|tags| {
+        tags.iter()
+            .filter_map(|t| t["slug"].as_str())
+            .any(|t| ADULT_TAGS.contains(&t))
     })
 }
 

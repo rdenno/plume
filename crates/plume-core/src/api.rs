@@ -464,7 +464,7 @@ pub struct StoreLink {
 
 /// A game on the Discover page. `key` is `<provider>:<id>` (`gog:1207658924`,
 /// `steam:504230`, `igdb:1234`) and is URL-safe.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DiscoverItem {
     pub key: String,
     pub title: String,

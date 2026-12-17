@@ -29,7 +29,10 @@ pub(crate) struct ApiClient {
 }
 
 pub(crate) fn map_send_error(e: reqwest::Error) -> Error {
-    if e.is_connect() || e.is_timeout() {
+    // `is_request` without a status: the request never got a response, e.g. a pooled
+    // keep-alive connection to a server that has since stopped ("connection closed before
+    // message completed"). That is the server being unreachable too, not an HTTP error.
+    if e.is_connect() || e.is_timeout() || (e.is_request() && e.status().is_none()) {
         Error::Unreachable(error_chain(&e))
     } else {
         Error::Http(error_chain(&e))

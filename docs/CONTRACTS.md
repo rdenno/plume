@@ -407,7 +407,9 @@ revalidate, never fail the whole page if one provider errors:
   Detail: `https://api.gog.com/v2/games/<id>?locale=en-US` (`_embedded.product`,
   `description`, `_links.boxArtImage`, `_embedded.screenshots`, `videos`) — fall back to
   `https://api.gog.com/products/<id>?expand=description,screenshots,videos`.
-* **Steam store** `https://store.steampowered.com/api/featuredcategories?cc=us&l=en`
+* **Steam store** top sellers: `https://store.steampowered.com/search/results/?filter=topsellers&json=1&count=50&category1=998&hidef2p=1&cc=US&l=english`
+  (`items[{name, logo}]`, appid parsed from the `logo` URL; games only, no free-to-play).
+  `https://store.steampowered.com/api/featuredcategories?cc=us&l=en`
   (`top_sellers`, `new_releases`, `coming_soon` → `items[{id, name,
   large_capsule_image, header_image, windows_available, linux_available, mac_available}]`),
   detail via `appdetails` (reuse the metadata provider), art via steamstatic
@@ -415,14 +417,24 @@ revalidate, never fail the whole page if one provider errors:
   `q` via `storesearch`.
 * **IGDB** (only when credentials are set): popular (`popularity_primitives`), upcoming,
   by genre.
-Home sections (in order, skip empty): `spotlight` (Hero: mix of GOG trending + Steam top
-sellers with hero art), `trending` (GOG trending, DRM-free), `new` (GOG new arrivals +
-Steam new releases), `top_rated` (GOG `order=desc:rating`, Capsules), `upcoming`
-(GOG upcoming + Steam coming soon), `top_sellers` (Steam), then 3-4 genre shelves
-(RPG, Strategy, Indie, Adventure). De-duplicate across providers by normalized title
+Home sections (in order, skip sparse): `spotlight` (Hero: GOG trending + Steam top
+sellers with hero art), `trending` (GOG trending), `new` (GOG new arrivals ordered by
+trending), `top_rated` (GOG `order=desc:rating`, rated only, Capsules), `upcoming`
+(GOG upcoming by trending), `top_sellers` (Steam store-search top sellers), then four genre
+shelves. Steam's featured `new_releases` / `coming_soon` are chronological and only used
+when GOG returns nothing. Pools are cached (`home_pools`, 1 h); `discover::curate` builds each
+response from them (see below). De-duplicate across providers by normalized title
 (merge ids: an item may have both `gog_id` and `steam_appid`; prefer GOG data, mark
 `drm_free`). Annotate every item with `owned_game_id` (library match by gog_id /
 steam_appid / igdb_id / normalized title) and `wishlist_id`.
+
+The home page is curated per request from cached, ranked provider pools (48 deep): a game
+appears in at most one section (spotlight picks first), the selection rotates daily (each
+pool's ranking is jittered by a date-seeded offset, so popular games stay near the top but the
+mix changes every day and is stable within a day), games already in the library are left out,
+and the four genre shelves are the library's most common genres first (rotating daily without
+a library). Shelves with fewer than 4 items are dropped. Adult-only games (GOG `nsfw` /
+`hentai` tags) are hidden unless `[discover] hide_adult = false`.
 Routes (authenticated): `GET /api/v1/discover` → `DiscoverHome`;
 `GET /api/v1/discover/browse?category=&sort=&q=&page=&drm_free_only=` →
 `BrowsePage` (GOG-backed; when `q` set also merges Steam search results);

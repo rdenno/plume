@@ -42,6 +42,10 @@ struct Mock {
     steam_search_override: Mutex<Option<Value>>,
     /// Steam appids without hash-less library art on the CDN.
     no_library_art: Mutex<Vec<u64>>,
+    /// Query strings of Steam store-search (top sellers) calls.
+    steam_search_queries: Mutex<Vec<HashMap<String, String>>>,
+    /// Catalog product ids tagged `nsfw` in every response.
+    adult_ids: Mutex<Vec<String>>,
 }
 
 impl Mock {
@@ -81,6 +85,24 @@ async fn catalog(State(m): M, Query(q): Query<HashMap<String, String>>) -> Respo
         "gog_catalog_trending.json"
     };
     let mut v = fixture(name);
+    let adult = m.adult_ids.lock().unwrap().clone();
+    for p in v["products"].as_array_mut().unwrap() {
+        if adult.iter().any(|id| p["id"].as_str() == Some(id)) {
+            p["tags"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"name": "NSFW", "slug": "nsfw"}));
+        }
+    }
+    if !q.contains_key("query") {
+        let limit: usize = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(0);
+        let label = ["genres", "tags", "releaseStatuses", "order"]
+            .iter()
+            .find_map(|k| q.get(*k))
+            .cloned()
+            .unwrap_or_default();
+        pad_catalog(&mut v, limit, &label);
+    }
     if name == "gog_catalog_trending.json" {
         let suffix = m.title_suffix.lock().unwrap().clone();
         if !suffix.is_empty() {
@@ -89,6 +111,52 @@ async fn catalog(State(m): M, Query(q): Query<HashMap<String, String>>) -> Respo
         }
     }
     Json(v).into_response()
+}
+
+/// Fill a catalog page up to `limit` with distinct filler games, like a real catalog page
+/// (the fixtures hold three products each).
+fn pad_catalog(v: &mut Value, limit: usize, label: &str) {
+    let products = v["products"].as_array_mut().unwrap();
+    let template = products[0].clone();
+    let label = label
+        .trim_start_matches("in:")
+        .replace([':', '-', '_'], " ");
+    // distinct ids per list
+    let base = label
+        .bytes()
+        .fold(17u64, |h, b| h.wrapping_mul(31).wrapping_add(b as u64))
+        % 10_000
+        * 1000;
+    let mut n = 0u64;
+    while products.len() < limit {
+        n += 1;
+        let mut p = template.clone();
+        let id = 100_000_000 + base + n;
+        p["id"] = json!(id.to_string());
+        p["slug"] = json!(format!("filler_{id}"));
+        p["title"] = json!(format!("Filler {label} {n}"));
+        products.push(p);
+    }
+}
+
+/// Same for Steam's featured lists.
+fn pad_featured(v: &mut Value) {
+    for (list, base) in [
+        ("top_sellers", 7_100_000u64),
+        ("new_releases", 7_200_000),
+        ("coming_soon", 7_300_000),
+    ] {
+        let items = v[list]["items"].as_array_mut().unwrap();
+        let template = items.last().unwrap().clone();
+        let mut n = 0;
+        while items.len() < 12 {
+            n += 1;
+            let mut it = template.clone();
+            it["id"] = json!(base + n);
+            it["name"] = json!(format!("Steam {list} filler {n}"));
+            items.push(it);
+        }
+    }
 }
 
 async fn v2_game(State(m): M, Path(id): Path<String>) -> Response {
@@ -117,7 +185,9 @@ async fn featured(State(m): M) -> Response {
     if m.fail_steam.load(Ordering::SeqCst) {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    Json(fixture("steam_featuredcategories.json")).into_response()
+    let mut v = fixture("steam_featuredcategories.json");
+    pad_featured(&mut v);
+    Json(v).into_response()
 }
 
 async fn storesearch(State(m): M, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -130,6 +200,14 @@ async fn storesearch(State(m): M, Query(q): Query<HashMap<String, String>>) -> R
         return Json(v).into_response();
     }
     Json(fixture("steam_storesearch.json")).into_response()
+}
+
+async fn steam_search(State(m): M, Query(q): Query<HashMap<String, String>>) -> Response {
+    m.steam_search_queries.lock().unwrap().push(q);
+    if m.fail_steam.load(Ordering::SeqCst) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    Json(fixture("steam_search_topsellers.json")).into_response()
 }
 
 async fn appdetails(State(m): M, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -160,6 +238,7 @@ async fn mock() -> (Arc<Mock>, String) {
         .route("/api/featuredcategories", get(featured))
         .route("/api/storesearch/", get(storesearch))
         .route("/api/appdetails", get(appdetails))
+        .route("/search/results/", get(steam_search))
         .route("/store_item_assets/steam/apps/{id}/{file}", get(cdn))
         .with_state(m.clone());
     (m, spawn_router(app).await)
@@ -190,6 +269,25 @@ fn section<'a>(h: &'a DiscoverHome, id: &str) -> &'a DiscoverSection {
         .iter()
         .find(|s| s.id == id)
         .unwrap_or_else(|| panic!("no section {id}"))
+}
+
+/// The one item titled `title` anywhere on the home page (panics if absent or repeated).
+fn find_home<'a>(h: &'a DiscoverHome, title: &str) -> (&'a str, &'a DiscoverItem) {
+    let hits: Vec<(&str, &DiscoverItem)> = h
+        .sections
+        .iter()
+        .flat_map(|s| s.items.iter().map(move |i| (s.id.as_str(), i)))
+        .filter(|(_, i)| i.title == title)
+        .collect();
+    assert_eq!(hits.len(), 1, "{title} shown {} times", hits.len());
+    hits[0]
+}
+
+fn on_home(h: &DiscoverHome, title: &str) -> bool {
+    h.sections
+        .iter()
+        .flat_map(|s| &s.items)
+        .any(|i| i.title == title)
 }
 
 fn find<'a>(items: &'a [DiscoverItem], title: &str) -> &'a DiscoverItem {
@@ -231,34 +329,30 @@ async fn home_sections_order_and_dedup() {
     let h: DiscoverHome = get_json(&s, "/discover").await;
     let ids: Vec<&str> = h.sections.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(
-        ids,
+        ids[..6],
         [
             "spotlight",
             "trending",
             "new",
             "top_rated",
             "upcoming",
-            "top_sellers",
-            "genre_rpg",
-            "genre_strategy",
-            "tag_indie",
-            "genre_adventure"
+            "top_sellers"
         ]
     );
+    // then four genre / tag shelves out of the known set
+    let shelves = &ids[6..];
+    assert_eq!(shelves.len(), 4, "{ids:?}");
+    for id in shelves {
+        assert!(id.starts_with("genre_") || id.starts_with("tag_"), "{id}");
+        let sec = section(&h, id);
+        let cat = sec.browse.as_ref().unwrap().category.as_deref().unwrap();
+        assert_eq!(cat.replacen(':', "_", 1), *id);
+    }
     assert_eq!(h.providers, ["gog", "steam"]);
     assert_eq!(section(&h, "spotlight").layout, SectionLayout::Hero);
     assert_eq!(section(&h, "trending").layout, SectionLayout::Shelf);
     assert_eq!(section(&h, "new").layout, SectionLayout::Capsules);
     assert_eq!(section(&h, "top_rated").layout, SectionLayout::Capsules);
-    assert_eq!(
-        section(&h, "genre_rpg")
-            .browse
-            .as_ref()
-            .unwrap()
-            .category
-            .as_deref(),
-        Some("genre:rpg")
-    );
     assert_eq!(
         section(&h, "top_rated")
             .browse
@@ -269,6 +363,10 @@ async fn home_sections_order_and_dedup() {
         Some("rating")
     );
     assert!(section(&h, "top_sellers").browse.is_none());
+    assert!(section(&h, "spotlight").items.len() <= 6);
+    for sec in &h.sections[1..] {
+        assert!(sec.items.len() >= 4 && sec.items.len() <= 16, "{}", sec.id);
+    }
 
     // categories come from the catalog's `filters`
     let cats: Vec<&str> = h.categories.iter().map(|c| c.id.as_str()).collect();
@@ -283,13 +381,13 @@ async fn home_sections_order_and_dedup() {
         "tags duplicating a genre are dropped"
     );
 
-    // every section: no duplicate titles / keys, no noise (hardware, soundtracks)
+    // no game twice anywhere on the page; no noise (hardware, soundtracks)
+    let mut seen = std::collections::HashSet::new();
     for sec in &h.sections {
-        let mut seen = std::collections::HashSet::new();
         for i in &sec.items {
             assert!(
                 seen.insert(plume_core::meta::normalize_title(&i.title)),
-                "{} twice in {}",
+                "{} shown twice (again in {})",
                 i.title,
                 sec.id
             );
@@ -300,10 +398,12 @@ async fn home_sections_order_and_dedup() {
     for i in &section(&h, "spotlight").items {
         assert!(i.hero_url.is_some());
     }
+    for i in &section(&h, "top_rated").items {
+        assert!(i.rating.is_some_and(|r| r > 0.0), "{} unrated", i.title);
+    }
 
-    // Baldur's Gate 3 is on both stores: one item, GOG data, both ids, DRM-free
-    let trending = section(&h, "trending");
-    let bg3 = find(&trending.items, "Baldur's Gate 3");
+    // Baldur's Gate 3 is on both stores: one item, GOG data, both ids
+    let (_, bg3) = find_home(&h, "Baldur's Gate 3");
     assert_eq!(bg3.key, "gog:1456460669");
     assert_eq!(bg3.gog_id, Some(1456460669));
     assert_eq!(
@@ -311,7 +411,6 @@ async fn home_sections_order_and_dedup() {
         Some(1086940),
         "Steam id merged from the Steam lists"
     );
-    assert!(bg3.drm_free);
     assert!(
         bg3.stores.iter().any(|l| l.store == "gog")
             && bg3.stores.iter().any(|l| l.store == "steam")
@@ -333,11 +432,10 @@ async fn home_sections_order_and_dedup() {
         .ends_with("_product_card_v2_mobile_slider_639.jpg"));
     assert!(bg3.hero_url.as_deref().unwrap().contains("gog-statics.com"));
 
-    // top sellers: Steam-only ELDEN RING, with Steam art from the (mock) CDN; BG3 merged
-    let top = section(&h, "top_sellers");
-    let er = find(&top.items, "ELDEN RING");
+    // Steam-only ELDEN RING, with Steam art from the (mock) CDN
+    let (sec, er) = find_home(&h, "ELDEN RING");
+    assert!(sec == "spotlight" || sec == "top_sellers", "{sec}");
     assert_eq!(er.key, "steam:1245620");
-    assert!(!er.drm_free);
     assert_eq!(er.gog_id, None);
     assert_eq!(
         er.cover_url.as_deref(),
@@ -350,51 +448,79 @@ async fn home_sections_order_and_dedup() {
         .as_deref()
         .unwrap()
         .ends_with("library_hero.jpg"));
-    assert_eq!(
-        top.items
-            .iter()
-            .filter(|i| i.title == "Baldur's Gate 3")
-            .count(),
-        1
-    );
-    assert_eq!(find(&top.items, "Baldur's Gate 3").key, "gog:1456460669");
-
-    // top rated: one BG3 (de-duplicated)
-    let top_rated = section(&h, "top_rated");
-    assert_eq!(
-        top_rated
-            .items
-            .iter()
-            .filter(|i| i.title == "Baldur's Gate 3")
-            .count(),
-        1
-    );
 
     // upcoming: GOG coming-soon items plus Steam coming soon
     let up = section(&h, "upcoming");
-    let mr = find(&up.items, "MR. RECORDS");
+    let (sec, mr) = find_home(&h, "MR. RECORDS");
+    assert_eq!(sec, "upcoming");
     assert!(mr.coming_soon);
-    assert!(up
-        .items
-        .iter()
-        .any(|i| i.key.starts_with("steam:") && i.coming_soon));
-    assert!(!up.items.iter().any(|i| i.title.contains("Soundtrack")));
+    assert!(up.items.iter().all(|i| i.coming_soon));
+
+    // stable within the day
+    let again: DiscoverHome = get_json(&s, "/discover").await;
+    assert_eq!(again, h);
 }
 
 #[tokio::test]
 async fn steam_art_missing_on_cdn_is_dropped() {
     let (s, m, _) = start(|_| {}).await;
-    *m.no_library_art.lock().unwrap() = vec![5488050]; // a Steam "new release" in the fixture
+    *m.no_library_art.lock().unwrap() = vec![5246700]; // Defilade, a Steam top seller
     let h: DiscoverHome = get_json(&s, "/discover").await;
-    let new = section(&h, "new");
-    let it = new
-        .items
-        .iter()
-        .find(|i| i.key == "steam:5488050")
-        .expect("steam item");
+    let (_, it) = find_home(&h, "Defilade");
+    assert_eq!(it.key, "steam:5246700");
     assert_eq!(it.cover_url, None);
     assert_eq!(it.hero_url, None);
     assert!(it.header_url.is_some(), "landscape header stays");
+}
+
+#[tokio::test]
+async fn steam_top_sellers_come_from_store_search() {
+    let (s, m, _) = start(|_| {}).await;
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    let q = m.steam_search_queries.lock().unwrap()[0].clone();
+    assert_eq!(q["filter"], "topsellers");
+    assert_eq!(q["hidef2p"], "1", "no free-to-play games");
+    assert_eq!(q["category1"], "998", "games only, no hardware");
+    let top = section(&h, "top_sellers");
+    assert!(top.items.iter().all(|i| i.key.starts_with("steam:")));
+    assert!(!on_home(&h, "Steam Deck"));
+    // Steam's chronological new / coming-soon lists only fill in when GOG has none
+    for id in ["new", "upcoming"] {
+        assert!(
+            section(&h, id)
+                .items
+                .iter()
+                .all(|i| i.key.starts_with("gog:")),
+            "{id}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn adult_only_games_are_hidden() {
+    let (s, m, _) = start(|_| {}).await;
+    // MR. RECORDS (upcoming fixture) gets GOG's `nsfw` tag
+    let (_, mr) = {
+        let h: DiscoverHome = get_json(&s, "/discover").await;
+        let (sec, i) = find_home(&h, "MR. RECORDS");
+        (sec.to_string(), i.key.clone())
+    };
+    m.adult_ids
+        .lock()
+        .unwrap()
+        .push(mr.trim_start_matches("gog:").to_string());
+    s.state.discover().unwrap().expire_cache().await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let h: DiscoverHome = get_json(&s, "/discover").await;
+        if !on_home(&h, "MR. RECORDS") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "adult game still shown");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let page: BrowsePage = get_json(&s, "/discover/browse?sort=upcoming").await;
+    assert!(page.items.iter().all(|i| i.title != "MR. RECORDS"));
 }
 
 #[tokio::test]
@@ -427,17 +553,21 @@ async fn owned_and_wishlist_annotations() {
     );
 
     let h: DiscoverHome = get_json(&s, "/discover").await;
-    let trending = section(&h, "trending");
-    let bg3 = find(&trending.items, "Baldur's Gate 3");
-    assert_eq!(bg3.owned_game_id.as_deref(), Some("baldurs-gate-3"));
-    assert_eq!(bg3.wishlist_id, None);
-    let cp = find(&trending.items, "Cyberpunk 2077: Ultimate Edition");
+    // owned games are left off the home page (by title and by Steam appid)
+    assert!(!on_home(&h, "Baldur's Gate 3"));
+    assert!(!on_home(&h, "ELDEN RING"));
+    // wishlisted ones stay, marked
+    let (_, cp) = find_home(&h, "Cyberpunk 2077: Ultimate Edition");
     assert_eq!(cp.owned_game_id, None);
     assert_eq!(cp.wishlist_id, Some(w.id), "matched by gog_id, not title");
-    let er = find(&section(&h, "top_sellers").items, "ELDEN RING");
-    assert_eq!(er.owned_game_id.as_deref(), Some("er"));
-    // annotations apply to browse and detail too
+    // browse and detail still list owned games, annotated
     let page: BrowsePage = get_json(&s, "/discover/browse").await;
+    assert_eq!(
+        find(&page.items, "Baldur's Gate 3")
+            .owned_game_id
+            .as_deref(),
+        Some("baldurs-gate-3")
+    );
     assert_eq!(
         find(&page.items, "Cyberpunk 2077: Ultimate Edition").wishlist_id,
         Some(w.id)
@@ -797,15 +927,12 @@ async fn cache_hit_and_stale_while_revalidate() {
     *m.title_suffix.lock().unwrap() = " (Patched)".to_string();
     s.state.discover().unwrap().expire_cache().await;
     let stale: DiscoverHome = get_json(&s, "/discover").await;
-    assert_eq!(
-        section(&stale, "trending").items[0].title,
-        "Baldur's Gate 3"
-    );
+    assert!(on_home(&stale, "Baldur's Gate 3"));
     // ...and refreshed in the background
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let h: DiscoverHome = get_json(&s, "/discover").await;
-        if section(&h, "trending").items[0].title == "Baldur's Gate 3 (Patched)" {
+        if on_home(&h, "Baldur's Gate 3 (Patched)") {
             break;
         }
         assert!(Instant::now() < deadline, "background refresh never landed");
@@ -839,7 +966,7 @@ async fn one_provider_failing_still_yields_a_page() {
     m.fail_steam.store(true, Ordering::SeqCst);
     let h: DiscoverHome = get_json(&s, "/discover").await;
     assert_eq!(h.providers, ["gog"]);
-    assert!(section(&h, "trending").items.len() >= 3);
+    assert!(section(&h, "trending").items.len() >= 4);
     assert!(h.sections.iter().all(|s| s.id != "top_sellers"));
     assert!(!h.categories.is_empty());
     // search without Steam still returns the GOG results

@@ -51,12 +51,9 @@ pub fn format_timestamp(ts: i64) -> String {
         .unwrap_or_else(|| ts.to_string())
 }
 
-/// Marks column text: `D` DRM-free, `O` owned, `W` wishlisted (space separated).
+/// Marks column text: owned / wishlisted.
 pub fn item_marks(i: &plume_core::api::DiscoverItem) -> String {
     let mut m = Vec::new();
-    if i.drm_free {
-        m.push("DRM-free");
-    }
     if i.owned_game_id.is_some() {
         m.push("owned");
     }

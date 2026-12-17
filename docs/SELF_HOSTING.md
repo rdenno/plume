@@ -246,12 +246,19 @@ in Discover.
 
 Discover is a store-like page of games you do **not** own, built from keyless public endpoints:
 the GOG catalogue (`catalog.gog.com`, `api.gog.com`) and the Steam store
-(`store.steampowered.com` and its CDN). Home sections (empty ones are skipped): `spotlight`,
-`trending` (DRM-free), `new`, `top_rated`, `upcoming`, `top_sellers` (Steam) and genre shelves
-(`genre_rpg`, `genre_strategy`, `tag_indie`, `genre_adventure`). Items from both stores are
-merged by normalised title; GOG data wins and marks them DRM-free. Each item is annotated per
+(`store.steampowered.com` and its CDN). Home sections (sparse ones are skipped): `spotlight`,
+`trending`, `new`, `top_rated`, `upcoming`, `top_sellers` (Steam) and four genre shelves. Items
+from both stores are merged by normalised title (GOG data wins). Each item is annotated per
 request as owned (`owned_game_id`) or wishlisted (`wishlist_id`), and can be added to the
 wishlist in one click. Item keys are `gog:<id>` or `steam:<id>`.
+
+The home page is curated per request from cached, ranked provider pools (48 deep): a game
+appears in at most one section (spotlight picks first), the selection rotates daily (each
+pool's ranking is jittered by a date-seeded offset, so popular games stay near the top but the
+mix changes every day and is stable within a day), games already in the library are left out,
+and the four genre shelves are the library's most common genres first (rotating daily without
+a library). Shelves with fewer than 4 items are dropped. Adult-only games (GOG `nsfw` /
+`hentai` tags) are hidden unless `[discover] hide_adult = false`.
 
 Plume never shows or transmits prices: Discover is for finding and wishlisting games, and the
 store links on an item (`stores`) are for reference only.
@@ -275,6 +282,7 @@ country = "US"       # store region
 locale = "en-US"
 gog = true           # either provider can be switched off
 steam = true
+hide_adult = true    # leave out adult-only games (GOG nsfw/hentai tags)
 ```
 
 **Disable:** `[discover] enabled = false`, `PLUME_DISCOVER=false` or `--discover false`. The

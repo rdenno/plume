@@ -171,9 +171,10 @@ in `~/.local/share/plume/`.
 ### Discover
 
 The *Discover* page (desktop app, Big Picture mode and `plume discover`) shows games you do not
-own, like a store front: spotlight, trending DRM-free, new releases, top rated, coming soon, Steam top
-sellers and genre shelves, plus categories, sorting and search. Items you already own or have
-wishlisted are marked, and one click adds a game to your wishlist (the same wishlist that
+own, like a store front: featured games, trending, new arrivals, top rated, coming soon, popular on
+Steam and genre shelves, plus categories, sorting and search. The front page changes every day,
+never shows the same game twice, leaves out games you already own and picks genre shelves from
+what your library actually has. Wishlisted items are marked, and one click adds a game to your wishlist (the same wishlist that
 [Questarr and other tools](docs/INTEGRATIONS.md) fulfil). Data comes from the keyless GOG catalogue
 and Steam store APIs.
 
