@@ -69,8 +69,107 @@ pub struct GameInfo {
     /// paths detected by clients). Clients need no local Ludusavi copy.
     #[serde(default)]
     pub save_paths: SavePathSet,
+    /// Where `meta.launch` came from. The server fills `meta.launch` per platform from
+    /// `plume.toml`, a pinned choice, GOG `goggame-*.info` play tasks, the Ludusavi
+    /// manifest, or file heuristics, so clients can launch with no configuration.
+    #[serde(default)]
+    pub launch_sources: LaunchSources,
+    /// How the game arrived in the library (folder, archive, installer) and whether it is
+    /// ready to install. Only `ready` games can be installed.
+    #[serde(default)]
+    pub source: GameSource,
     /// Unix seconds of last (re)scan that changed this game.
     pub updated_at: i64,
+}
+
+/// Origin of a platform's launch target.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaunchSource {
+    /// `[launch.<platform>]` in `plume.toml`.
+    Manifest,
+    /// Chosen by a user via `POST /api/v1/games/{id}/launch`.
+    Pinned,
+    /// GOG `goggame-<id>.info` primary play task (or GOG Linux `start.sh`).
+    Gog,
+    /// Ludusavi manifest `launch` entries.
+    Ludusavi,
+    /// Heuristic scoring of executables in the build.
+    Detected,
+    #[default]
+    None,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LaunchSources {
+    pub windows: LaunchSource,
+    pub linux: LaunchSource,
+    pub macos: LaunchSource,
+}
+
+/// A possible executable, from `GET /api/v1/games/{id}/launch/candidates`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LaunchCandidate {
+    pub platform: Platform,
+    /// Path relative to the game root (`/`-separated).
+    pub exe: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub working_dir: Option<String>,
+    pub source: LaunchSource,
+    /// Higher is better; the top candidate per platform is used unless pinned.
+    pub score: f32,
+    /// Human-readable explanation, e.g. "GOG primary play task" or "matches title".
+    pub reason: String,
+}
+
+/// `POST /api/v1/games/{id}/launch` — pin the launch target for one platform.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchPin {
+    pub platform: Platform,
+    pub exe: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub working_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceKind {
+    /// A plain directory of game files.
+    #[default]
+    Directory,
+    /// An archive (`.zip`, `.7z`, `.tar.*`, `.rar`) unpacked by the server.
+    Archive,
+    /// An installer (GOG `setup_*.exe`, GOG Linux `.sh`, other Inno/NSIS) unpacked by the server.
+    Installer,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UnpackStatus {
+    #[default]
+    Ready,
+    /// Queued for unpacking.
+    Pending,
+    Unpacking,
+    Failed,
+    /// Format recognised but no unpacker available (e.g. `innoextract` not installed).
+    Unsupported,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameSource {
+    pub kind: SourceKind,
+    /// Archive/installer file names relative to the library root.
+    pub files: Vec<String>,
+    pub status: UnpackStatus,
+    /// Error or progress message.
+    pub message: Option<String>,
 }
 
 /// Which artwork exists for a game. Served at `GET /api/v1/games/{id}/art/{kind}` where
@@ -261,6 +360,15 @@ pub struct WishlistItem {
     /// Library game that fulfilled this item, once available.
     pub game_id: Option<String>,
     pub notes: Option<String>,
+    /// GOG product id, when added from the Discover page or a GOG link.
+    #[serde(default)]
+    pub gog_id: Option<u64>,
+    /// Portrait cover image URL (remote) for display.
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    /// Store page URL the item was added from.
+    #[serde(default)]
+    pub store_url: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -277,6 +385,12 @@ pub struct NewWishlistItem {
     pub platform: Option<String>,
     #[serde(default)]
     pub notes: Option<String>,
+    #[serde(default)]
+    pub gog_id: Option<u64>,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub store_url: Option<String>,
 }
 
 /// `PATCH /api/v1/wishlist/{id}` — all fields optional.
@@ -335,4 +449,172 @@ pub mod events {
         SAVE_UPLOADED,
         METADATA_UPDATED,
     ];
+}
+
+// ---------------------------------------------------------------------------------------
+// Discover (store browsing for games you don't own)
+// ---------------------------------------------------------------------------------------
+
+/// A price as displayed by a store.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Price {
+    /// Display string, e.g. `$19.99`.
+    pub final_formatted: String,
+    pub base_formatted: Option<String>,
+    pub discount_percent: u8,
+    pub currency: Option<String>,
+    #[serde(default)]
+    pub is_free: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreLink {
+    /// `gog`, `steam` or `igdb`.
+    pub store: String,
+    pub url: String,
+}
+
+/// A game on the Discover page. `key` is `<provider>:<id>` (`gog:1207658924`,
+/// `steam:504230`, `igdb:1234`) and is URL-safe.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoverItem {
+    pub key: String,
+    pub title: String,
+    /// Portrait 3:4 cover.
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    /// Landscape capsule (~460x215).
+    #[serde(default)]
+    pub header_url: Option<String>,
+    /// Wide background.
+    #[serde(default)]
+    pub hero_url: Option<String>,
+    /// ISO date `YYYY-MM-DD` when known.
+    #[serde(default)]
+    pub release_date: Option<String>,
+    #[serde(default)]
+    pub release_year: Option<i32>,
+    #[serde(default)]
+    pub coming_soon: bool,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub price: Option<Price>,
+    /// 0-100.
+    #[serde(default)]
+    pub rating: Option<f32>,
+    /// Sold DRM-free (GOG).
+    #[serde(default)]
+    pub drm_free: bool,
+    /// `windows`, `linux`, `macos`.
+    #[serde(default)]
+    pub platforms: Vec<String>,
+    #[serde(default)]
+    pub stores: Vec<StoreLink>,
+    #[serde(default)]
+    pub igdb_id: Option<u64>,
+    #[serde(default)]
+    pub steam_appid: Option<u64>,
+    #[serde(default)]
+    pub gog_id: Option<u64>,
+    /// Library game id if you already own it.
+    #[serde(default)]
+    pub owned_game_id: Option<String>,
+    /// Wishlist item id if it is on your wishlist.
+    #[serde(default)]
+    pub wishlist_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SectionLayout {
+    /// Large rotating spotlight.
+    Hero,
+    /// Horizontal row of covers.
+    Shelf,
+    /// Row of landscape capsules (deals, new releases).
+    Capsules,
+}
+
+/// Parameters for `GET /api/v1/discover/browse` (query string).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrowseQuery {
+    /// Category id from [`DiscoverCategory::id`].
+    pub category: Option<String>,
+    /// `trending` (default), `new`, `upcoming`, `rating`, `discount`, `price`, `title`.
+    pub sort: Option<String>,
+    pub q: Option<String>,
+    /// 1-based.
+    pub page: Option<u32>,
+    pub drm_free_only: Option<bool>,
+    pub on_sale: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoverSection {
+    pub id: String,
+    pub title: String,
+    pub layout: SectionLayout,
+    pub items: Vec<DiscoverItem>,
+    /// Query that opens the full list ("See all").
+    #[serde(default)]
+    pub browse: Option<BrowseQuery>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoverCategory {
+    pub id: String,
+    pub name: String,
+    /// `genre`, `tag` or `feature`.
+    pub kind: String,
+}
+
+/// `GET /api/v1/discover` — the store front page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoverHome {
+    pub sections: Vec<DiscoverSection>,
+    pub categories: Vec<DiscoverCategory>,
+    /// Providers that contributed (`gog`, `steam`, `igdb`).
+    pub providers: Vec<String>,
+    pub generated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrowsePage {
+    pub items: Vec<DiscoverItem>,
+    pub page: u32,
+    pub total_pages: Option<u32>,
+    pub total_results: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoLink {
+    pub thumbnail: Option<String>,
+    /// Directly playable URL (mp4/webm) when available.
+    pub url: Option<String>,
+    /// External page (e.g. YouTube) when no direct URL exists.
+    pub page_url: Option<String>,
+}
+
+/// `GET /api/v1/discover/items/{key}` — a store page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoverDetail {
+    pub item: DiscoverItem,
+    /// Plain text (HTML stripped), paragraphs separated by blank lines.
+    pub description: Option<String>,
+    #[serde(default)]
+    pub developers: Vec<String>,
+    #[serde(default)]
+    pub publishers: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub features: Vec<String>,
+    #[serde(default)]
+    pub screenshots: Vec<String>,
+    #[serde(default)]
+    pub videos: Vec<VideoLink>,
+    #[serde(default)]
+    pub similar: Vec<DiscoverItem>,
 }

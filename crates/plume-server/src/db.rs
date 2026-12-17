@@ -247,6 +247,9 @@ impl From<WishlistRow> for WishlistItem {
             status: WishlistStatus::parse(&r.status).unwrap_or(WishlistStatus::Wanted),
             game_id: r.game_id,
             notes: r.notes,
+            gog_id: None,
+            cover_url: None,
+            store_url: None,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }

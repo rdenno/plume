@@ -828,6 +828,7 @@ async fn wishlist(plume: &Plume, cmd: WishlistCmd) -> Result<(), Error> {
                     steam_appid: steam,
                     platform,
                     notes: None,
+                    ..Default::default()
                 })
                 .await?;
             println!("Added '{}' to the wishlist (#{}).", item.title, item.id);

@@ -125,6 +125,8 @@ fn build(
         art,
         metadata: md,
         save_paths,
+        launch_sources: Default::default(),
+        source: Default::default(),
         updated_at: row.updated_at,
     })
 }

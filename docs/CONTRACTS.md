@@ -308,3 +308,150 @@ read, upsert entries tagged `plume:<game_id>` in the `tags` map, write atomicall
 * Tauri command `steam_status`, `steam_add_shortcuts(ids)` (uses the desktop exe path),
   `steam_remove_shortcuts(ids)`, `art(id, kind)` data URL, `metadata_search`,
   `metadata_match`, `metadata_refresh`, `save_paths`, `get_launch_args`.
+
+## 5. Round 3: launch detection, installer unpacking, Discover
+
+New core types in `plume_core::api`: `LaunchSource`, `LaunchSources`, `LaunchCandidate`,
+`LaunchPin`, `SourceKind`, `UnpackStatus`, `GameSource`; `GameInfo.launch_sources`,
+`GameInfo.source`; wishlist `gog_id`, `cover_url`, `store_url`; Discover DTOs
+(`DiscoverHome`, `DiscoverSection`, `SectionLayout`, `DiscoverItem`, `DiscoverCategory`,
+`BrowseQuery`, `BrowsePage`, `DiscoverDetail`, `Price`, `StoreLink`, `VideoLink`).
+
+### 5.1 Launch detection (pure, in `plume_core::launch_detect`)
+```rust
+pub struct LudusaviLaunch { pub template: String /* "<base>/Game.exe" */, pub os: Option<String>, pub bit: Option<u8> }
+pub struct DetectInput<'a> {
+    pub root: &'a Path,              // game root on disk (may read small files: goggame-*.info, start.sh, magic bytes)
+    pub files: &'a [FileEntry],      // manifest entries
+    pub title: &'a str,
+    pub slug: &'a str,
+    pub ludusavi: &'a [LudusaviLaunch],
+}
+pub fn detect_launch(input: &DetectInput) -> DetectedLaunch;
+pub struct DetectedLaunch {
+    pub launch: LaunchConfig,            // best target per platform (None where nothing plausible)
+    pub sources: LaunchSources,
+    pub candidates: Vec<LaunchCandidate>, // all, sorted by score desc
+    pub gog_id: Option<u64>,             // from goggame-<id>.info
+    pub steam_appid: Option<u64>,        // from steam_appid.txt
+}
+```
+Rules (scores are additive, document them in code):
+* **GOG**: `goggame-<id>.info` (JSON: `playTasks[]` with `isPrimary`, `type: "FileTask"`,
+  `path`, `arguments`, `workingDir`; `category: "game"`) → Windows target, top score.
+  GOG Linux layout: `start.sh` at root (or `game/` + `start.sh`) → Linux target.
+* **Ludusavi** `launch` entries whose `<base>`-relative path exists in the manifest (prefer
+  64-bit, matching os) → next priority.
+* **Heuristics**: Windows `.exe` with PE magic `MZ`; Linux ELF (`\x7fELF`) files or `*.x86_64`
+  / `*.x86` / `*.sh` with exec bit; macOS `*.app/Contents/MacOS/*`. Penalise/skip: `unins*`,
+  `setup*`, `install*`, `*redist*`, `vcredist*`, `vc_redist*`, `dxsetup*`, `dotnet*`,
+  `UnityCrashHandler*`, `CrashReport*`, `*crash*`, `*report*`, `*launcher*` (slight penalty
+  only — some games need their launcher), `*config*`/`*settings*`, `*server*`, `*editor*`,
+  `*benchmark*`, files under `_CommonRedist`, `__redist`, `redist`, `DirectX`, `support`,
+  `tools`, `__support`. Reward: normalized filename ≈ normalized title or slug (substring/
+  similarity), shallow depth, Unity layout (`X.exe` + `X_Data/`), Unreal layout
+  (`Binaries/Win64/*-Win64-Shipping.exe` → prefer the root stub `X.exe` if present), larger
+  size, `-Shipping` suffix. 64-bit dirs (`x64`, `Win64`, `bin64`) over 32-bit.
+* Working dir defaults to the exe's directory.
+
+### 5.2 Server: launch integration
+On scan (after unpacking) compute `detect_launch` (Ludusavi `launch` entries from the index —
+extend the index to keep them; `bit`/`os` from `when`). Effective `meta.launch` per platform:
+plume.toml → pinned (DB) → detected (GOG/Ludusavi/heuristic). `GameInfo.launch_sources`
+reports each. Learned `gog_id`/`steam_appid` feed metadata matching (`steam_appid` into
+`meta.steam_appid` when empty) and wishlist fulfilment (`gog_id`).
+Routes: `GET /api/v1/games/{id}/launch/candidates` → `Vec<LaunchCandidate>`;
+`POST /api/v1/games/{id}/launch` (`LaunchPin`, exe must be in the manifest) → `GameInfo`;
+`DELETE /api/v1/games/{id}/launch/{platform}` → `GameInfo`.
+
+### 5.3 Server: unpacking archives and installers
+Recognised inputs in the library root:
+* a **loose file** `<library>/<Name>.<ext>` → game slug = slugified `Name` (lowercase, `-`,
+  strip version/platform noise like `_v1.2.3`, `(GOG)`, `setup_`, `_(64bit)`, gog build
+  numbers `_(12345)`), or
+* a **directory containing only installer/archive files** (plus optional `plume.toml`,
+  `.plume/`) → slug = directory name. Multi-part GOG installers (`setup_x.exe` +
+  `setup_x-1.bin`, `-2.bin`) count as one installer.
+Formats: `.zip` (zip crate), `.7z` (sevenz-rust), `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`,
+`.tar.zst`, `.tar.bz2` (tar + flate2/xz2/zstd/bzip2), `.rar` (external `unrar` or `7z`
+if on PATH, else `unsupported`), GOG Windows installer `setup_*.exe` / any Inno Setup exe
+(external `innoextract --gog --silent -d <out>`; if the output has a single `app/` dir use
+it as root; drop `__redist`, `tmp`, `commonappdata` dirs; else `unsupported` with message
+"install innoextract"), GOG Linux installer `*.sh` (MojoSetup: find the embedded zip by
+scanning for the last local-file-header/EOCD and open with the zip crate at that offset;
+game files under `data/noarch/` → root), other `.exe` installers: try `7z x` (handles NSIS)
+if present, else `unsupported`. `.dmg`/`.pkg`: `unsupported`.
+Unpacking writes to `<data_dir>/unpacked/<slug>/` (staging dir + atomic rename), records
+the source file sizes+mtimes so a changed archive is re-unpacked, runs on a background
+worker (one at a time), and the game is listed immediately with `source.status` `pending` /
+`unpacking` / `failed` / `unsupported` (manifest/files routes return 409 `not_ready` until
+`ready`). Wrap a single top-level directory (archive containing `Game/…`) by using it as
+root. Guard against zip-slip/absolute paths/symlinks out of root, and cap total extracted
+size (config `max_unpack_bytes`, default 512 GiB). Config `[unpack] enabled = true`,
+`dir` (default `<data_dir>/unpacked`), `delete_source_after = false`, tool paths
+`innoextract = "innoextract"`, `sevenzip = "7z"`, `unrar = "unrar"`.
+The scanner then treats the unpacked dir as the game root (manifest, files, cover lookup
+in the original dir's `.plume/` still works).
+Dockerfile: install `innoextract p7zip-full` (and `unrar-free` if available) in runtime.
+
+### 5.4 Server: Discover (`/api/v1/discover…`)
+Providers (keyless by default), all base URLs configurable, responses cached in memory +
+SQLite with TTL (home 1 h, browse 30 min, detail 24 h, categories 24 h), stale-while-
+revalidate, never fail the whole page if one provider errors:
+* **GOG catalog** `https://catalog.gog.com/v1/catalog?limit=48&page=N&order=desc:trending|desc:releaseDate|desc:discount|asc:price|desc:rating|asc:title&productType=in:game,pack&genres=in:<slug>&tags=in:<id>&discounted=eq:true&releaseStatuses=in:upcoming|new-arrival&query=like:<q>&countryCode=US&currencyCode=USD&locale=en-US`
+  (fields: `id, slug, title, coverHorizontal, coverVertical, releaseDate (YYYY.MM.DD),
+  storeReleaseDate, genres[{name,slug}], tags[{name,slug}], operatingSystems, price{final,
+  base, discount ("-50%"), finalMoney{amount,currency}}, reviewsRating (0-50), productState,
+  developers, publishers, screenshots` with `{formatter}` → replace with `ggvgm_2x` /
+  `product_card_v2_mobile_slider_639` etc. — check real responses). `filters.fullGenresList`
+  / `fullTagsList` give categories.
+  Detail: `https://api.gog.com/v2/games/<id>?locale=en-US` (`_embedded.product`,
+  `description`, `_links.boxArtImage`, `_embedded.screenshots`, `videos`) — fall back to
+  `https://api.gog.com/products/<id>?expand=description,screenshots,videos`.
+* **Steam store** `https://store.steampowered.com/api/featuredcategories?cc=us&l=en`
+  (`top_sellers`, `new_releases`, `coming_soon`, `specials` → `items[{id, name,
+  discounted, discount_percent, original_price, final_price, currency,
+  large_capsule_image, header_image, windows_available, linux_available, mac_available}]`),
+  detail via `appdetails` (reuse the metadata provider), art via steamstatic
+  (`library_600x900_2x.jpg`, `library_hero.jpg`, `header.jpg`). Steam search for browse
+  `q` via `storesearch`.
+* **IGDB** (only when credentials are set): popular (`popularity_primitives`), upcoming,
+  by genre.
+Home sections (in order, skip empty): `spotlight` (Hero: mix of GOG trending + Steam top
+sellers with hero art), `trending` (GOG trending, DRM-free), `new` (GOG new arrivals +
+Steam new releases), `deals` (GOG discounted + Steam specials, Capsules), `upcoming`
+(GOG upcoming + Steam coming soon), `top_sellers` (Steam), then 3-4 genre shelves
+(RPG, Strategy, Indie, Adventure). De-duplicate across providers by normalized title
+(merge ids: an item may have both `gog_id` and `steam_appid`; prefer GOG data, mark
+`drm_free`). Annotate every item with `owned_game_id` (library match by gog_id /
+steam_appid / igdb_id / normalized title) and `wishlist_id`.
+Routes (authenticated): `GET /api/v1/discover` → `DiscoverHome`;
+`GET /api/v1/discover/browse?category=&sort=&q=&page=&drm_free_only=&on_sale=` →
+`BrowsePage` (GOG-backed; when `q` set also merges Steam search results);
+`GET /api/v1/discover/categories` → `Vec<DiscoverCategory>`;
+`GET /api/v1/discover/items/{key}` → `DiscoverDetail` (404 unknown);
+`POST /api/v1/discover/items/{key}/wishlist` → 201 `WishlistItem` (creates from the item:
+title, ids, cover_url, store_url) — idempotent (returns existing).
+Config `[discover] enabled = true, country = "US", currency = "USD", locale = "en-US",
+gog = true, steam = true, gog_catalog_base_url, gog_api_base_url` (+ steam bases reuse).
+Wishlist fulfilment also matches `gog_id`.
+
+### 5.5 Client facade additions
+```rust
+impl Plume {
+    pub async fn discover_home(&self) -> Result<DiscoverHome>;
+    pub async fn discover_browse(&self, q: BrowseQuery) -> Result<BrowsePage>;
+    pub async fn discover_categories(&self) -> Result<Vec<DiscoverCategory>>;
+    pub async fn discover_item(&self, key: &str) -> Result<DiscoverDetail>;
+    pub async fn discover_wishlist(&self, key: &str) -> Result<WishlistItem>;
+    pub async fn launch_candidates(&self, id: &str) -> Result<Vec<LaunchCandidate>>;
+    pub async fn pin_launch(&self, id: &str, pin: LaunchPin) -> Result<GameInfo>;
+    pub async fn unpin_launch(&self, id: &str, platform: Platform) -> Result<GameInfo>;
+}
+```
+`install` on a game whose `source.status != ready` → `Error::NotReady(status, message)`.
+CLI: `plume discover [--section ID]`, `plume discover browse [--category C] [--sort S]
+[--sale] [--drm-free] [--page N] [query]`, `plume discover show <key>`,
+`plume discover want <key>`, `plume launch <id>` (candidates + current),
+`plume launch <id> --pin <exe> [--platform P] [-- args]`, `plume launch <id> --unpin [--platform P]`.
+`plume games` shows `source.status` for non-ready games.
