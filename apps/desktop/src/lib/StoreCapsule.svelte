@@ -2,7 +2,6 @@
   import { discover } from "./discover.svelte";
   import type { DiscoverItem } from "./types";
   import RImg from "./RImg.svelte";
-  import PriceTag from "./PriceTag.svelte";
   import { releaseLabel } from "./discover.svelte";
 
   let { item, width = 292 }: { item: DiscoverItem; width?: number } = $props();
@@ -20,7 +19,6 @@
         <span class="title" title={item.title}>{item.title}</span>
         <span class="sub">{item.coming_soon ? (releaseLabel(item) ?? "Coming soon") : (item.genres?.slice(0, 2).join(" · ") ?? "")}</span>
       </span>
-      <PriceTag price={item.price} size="md" comingSoon={item.coming_soon} />
     </span>
   </button>
   <button class="heart" class:on={wid != null} aria-label={wid != null ? "Remove from wishlist" : "Add to wishlist"} aria-pressed={wid != null} title={wid != null ? "On your wishlist — remove" : "Add to wishlist"}

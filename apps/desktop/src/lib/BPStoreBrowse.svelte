@@ -48,7 +48,6 @@
   </div>
   <div class="filters">
     <button class="f" onclick={cycleSort}>Sort: <b>{sortName}</b> ↻</button>
-    <button class="f" class:on={!!query.on_sale} onclick={() => change({ on_sale: !query.on_sale || null })}>On sale</button>
     <button class="f" class:on={!!query.drm_free_only} onclick={() => change({ drm_free_only: !query.drm_free_only || null })}>DRM-free only</button>
     <span class="sep"></span>
     <button class="f" class:on={!query.category} onclick={() => change({ category: null })}>All genres</button>

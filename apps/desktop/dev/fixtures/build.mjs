@@ -13,19 +13,16 @@ const hashOf = (u) => (u ? u.replace(IMG, "").replace(/\..*$/, "") : null);
 const fmt = (u, f) => (u ? `${IMG}${hashOf(u)}${f}.jpg` : null);
 const details = {};
 const toItem = (p, withDetail = false) => {
-  const pr = p.price;
-  const disc = pr?.discount ? Math.abs(parseInt(pr.discount, 10)) : 0;
   const key = `gog:${p.id}`;
   const rd = p.releaseDate ? p.releaseDate.replace(/\./g, "-") : null;
   const item = {
     key, title: p.title,
-    cover_url: fmt(p.coverVertical, "_392"),
+    cover_url: fmt(p.coverVertical, "_glx_vertical_cover"),
     header_url: fmt(p.coverHorizontal, "_product_card_v2_mobile_slider_639"),
     hero_url: p.galaxyBackgroundImage ? fmt(p.galaxyBackgroundImage, "_bg_crop_1366x655") : null,
     release_date: rd, release_year: rd ? +rd.slice(0, 4) : null,
     coming_soon: p.productState === "coming-soon" || (rd && rd > new Date().toISOString().slice(0, 10)),
     genres: (p.genres ?? []).map((g) => g.name),
-    price: pr ? { final_formatted: pr.final, base_formatted: disc ? pr.base : null, discount_percent: disc, currency: pr.finalMoney?.currency ?? "USD", is_free: pr.finalMoney?.amount === "0.00" } : null,
     rating: p.reviewsRating ? p.reviewsRating * 2 : null,
     drm_free: true,
     platforms: (p.operatingSystems ?? []).map((o) => (o === "osx" ? "macos" : o)),
@@ -44,7 +41,7 @@ const toItem = (p, withDetail = false) => {
 const q = async (extra, n) => (await get(`${CAT}&limit=${n}&${extra}`));
 
 const trending = await q("order=desc:trending", 24);
-const deals = await q("order=desc:discount&discounted=eq:true", 12);
+const top = await q("order=desc:rating", 12);
 const upcoming = await q("order=desc:releaseDate&releaseStatuses=in:upcoming", 12);
 const fresh = await q("order=desc:releaseDate&releaseStatuses=in:new-arrival", 16);
 const genres = { rpg: "Role-playing", strategy: "Strategy", simulation: "Simulation", adventure: "Adventure" };
@@ -55,7 +52,7 @@ const sections = [];
 const spot = trending.products.filter((p) => p.galaxyBackgroundImage && p.logo).slice(0, 6).map(toItem);
 sections.push({ id: "spotlight", title: "Spotlight", layout: "hero", items: spot, browse: null });
 sections.push({ id: "trending", title: "Trending now", layout: "shelf", items: trending.products.slice(0, 18).map(toItem), browse: { sort: "trending" } });
-sections.push({ id: "deals", title: "Special offers", layout: "capsules", items: deals.products.slice(0, 8).map(toItem), browse: { sort: "discount", on_sale: true } });
+sections.push({ id: "top_rated", title: "Top rated", layout: "capsules", items: top.products.slice(0, 8).map(toItem), browse: { sort: "rating" } });
 sections.push({ id: "new", title: "New releases", layout: "shelf", items: fresh.products.map(toItem), browse: { sort: "new" } });
 sections.push({ id: "upcoming", title: "Coming soon", layout: "capsules", items: upcoming.products.slice(0, 8).map(toItem), browse: { sort: "upcoming" } });
 for (const [g, name] of Object.entries(genres)) sections.push({ id: `genre-${g}`, title: name, layout: "shelf", items: genreRes[g].products.map(toItem), browse: { category: g, sort: "trending" } });

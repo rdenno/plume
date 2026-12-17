@@ -21,7 +21,7 @@
   onMount(() => { void discover.ensureCategories(); });
 
   const title = $derived(
-    q.q?.trim() ? `Results for “${q.q.trim()}”` : activeCat ? activeCat.name : q.on_sale ? "Special offers" : q.sort === "new" ? "New releases" : q.sort === "upcoming" ? "Coming soon" : "All games",
+    q.q?.trim() ? `Results for “${q.q.trim()}”` : activeCat ? activeCat.name : q.sort === "new" ? "New releases" : q.sort === "upcoming" ? "Coming soon" : "All games",
   );
 </script>
 
@@ -33,7 +33,6 @@
       </select>
     </label>
     <div class="toggles">
-      <label class="tog"><input type="checkbox" checked={!!q.on_sale} onchange={(e) => discover.updateBrowse({ on_sale: e.currentTarget.checked || null })} /> On sale</label>
       <label class="tog"><input type="checkbox" checked={!!q.drm_free_only} onchange={(e) => discover.updateBrowse({ drm_free_only: e.currentTarget.checked || null })} /> DRM-free only</label>
     </div>
     <h3>Genres</h3>
@@ -69,8 +68,8 @@
       <div class="state">
         <h2>No games found</h2>
         <p class="muted">Try a different search, or relax the filters.</p>
-        {#if q.q || q.category || q.on_sale || q.drm_free_only}
-          <button class="btn" onclick={() => discover.updateBrowse({ q: null, category: null, on_sale: null, drm_free_only: null })}>Clear filters</button>
+        {#if q.q || q.category || q.drm_free_only}
+          <button class="btn" onclick={() => discover.updateBrowse({ q: null, category: null, drm_free_only: null })}>Clear filters</button>
         {/if}
       </div>
     {:else}

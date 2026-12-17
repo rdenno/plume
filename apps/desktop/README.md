@@ -110,7 +110,7 @@ errors it stays open until A/B is pressed. This makes cloud saves work from Stea
 `&detail=<id>`, `&discoverfail`, `&discoverslow`). The Discover mock serves a trimmed real GOG snapshot
 (`dev/fixtures/discover.json`, regenerate with `NODE_USE_ENV_PROXY=1 node dev/fixtures/build.mjs`) and
 the store art loads from the live GOG CDN. `node dev/screenshots.mjs` (needs Playwright; honours
-`HTTPS_PROXY`; `ONLY=discover,launch` limits the shots) regenerates `docs/screenshots/*.png`.
+`HTTPS_PROXY`; `ONLY=discover,launch` limits the shots) regenerates `docs/screenshots/*.jpg`.
 The mock is imported only when `import.meta.env.DEV`, so production builds never include it.
 
 ## Layout

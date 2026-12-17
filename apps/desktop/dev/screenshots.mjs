@@ -28,7 +28,7 @@ async function shot(name, query, act) {
   await page.waitForTimeout(900);
   if (act) await act(page);
   await settle(page);
-  await page.screenshot({ path: `${out}${name}.png` });
+  await page.screenshot({ path: `${out}${name}.jpg`, type: "jpeg", quality: 85 });
   await ctx.close();
 }
 const key = (p, k, n = 1) => (async () => { for (let i = 0; i < n; i++) { await p.keyboard.press(k); await p.waitForTimeout(120); } })();
@@ -56,7 +56,7 @@ await shot("play-result", "play=nebula-drifter", async (p) => { await p.waitForT
 await shot("discover-home", "", async (p) => { await nav(p, "Discover"); await p.mouse.move(760, 330); /* hover pauses the spotlight */ await settle(p); });
 await shot("discover-browse", "", async (p) => {
   await nav(p, "Discover");
-  await p.locator(".shelf", { hasText: "Special offers" }).getByRole("button", { name: /See all/ }).click();
+  await p.locator(".shelf", { hasText: "Top rated" }).getByRole("button", { name: /See all/ }).click();
   await settle(p);
 });
 await shot("discover-item", "", async (p) => {

@@ -86,7 +86,7 @@
   .results { overflow: auto; display: grid; gap: 6px; min-height: 120px; align-content: start; }
   .cand { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; background: var(--panel); border: 1px solid transparent; }
   .cand:focus-within { border-color: var(--accent); }
-  .cover { width: 42px; aspect-ratio: 3 / 4; border-radius: 5px; overflow: hidden; background: var(--panel-2); display: grid; place-items: center; flex: none; color: var(--muted); }
+  .cover { width: 42px; aspect-ratio: 342 / 482; border-radius: 5px; overflow: hidden; background: var(--panel-2); display: grid; place-items: center; flex: none; color: var(--muted); }
   .cover img { width: 100%; height: 100%; object-fit: cover; }
   .cinfo { flex: 1; min-width: 0; display: grid; gap: 2px; }
   .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

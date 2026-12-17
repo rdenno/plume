@@ -303,13 +303,6 @@ export type Activity =
 
 // ---- Discover -------------------------------------------------------------------------------
 
-export interface Price {
-  final_formatted: string;
-  base_formatted: string | null;
-  discount_percent: number;
-  currency: string | null;
-  is_free: boolean;
-}
 export interface StoreLink {
   /** `gog`, `steam` or `igdb`. */
   store: string;
@@ -326,7 +319,6 @@ export interface DiscoverItem {
   release_year?: number | null;
   coming_soon?: boolean;
   genres?: string[];
-  price?: Price | null;
   /** 0-100 */
   rating?: number | null;
   drm_free?: boolean;
@@ -341,12 +333,11 @@ export interface DiscoverItem {
 export type SectionLayout = "hero" | "shelf" | "capsules";
 export interface BrowseQuery {
   category?: string | null;
-  /** trending | new | upcoming | rating | discount | price | title */
+  /** trending | new | upcoming | rating | title */
   sort?: string | null;
   q?: string | null;
   page?: number | null;
   drm_free_only?: boolean | null;
-  on_sale?: boolean | null;
 }
 export interface DiscoverSection {
   id: string;

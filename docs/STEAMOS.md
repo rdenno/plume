@@ -3,7 +3,7 @@
 Plume Desktop has a controller-first **Big Picture** layout for TVs and the Steam Deck, and can add
 your games to Steam so they launch from Gaming Mode with cloud saves intact.
 
-![Big Picture shelves](../apps/desktop/docs/screenshots/bigpicture-shelves.png)
+![Big Picture shelves](../apps/desktop/docs/screenshots/bigpicture-shelves.jpg)
 
 ## Big Picture mode
 
@@ -44,7 +44,7 @@ shows a short result ("Saves uploaded" / "Saved locally - will upload next time"
 something goes wrong it stays open until you press A or B. This is what Steam shortcuts run, so
 pre- and post-launch cloud sync works from Gaming Mode.
 
-![Launch screen](../apps/desktop/docs/screenshots/play-launching.png)
+![Launch screen](../apps/desktop/docs/screenshots/play-launching.jpg)
 
 ## Adding games to Steam
 
@@ -111,4 +111,4 @@ Native Linux builds need nothing extra. Plume manages one Wine prefix per game u
    To browse the whole library, add `plume-desktop` itself as a non-Steam game; it opens in Big
    Picture mode automatically.
 
-![Save conflict in Big Picture](../apps/desktop/docs/screenshots/bigpicture-conflict.png)
+![Save conflict in Big Picture](../apps/desktop/docs/screenshots/bigpicture-conflict.jpg)

@@ -4,7 +4,6 @@
   import { reveal } from "./bp";
   import type { BrowseQuery, DiscoverItem } from "./types";
   import BPStoreTile from "./BPStoreTile.svelte";
-  import PriceTag from "./PriceTag.svelte";
 
   let { onopen, onbrowse }: { onopen: (it: DiscoverItem) => void; onbrowse: (q: BrowseQuery) => void } = $props();
   const home = $derived(discover.home);
@@ -45,7 +44,6 @@
           {#if discover.wishlistId(f) != null}<span class="chip warn">♥ On wishlist</span>{/if}
           {#if f.coming_soon}<span class="chip info">Coming soon</span>{/if}
           {#if f.rating != null}<span class="chip info">★ {Math.round(f.rating)}</span>{/if}
-          <PriceTag price={f.price} size="lg" comingSoon={f.coming_soon} />
         </div>
         <p class="meta">
           {#if f.genres?.length}<span>{f.genres.slice(0, 3).join(" · ")}</span>{/if}

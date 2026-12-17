@@ -53,7 +53,7 @@
 <style>
   .tile { background: none; border: 0; padding: 0; color: inherit; width: 188px; flex: none; text-align: left; cursor: pointer; display: grid; gap: 10px; transition: transform .16s cubic-bezier(.2, .8, .3, 1); transform-origin: 50% 40%; }
   .tile:focus { outline: none; transform: scale(1.12); z-index: 2; position: relative; }
-  .cover { position: relative; aspect-ratio: 3 / 4; border-radius: 14px; overflow: hidden; background: linear-gradient(160deg, hsl(var(--h) 70% 24%), #0b1320 85%); display: grid; place-items: center; border: 2px solid #1e335499; box-shadow: 0 6px 18px #0009; transition: border-color .16s, box-shadow .16s; }
+  .cover { position: relative; aspect-ratio: 342 / 482; border-radius: 14px; overflow: hidden; background: linear-gradient(160deg, hsl(var(--h) 70% 24%), #0b1320 85%); display: grid; place-items: center; border: 2px solid #1e335499; box-shadow: 0 6px 18px #0009; transition: border-color .16s, box-shadow .16s; }
   .tile:focus .cover { border-color: var(--accent); box-shadow: 0 0 0 4px #38bdf866, 0 0 34px #38bdf877, 0 16px 36px #000c; }
   .cover.dim :global(img) { filter: saturate(.55) brightness(.8); }
   .fallback { padding: 16px; font-weight: 800; font-size: 21px; text-align: center; line-height: 1.15; text-shadow: 0 2px 10px #000a; }

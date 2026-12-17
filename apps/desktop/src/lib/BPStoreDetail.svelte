@@ -5,7 +5,7 @@
   import { openExternal } from "./api";
   import type { DiscoverItem } from "./types";
   import RImg from "./RImg.svelte";
-  import PriceTag from "./PriceTag.svelte";
+  import Poster from "./Poster.svelte";
   import BPStoreTile from "./BPStoreTile.svelte";
   import Lightbox from "./Lightbox.svelte";
 
@@ -41,7 +41,7 @@
   </div>
   {#if item}
     <div class="content">
-      <div class="poster"><RImg src={item.cover_url ?? item.header_url} alt="" eager /></div>
+      <div class="poster"><Poster cover={item.cover_url} header={item.header_url} eager /></div>
       <div class="main">
         <h1>{item.title}</h1>
         <div class="chips">
@@ -49,7 +49,7 @@
           {#if item.owned_game_id}<span class="chip info">✓ In your library</span>{/if}
           {#if wid != null}<span class="chip warn">♥ On wishlist</span>{/if}
           {#if item.rating != null}<span class="chip info">★ {Math.round(item.rating)}</span>{/if}
-          <PriceTag price={item.price} size="lg" comingSoon={item.coming_soon} />
+          {#if item.coming_soon}<span class="chip info">Coming soon</span>{/if}
         </div>
         <p class="line">
           {#if releaseLabel(item)}<span>{releaseLabel(item)}</span>{/if}
@@ -57,6 +57,11 @@
           {#if item.genres?.length}<span>{item.genres.slice(0, 3).join(" · ")}</span>{/if}
           {#if item.platforms?.length}<span>{item.platforms.join(" · ")}</span>{/if}
         </p>
+        {#if item.stores?.length}
+          <p class="refs">Store pages:
+            {#each item.stores as s (s.url)}<button class="ref" onclick={() => openExternal(s.url)}>{storeName(s.store)} ↗</button>{/each}
+          </p>
+        {/if}
         {#if d?.description}<p class="summary">{d.description.split(/\n{2,}/)[0]}</p>
         {:else if discover.detailLoading}<div class="sk l1"></div><div class="sk l2"></div>
         {:else if discover.detailError}<p class="err">{discover.detailError} <button class="btn" onclick={() => discover.loadItem(itemKey, true)}>Retry</button></p>{/if}
@@ -67,9 +72,6 @@
           <button class="btn big" class:primary={!item.owned_game_id} data-autofocus={item.owned_game_id ? undefined : true} onclick={() => discover.toggleWishlist(item)}>
             {wid != null ? "✓ On wishlist" : "♥ Add to wishlist"}
           </button>
-          {#each (item.stores ?? []).slice(0, 1) as s (s.url)}
-            <button class="btn big" onclick={() => openExternal(s.url)}>{storeName(s.store)} page ↗</button>
-          {/each}
         </div>
       </div>
     </div>
@@ -98,7 +100,7 @@
   .bg .img { position: absolute; inset: -20px; filter: blur(3px) brightness(.5) saturate(1.1); }
   .shade { position: absolute; inset: 0; background: linear-gradient(90deg, #060a12f2 0%, #060a12cc 38%, #060a1255 100%), linear-gradient(to top, #060a12 0%, transparent 45%); }
   .content { position: relative; display: flex; gap: 40px; align-items: flex-start; flex: none; }
-  .poster { width: 220px; aspect-ratio: 3 / 4; flex: none; border-radius: 16px; overflow: hidden; box-shadow: 0 24px 60px #000d, 0 0 0 2px #38bdf855; }
+  .poster { width: 220px; aspect-ratio: 342 / 482; flex: none; border-radius: 16px; overflow: hidden; box-shadow: 0 24px 60px #000d, 0 0 0 2px #38bdf855; }
   .main { display: grid; gap: 12px; align-content: start; min-width: 0; flex: 1; }
   h1 { font-size: 46px; line-height: 1.05; text-shadow: 0 4px 20px #000; letter-spacing: -.01em; }
   .chips { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -107,6 +109,9 @@
   .line span + span::before { content: "·"; margin-right: 18px; color: var(--muted); }
   .summary { margin: 0; font-size: 18px; line-height: 1.5; color: #d3e6f7; max-width: 800px; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .err { color: var(--danger); font-size: 17px; }
+  .refs { margin: 0; font-size: 14px; color: var(--muted); display: flex; gap: 12px; align-items: center; }
+  .ref { background: none; border: 0; padding: 2px 4px; color: var(--muted); font: inherit; cursor: pointer; border-radius: 6px; }
+  .ref:focus { outline: none; color: var(--accent); box-shadow: 0 0 0 2px #38bdf866; }
   .actions { display: flex; gap: 14px; margin-top: 4px; flex-wrap: wrap; }
   .btn.big { padding: 14px 30px; font-size: 21px; border-radius: 14px; transition: transform .14s, box-shadow .14s; }
   .btn:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px #38bdf866, 0 0 30px #38bdf88a; transform: scale(1.06); }

@@ -3,7 +3,9 @@
   let { src, alt = "", fit = "cover", pos = "50% 50%", eager = false }: { src?: string | null; alt?: string; fit?: "cover" | "contain"; pos?: string; eager?: boolean } = $props();
   let loaded = $state(false);
   let failed = $state(false);
-  $effect(() => { void src; loaded = false; failed = false; });
+  let prev: string | null | undefined;
+  // Reset only on a real src change; resetting on first run raced with onload for cached/eager images.
+  $effect(() => { if (prev !== undefined && prev !== src) { loaded = false; failed = false; } prev = src; });
 </script>
 
 <span class="ri" class:ph={!loaded}>

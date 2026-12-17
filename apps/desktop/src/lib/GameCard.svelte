@@ -48,7 +48,7 @@
 <style>
   .card { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; border-radius: 10px; display: grid; gap: 8px; transition: transform .12s; }
   .card:hover { transform: translateY(-2px); }
-  .art { position: relative; aspect-ratio: 3 / 4; border-radius: 10px; overflow: hidden; border: 2px solid var(--line);
+  .art { position: relative; aspect-ratio: 342 / 482; border-radius: 10px; overflow: hidden; border: 2px solid var(--line);
     background: linear-gradient(160deg, hsl(var(--h) 70% 22%), #0b1320 80%); display: grid; place-items: center; transition: border-color .12s, box-shadow .12s; }
   .card:hover .art { border-color: var(--accent-dim); }
   .card:focus-visible { outline: none; }

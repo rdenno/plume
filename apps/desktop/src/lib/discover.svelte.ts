@@ -9,8 +9,6 @@ export const SORTS: { id: string; label: string }[] = [
   { id: "new", label: "New releases" },
   { id: "upcoming", label: "Upcoming" },
   { id: "rating", label: "Top rated" },
-  { id: "discount", label: "Biggest discounts" },
-  { id: "price", label: "Price: low to high" },
   { id: "title", label: "A–Z" },
 ];
 export const sortLabel = (id: string | null | undefined) => SORTS.find((s) => s.id === (id ?? "trending"))?.label ?? "Trending";

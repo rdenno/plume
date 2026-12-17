@@ -3,7 +3,6 @@
   import { discover, releaseLabel, storeName } from "./discover.svelte";
   import type { DiscoverItem } from "./types";
   import RImg from "./RImg.svelte";
-  import PriceTag from "./PriceTag.svelte";
 
   let { items, interval = 7000 }: { items: DiscoverItem[]; interval?: number } = $props();
   let i = $state(0);
@@ -45,7 +44,6 @@
             {#if it.stores?.[0]}<span>{storeName(it.stores[0].store)}</span>{/if}
           </p>
           <div class="buy">
-            <PriceTag price={it.price} size="lg" comingSoon={it.coming_soon} />
             <button class="btn primary" onclick={() => discover.openItem(it)}>View store page</button>
             <button class="btn" onclick={() => discover.toggleWishlist(it)} aria-pressed={discover.wishlistId(it) != null}>
               {discover.wishlistId(it) != null ? "✓ On wishlist" : "♥ Add to wishlist"}

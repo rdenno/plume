@@ -47,8 +47,8 @@ function scene(id: string, w: number, h: number): string {
 const words = (t: string) => t.toUpperCase().split(" ");
 function coverArt(id: string, title: string): string {
   const [, , c] = pal(id);
-  const lines = words(title).map((w, i) => `<text x="300" y="${590 + i * 70}" text-anchor="middle" font-family="Inter, sans-serif" font-weight="900" font-size="64" fill="${c}" stroke="#0008" stroke-width="2" letter-spacing="3">${w}</text>`).join("");
-  return svg(scene(id, 600, 800).replace("</svg>", `<rect y="480" width="600" height="320" fill="#0008"/>${lines}</svg>`));
+  const lines = words(title).map((w, i) => `<text x="300" y="${630 + i * 70}" text-anchor="middle" font-family="Inter, sans-serif" font-weight="900" font-size="64" fill="${c}" stroke="#0008" stroke-width="2" letter-spacing="3">${w}</text>`).join("");
+  return svg(scene(id, 600, 846).replace("</svg>", `<rect y="520" width="600" height="326" fill="#0008"/>${lines}</svg>`));
 }
 const heroArt = (id: string) => svg(scene(id, 1920, 1080));
 const headerArt = (id: string) => svg(scene(id, 460, 215));
@@ -148,11 +148,10 @@ const wishedBy: Record<string, number> = {};
   ownedBy[sec("spotlight")[2].key] = "iron-circuit";
   ownedBy[sec("genre-rpg")[3].key] = "ember-keep";
   wishedBy[sec("spotlight")[0].key] = 11;
-  wishedBy[sec("deals")[1].key] = 12;
+  wishedBy[sec("top_rated")[1].key] = 12;
   wishedBy[sec("upcoming")[0].key] = 13;
 }
 const annotate = (it: DiscoverItem): DiscoverItem => ({ ...it, owned_game_id: ownedBy[it.key] ?? null, wishlist_id: wishlistItems.find((w) => w.gog_id === it.gog_id)?.id ?? null });
-const priceNum = (it: DiscoverItem) => parseFloat((it.price?.final_formatted ?? "$999").replace(/[^0-9.]/g, "")) || 0;
 
 function browse(qy: BrowseQuery) {
   let list = allItems.slice();
@@ -163,15 +162,12 @@ function browse(qy: BrowseQuery) {
     const name = (cat?.name ?? qy.category).replace(/^tag:/, "").toLowerCase();
     list = list.filter((i) => (i.genres ?? []).some((g) => g.toLowerCase().includes(name.slice(0, 5))));
   }
-  if (qy.on_sale) list = list.filter((i) => (i.price?.discount_percent ?? 0) > 0);
   if (qy.drm_free_only) list = list.filter((i) => i.drm_free);
   const sort = qy.sort ?? "trending";
   const date = (i: DiscoverItem) => i.release_date ?? "0000";
   if (sort === "new") list.sort((a, b) => date(b).localeCompare(date(a)));
   else if (sort === "upcoming") list = list.filter((i) => i.coming_soon).sort((a, b) => date(a).localeCompare(date(b)));
   else if (sort === "rating") list.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
-  else if (sort === "discount") list.sort((a, b) => (b.price?.discount_percent ?? 0) - (a.price?.discount_percent ?? 0));
-  else if (sort === "price") list.sort((a, b) => priceNum(a) - priceNum(b));
   else if (sort === "title") list.sort((a, b) => a.title.localeCompare(b.title));
   const per = 24;
   const page = qy.page ?? 1;

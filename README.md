@@ -20,7 +20,7 @@ zips, GOG installers) on your server and install them on any device as easily as
 - **Automatic launch detection.** No `plume.toml` needed: the server finds the executable from
   GOG metadata, Ludusavi launch entries or file heuristics. Wrong pick? Choose another
   executable in the app or with `plume launch`.
-- **Discover.** A store-like page of games you do not own (trending, new, deals, categories,
+- **Discover.** A store-like page of games you do not own (trending, new, top rated, categories,
   search) from GOG and Steam, cached by your server, with one-click wishlisting. See
   [Discover](#discover).
 - **Self-hosted distribution.** The server scans a folder of games, builds SHA-256 file
@@ -56,11 +56,11 @@ Non-goals: no indexer/torrent/Usenet support, no DRM, no manual snapshot UI.
 
 | | |
 | --- | --- |
-| ![Big Picture shelves](apps/desktop/docs/screenshots/bigpicture-shelves.png) | ![Game detail in the desktop app](apps/desktop/docs/screenshots/desktop-detail.png) |
+| ![Big Picture shelves](apps/desktop/docs/screenshots/bigpicture-shelves.jpg) | ![Game detail in the desktop app](apps/desktop/docs/screenshots/desktop-detail.jpg) |
 | Big Picture mode (controller / Steam Deck) | Desktop game detail with metadata and art |
-| ![Save conflict in Big Picture](apps/desktop/docs/screenshots/bigpicture-conflict.png) | ![Launch screen used by Steam shortcuts](apps/desktop/docs/screenshots/play-launching.png) |
+| ![Save conflict in Big Picture](apps/desktop/docs/screenshots/bigpicture-conflict.jpg) | ![Launch screen used by Steam shortcuts](apps/desktop/docs/screenshots/play-launching.jpg) |
 | Local vs. Cloud save conflict | `--play` launch screen from Steam |
-| ![Discover home](apps/desktop/docs/screenshots/discover-home.png) | ![Discover store page](apps/desktop/docs/screenshots/discover-item.png) |
+| ![Discover home](apps/desktop/docs/screenshots/discover-home.jpg) | ![Discover store page](apps/desktop/docs/screenshots/discover-item.jpg) |
 | Discover: games you do not own | Store page with one-click wishlist |
 
 ## Architecture
@@ -149,14 +149,14 @@ plume steam remove <id>... | --all
 plume launch <id>                # current launch targets and scored candidates
 plume launch <id> --pin EXE [--platform P] [-- ARGS...]   # pin an executable (path in the game)
 plume launch <id> --unpin [--platform P]
-plume discover [--section ID]    # store front page (trending, new, deals, ...)
-plume discover browse [--category C] [--sort S] [--sale] [--drm-free] [--page N] [QUERY...]
+plume discover [--section ID]    # store front page (trending, new, top rated, ...)
+plume discover browse [--category C] [--sort S] [--drm-free] [--page N] [QUERY...]
 plume discover show <key> | want <key> | categories     # key: gog:ID or steam:ID
 plume wishlist [list] | wishlist add <title> [--igdb N] [--steam N] [--platform P] | wishlist rm <id>
 ```
 
 `--platform` is `windows`, `linux` or `macos` (default: this device). `--sort` is `trending`,
-`new`, `upcoming`, `rating`, `discount`, `price` or `title`; categories look like `genre:rpg`,
+`new`, `upcoming`, `rating` or `title`; categories look like `genre:rpg`,
 `tag:indie`, `feature:...` (see `plume discover categories`). `plume games` shows the unpack status
 of games that are not ready yet.
 
@@ -171,7 +171,7 @@ in `~/.local/share/plume/`.
 ### Discover
 
 The *Discover* page (desktop app, Big Picture mode and `plume discover`) shows games you do not
-own, like a store front: spotlight, trending DRM-free, new releases, deals, coming soon, Steam top
+own, like a store front: spotlight, trending DRM-free, new releases, top rated, coming soon, Steam top
 sellers and genre shelves, plus categories, sorting and search. Items you already own or have
 wishlisted are marked, and one click adds a game to your wishlist (the same wishlist that
 [Questarr and other tools](docs/INTEGRATIONS.md) fulfil). Data comes from the keyless GOG catalogue
@@ -237,7 +237,7 @@ Done:
 
 Not yet done:
 
-- Discover: IGDB-backed sections, filters beyond category/sort/sale/DRM-free
+- Discover: IGDB-backed sections, filters beyond category/sort/DRM-free
 - `.dmg`/`.pkg` installers (marked `unsupported`)
 - PCGamingWiki metadata
 - Delta (rsync-style) updates; today updates are per-file

@@ -98,7 +98,7 @@
   h1 { font-size: 26px; }
   .manual { margin-bottom: 18px; }
   .manual summary { cursor: pointer; color: var(--muted); padding: 4px 0 10px; }
-  .thumb { width: 54px; aspect-ratio: 3 / 4; flex: none; border-radius: 6px; overflow: hidden; background: linear-gradient(160deg, #0c4a6e, #0b1320); border: 1px solid var(--line); display: grid; place-items: center; }
+  .thumb { width: 54px; aspect-ratio: 342 / 482; flex: none; border-radius: 6px; overflow: hidden; background: linear-gradient(160deg, #0c4a6e, #0b1320); border: 1px solid var(--line); display: grid; place-items: center; }
   .ph { font-weight: 700; font-size: 20px; color: var(--accent); }
   .store { font-size: 12px; color: var(--accent); text-decoration: none; justify-self: start; }
   .store:hover { text-decoration: underline; }

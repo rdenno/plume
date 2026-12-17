@@ -4,7 +4,7 @@
   import { platformLabel } from "./icons";
   import type { DiscoverItem } from "./types";
   import RImg from "./RImg.svelte";
-  import PriceTag from "./PriceTag.svelte";
+  import Poster from "./Poster.svelte";
   import Shelf from "./Shelf.svelte";
   import StoreCard from "./StoreCard.svelte";
   import Lightbox from "./Lightbox.svelte";
@@ -50,7 +50,7 @@
       <div class="bg"><RImg src={item.hero_url ?? item.header_url ?? item.cover_url} alt="" pos="60% 20%" eager /></div>
       <div class="shade"></div>
       <div class="hrow">
-        <div class="cover"><RImg src={item.cover_url ?? item.header_url} alt="" eager /></div>
+        <div class="cover"><Poster cover={item.cover_url} header={item.header_url} eager /></div>
         <div class="titles">
           <div class="chips">
             {#if item.drm_free}<span class="chip ok">DRM-free</span>{/if}
@@ -66,16 +66,12 @@
             {#if item.rating != null}<span>★ {Math.round(item.rating)} / 100</span>{/if}
           </p>
           <div class="buy">
-            <PriceTag price={item.price} size="lg" comingSoon={item.coming_soon} />
             {#if item.owned_game_id}
               <button class="btn primary" onclick={() => discover.openOwned(item.owned_game_id!)}>View in library</button>
             {/if}
             <button class="btn" class:primary={!item.owned_game_id} onclick={() => discover.toggleWishlist(item)} aria-pressed={wid != null}>
               {wid != null ? "✓ On wishlist" : "♥ Add to wishlist"}
             </button>
-            {#each item.stores ?? [] as s (s.url)}
-              <a class="btn" href={s.url} onclick={(e) => { e.preventDefault(); void openExternal(s.url); }}>{item.price && !item.owned_game_id ? "Buy on" : "Open on"} {storeName(s.store)} ↗</a>
-            {/each}
           </div>
         </div>
       </div>
@@ -135,6 +131,10 @@
           {#if item.rating != null}<dt>Rating</dt><dd>{Math.round(item.rating)} / 100</dd>{/if}
           {#if item.genres?.length}<dt>Genres</dt><dd>{item.genres.join(", ")}</dd>{/if}
         </dl>
+        {#if item.stores?.length}
+          <h3>Store pages</h3>
+          <div class="refs">{#each item.stores as s (s.url)}<a href={s.url} onclick={(e) => { e.preventDefault(); void openExternal(s.url); }}>{storeName(s.store)} ↗</a>{/each}</div>
+        {/if}
         {#if d?.features?.length}
           <h3>Features</h3>
           <div class="tags">{#each d.features as f}<span class="chip">{f}</span>{/each}</div>
@@ -166,14 +166,13 @@
   .bg { position: absolute; inset: -10px; filter: blur(2px) brightness(.7) saturate(1.15); }
   .shade { position: absolute; inset: 0; background: linear-gradient(90deg, #0b1320f2 0%, #0b1320aa 50%, #0b132044 100%), linear-gradient(to top, var(--bg) 0%, transparent 60%); }
   .hrow { position: relative; display: flex; gap: 26px; align-items: flex-end; width: 100%; }
-  .cover { width: 176px; aspect-ratio: 3 / 4; flex: none; border-radius: 12px; overflow: hidden; border: 1px solid #38bdf855; box-shadow: 0 18px 44px #000c; }
+  .cover { width: 176px; aspect-ratio: 342 / 482; flex: none; border-radius: 12px; overflow: hidden; border: 1px solid #38bdf855; box-shadow: 0 18px 44px #000c; }
   .titles { display: grid; gap: 10px; min-width: 0; }
   .chips { display: flex; gap: 6px; min-height: 22px; flex-wrap: wrap; }
   h1 { font-size: 34px; line-height: 1.1; letter-spacing: -.01em; text-shadow: 0 3px 18px #000; font-weight: 800; }
   .meta { margin: 0; display: flex; gap: 4px 12px; flex-wrap: wrap; color: #b6cde6; font-size: 13.5px; }
   .meta span + span::before { content: "·"; margin-right: 12px; color: var(--muted); }
   .buy { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
-  a.btn { text-decoration: none; color: inherit; display: inline-block; }
   .body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 32px; padding: 24px 28px; }
   h3 { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); margin: 22px 0 10px; }
   .col > h3:first-child { margin-top: 0; }
@@ -197,6 +196,9 @@
   .facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; margin: 0; font-size: 13px; }
   .facts dt { color: var(--muted); }
   .facts dd { margin: 0; }
+  .refs { display: flex; gap: 12px; font-size: 12px; }
+  .refs a { color: var(--muted); text-decoration: none; }
+  .refs a:hover { color: var(--accent); text-decoration: underline; }
   .tags { display: flex; flex-wrap: wrap; gap: 6px; }
   .tagbtn { cursor: pointer; font-family: inherit; }
   .tagbtn:hover { border-color: var(--accent-dim); color: var(--accent); }
