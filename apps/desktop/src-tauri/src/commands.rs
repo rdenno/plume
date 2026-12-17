@@ -4,10 +4,13 @@ use std::sync::Arc;
 
 use base64::Engine;
 use plume_client::{
-    Config, GameView, InstallProgress, PlayOptions, PlayReport, Plume, ProgressSink, SyncOutcome,
+    default_launcher, Config, GameInfo, GameView, InstallProgress, MetadataCandidate,
+    MetadataMatchRequest, PlayOptions, PlayReport, Plume, ProgressSink, SavePathReport,
+    SteamLauncher, SteamShortcutResult, SteamStatus, SyncOutcome,
 };
 use plume_core::api::{NewWishlistItem, SaveRevision, ScanReport, ServerInfo, WishlistItem};
 use plume_core::sync::ConflictChoice;
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::state::{AppState, PromptAnswer};
@@ -38,7 +41,7 @@ pub async fn get_config(state: State<'_, AppState>) -> CmdResult<Config> {
 pub async fn save_config(state: State<'_, AppState>, config: Config) -> CmdResult<ServerInfo> {
     let plume = state.plume()?;
     plume.set_config(config).map_err(err)?;
-    state.covers.lock().map_err(err)?.clear();
+    state.art.lock().map_err(err)?.clear();
     plume
         .server_info()
         .await
@@ -127,21 +130,183 @@ pub async fn save_history(state: State<'_, AppState>, id: String) -> CmdResult<V
     state.plume()?.save_history(&id).await.map_err(err)
 }
 
-/// Returns the cover as a `data:` URL (cached in memory), or `None` if the game has none.
+/// Returns art (`cover`, `hero`, `logo` or `header`) as a `data:` URL (cached in a bounded
+/// in-memory LRU), or `None` if the game has none.
 #[tauri::command]
-pub async fn cover(state: State<'_, AppState>, id: String) -> CmdResult<Option<String>> {
-    if let Some(hit) = state.covers.lock().map_err(err)?.get(&id) {
-        return Ok(Some(hit.clone()));
+pub async fn art(
+    state: State<'_, AppState>,
+    id: String,
+    kind: String,
+) -> CmdResult<Option<String>> {
+    if let Some(hit) = state.art.lock().map_err(err)?.get(&id, &kind) {
+        return Ok(Some(hit));
     }
-    let Some((content_type, bytes)) = state.plume()?.cover(&id).await.map_err(err)? else {
+    let Some((content_type, bytes)) = state.plume()?.art(&id, &kind).await.map_err(err)? else {
         return Ok(None);
     };
     let url = format!(
         "data:{content_type};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
     );
-    state.covers.lock().map_err(err)?.insert(id, url.clone());
+    state
+        .art
+        .lock()
+        .map_err(err)?
+        .insert(&id, &kind, url.clone());
     Ok(Some(url))
+}
+
+#[tauri::command]
+pub async fn metadata_search(
+    state: State<'_, AppState>,
+    q: String,
+) -> CmdResult<Vec<MetadataCandidate>> {
+    state.plume()?.metadata_search(&q).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn metadata_match(
+    state: State<'_, AppState>,
+    id: String,
+    req: MetadataMatchRequest,
+) -> CmdResult<GameInfo> {
+    let info = state.plume()?.metadata_match(&id, req).await.map_err(err)?;
+    state.art.lock().map_err(err)?.remove_game(&id);
+    Ok(info)
+}
+
+#[tauri::command]
+pub async fn metadata_refresh(state: State<'_, AppState>, id: String) -> CmdResult<GameInfo> {
+    let info = state.plume()?.metadata_refresh(&id).await.map_err(err)?;
+    state.art.lock().map_err(err)?.remove_game(&id);
+    Ok(info)
+}
+
+#[tauri::command]
+pub async fn save_paths(state: State<'_, AppState>, id: String) -> CmdResult<SavePathReport> {
+    state.plume()?.save_paths(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub fn steam_status(state: State<'_, AppState>) -> CmdResult<SteamStatus> {
+    Ok(state.plume()?.steam_status())
+}
+
+/// Steam shortcuts launch this very executable with `--play <id>`.
+fn launcher() -> SteamLauncher {
+    match std::env::current_exe() {
+        Ok(exe) => SteamLauncher::Desktop { exe },
+        Err(_) => default_launcher(),
+    }
+}
+
+#[tauri::command]
+pub async fn steam_add_shortcuts(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> CmdResult<Vec<SteamShortcutResult>> {
+    state
+        .plume()?
+        .steam_add_shortcuts(&ids, launcher())
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn steam_remove_shortcuts(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> CmdResult<usize> {
+    state
+        .plume()?
+        .steam_remove_shortcuts(&ids)
+        .await
+        .map_err(err)
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct LaunchArgs {
+    /// Big Picture should start (flag or auto-detected Steam Deck / SteamOS / gamescope).
+    pub big_picture: bool,
+    /// `--big-picture` was passed explicitly (overrides the stored UI preference).
+    pub forced: bool,
+    /// `--play <id>`: open straight into the launch screen for this game.
+    pub play: Option<String>,
+}
+
+/// Parses `--big-picture`, `--play <id>` / `--play=<id>` and the environment.
+pub fn parse_launch_args<I, F>(args: I, env: F) -> LaunchArgs
+where
+    I: IntoIterator<Item = String>,
+    F: Fn(&str) -> Option<String>,
+{
+    let mut forced = false;
+    let mut play = None;
+    let mut it = args.into_iter().skip(1);
+    while let Some(a) = it.next() {
+        if a == "--big-picture" {
+            forced = true;
+        } else if a == "--play" {
+            play = it.next().filter(|v| !v.is_empty());
+        } else if let Some(v) = a.strip_prefix("--play=") {
+            play = Some(v.to_string()).filter(|v| !v.is_empty());
+        }
+    }
+    let truthy = |k: &str| env(k).is_some_and(|v| !v.is_empty() && v != "0");
+    let gamescope =
+        env("XDG_CURRENT_DESKTOP").is_some_and(|v| v.to_lowercase().contains("gamescope"));
+    LaunchArgs {
+        big_picture: forced || truthy("SteamDeck") || truthy("SteamOS") || gamescope,
+        forced,
+        play,
+    }
+}
+
+#[tauri::command]
+pub fn get_launch_args() -> LaunchArgs {
+    parse_launch_args(std::env::args(), |k| std::env::var(k).ok())
+}
+
+/// Quits the app (used by the `--play` screen once the session is over).
+#[tauri::command]
+pub fn exit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        std::iter::once("plume-desktop")
+            .chain(a.iter().copied())
+            .map(String::from)
+            .collect()
+    }
+
+    #[test]
+    fn parses_flags_and_env() {
+        let none = |_: &str| None;
+        assert_eq!(
+            parse_launch_args(args(&[]), none),
+            LaunchArgs {
+                big_picture: false,
+                forced: false,
+                play: None
+            }
+        );
+        let r = parse_launch_args(args(&["--play", "halo"]), none);
+        assert_eq!(r.play.as_deref(), Some("halo"));
+        let r = parse_launch_args(args(&["--play=halo", "--big-picture"]), none);
+        assert!(r.big_picture && r.forced && r.play.as_deref() == Some("halo"));
+        let deck = |k: &str| (k == "SteamDeck").then(|| "1".to_string());
+        let r = parse_launch_args(args(&[]), deck);
+        assert!(r.big_picture && !r.forced);
+        let gs = |k: &str| (k == "XDG_CURRENT_DESKTOP").then(|| "KDE:gamescope".to_string());
+        assert!(parse_launch_args(args(&[]), gs).big_picture);
+        let off = |k: &str| (k == "SteamDeck").then(|| "0".to_string());
+        assert!(!parse_launch_args(args(&[]), off).big_picture);
+    }
 }
 
 #[tauri::command]

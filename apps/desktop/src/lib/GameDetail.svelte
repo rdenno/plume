@@ -1,15 +1,25 @@
 <script lang="ts">
   import { api } from "./api";
   import { store } from "./store.svelte";
-  import type { GameView, SaveRevision } from "./types";
-  import { ago, bytes, duration, short, when } from "./format";
+  import type { GameView, SaveRevision, SavePathReport } from "./types";
+  import { ago, bytes, duration, hasArt, saveStatus, short, when } from "./format";
   import { platformLabel } from "./icons";
+  import Art from "./Art.svelte";
 
   let { game, onclose }: { game: GameView; onclose: () => void } = $props();
   const info = $derived(game.info);
   const act = $derived(store.activity[info.id]);
   const busy = $derived(!!act);
-  const cover = $derived(store.covers[info.id]);
+  const md = $derived(info.metadata ?? null);
+  const developer = $derived(info.meta.developer ?? md?.developers?.join(", ") ?? null);
+  const publisher = $derived(info.meta.publisher ?? md?.publishers?.join(", ") ?? null);
+  const year = $derived(info.meta.release_year ?? md?.release_year ?? null);
+  const genres = $derived(info.meta.genres?.length ? info.meta.genres : (md?.genres ?? []));
+  const summary = $derived(info.meta.description ?? md?.summary ?? null);
+  const backdrop = $derived(hasArt(info, "hero") ? "hero" : hasArt(info, "header") ? "header" : hasArt(info, "cover") ? "cover" : null);
+  const shots = $derived(info.art?.screenshots ?? []);
+  let menuOpen = $state(false);
+  let savePaths = $state<SavePathReport | null>(null);
   const pct = $derived(
     act?.kind === "installing" && act.progress && act.progress.bytes_total
       ? Math.min(100, (act.progress.bytes_done / act.progress.bytes_total) * 100)
@@ -26,6 +36,9 @@
     // refetch when the head changes too
     void info.latest_save?.revision_id;
     confirmUninstall = false;
+    menuOpen = false;
+    savePaths = null;
+    api.savePaths(id).then((r) => { if (id === info.id) savePaths = r; }).catch(() => {});
     history = [];
     historyErr = null;
     api.saveHistory(id).then((h) => { if (id === info.id) history = h; }).catch((e) => { historyErr = String(e); });
@@ -48,16 +61,28 @@
   }
 </script>
 
+<svelte:window onclick={() => (menuOpen = false)} />
 <aside class="detail">
-  <div class="hero" style:background-image={cover ? `url(${cover})` : undefined}>
+  <div class="hero">
+    {#if backdrop}
+      <div class="backdrop"><Art {info} kind={backdrop} /></div>
+    {/if}
     <div class="shade"></div>
     <button class="close btn ghost" onclick={onclose} aria-label="Close details">✕</button>
-    <h2>{info.title}</h2>
-    <div class="chips">
-      {#if game.install}<span class="chip ok">Installed</span>{/if}
-      {#if game.update_available}<span class="chip warn">Update available</span>{/if}
-      {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
-      {#each info.platforms as p}<span class="chip">{platformLabel[p] ?? p}</span>{/each}
+    <div class="heroRow">
+      <div class="thumb"><Art {info} kind="cover"><span>{info.title.slice(0, 1)}</span></Art></div>
+      <div class="titles">
+        <div class="logo">
+          <Art {info} kind="logo" alt={info.title}><h2>{info.title}</h2></Art>
+        </div>
+        <div class="chips">
+          {#if game.install}<span class="chip ok">Installed</span>{/if}
+          {#if game.update_available}<span class="chip warn">Update available</span>{/if}
+          {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
+          {#each info.platforms as p}<span class="chip">{platformLabel[p] ?? p}</span>{/each}
+          {#if md?.rating != null}<span class="chip info" title="Aggregated rating">★ {Math.round(md.rating)}</span>{/if}
+        </div>
+      </div>
     </div>
   </div>
 
@@ -69,6 +94,26 @@
       {#if game.install && game.update_available && !busy}
         <button class="btn" onclick={() => store.install(info.id)}>Update</button>
       {/if}
+      <div class="menuwrap">
+        <button class="btn" onclick={(e) => { e.stopPropagation(); menuOpen = !menuOpen; }} aria-haspopup="menu" aria-expanded={menuOpen}>⋯ Options</button>
+        {#if menuOpen}
+          <div class="menu" role="menu">
+            {#if game.install}
+              <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.install(info.id, true); }}>Verify files</button>
+              <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.syncOnly(info.id); }}>Sync saves</button>
+              <button role="menuitem" onclick={() => { menuOpen = false; store.addToSteam([info.id]); }}>Add to Steam</button>
+              <button role="menuitem" onclick={() => { menuOpen = false; store.removeFromSteam([info.id]); }}>Remove from Steam</button>
+              <hr />
+            {/if}
+            <button role="menuitem" onclick={() => { menuOpen = false; store.refreshMetadata(info.id); }}>Refresh metadata</button>
+            <button role="menuitem" onclick={() => { menuOpen = false; store.matchFor = info.id; }}>Fix metadata match…</button>
+            {#if game.install}
+              <hr />
+              <button role="menuitem" class="danger" disabled={busy} onclick={() => { menuOpen = false; confirmUninstall = true; }}>Uninstall…</button>
+            {/if}
+          </div>
+        {/if}
+      </div>
     </div>
 
     {#if act?.kind === "installing"}
@@ -84,11 +129,6 @@
     {/if}
 
     {#if game.install}
-      <div class="actions">
-        <button class="btn" disabled={busy} onclick={() => store.install(info.id, true)}>Verify files</button>
-        <button class="btn" disabled={busy} onclick={() => store.syncOnly(info.id)}>Sync saves</button>
-        <button class="btn danger" disabled={busy} onclick={() => (confirmUninstall = true)}>Uninstall</button>
-      </div>
       {#if confirmUninstall}
         <div class="confirm">
           <p>Remove <strong>{info.title}</strong> from this device? Cloud saves are not affected.</p>
@@ -101,13 +141,20 @@
       {/if}
     {/if}
 
-    {#if info.meta.description}<p class="desc">{info.meta.description}</p>{/if}
+    {#if summary}<p class="desc">{summary}</p>{/if}
+
+    {#if shots.length}
+      <div class="shots" aria-label="Screenshots">
+        {#each shots as src}<img {src} alt="Screenshot" loading="lazy" draggable="false" />{/each}
+      </div>
+    {/if}
 
     <dl class="facts">
-      {#if info.meta.developer}<dt>Developer</dt><dd>{info.meta.developer}</dd>{/if}
-      {#if info.meta.publisher}<dt>Publisher</dt><dd>{info.meta.publisher}</dd>{/if}
-      {#if info.meta.release_year}<dt>Released</dt><dd>{info.meta.release_year}</dd>{/if}
-      {#if info.meta.genres?.length}<dt>Genres</dt><dd>{info.meta.genres.join(", ")}</dd>{/if}
+      {#if developer}<dt>Developer</dt><dd>{developer}</dd>{/if}
+      {#if publisher}<dt>Publisher</dt><dd>{publisher}</dd>{/if}
+      {#if year}<dt>Released</dt><dd>{year}</dd>{/if}
+      {#if genres.length}<dt>Genres</dt><dd>{genres.join(", ")}</dd>{/if}
+      {#if md?.rating != null}<dt>Rating</dt><dd>{Math.round(md.rating)} / 100 <span class="muted">· {md.source === "igdb" ? "IGDB" : md.source === "steam" ? "Steam" : "manual"}</span></dd>{/if}
       <dt>Version</dt><dd>{info.version ?? "—"}{#if game.install && game.install.version !== info.version} <span class="muted">(installed {game.install.version ?? "—"})</span>{/if}</dd>
       <dt>Download size</dt><dd>{bytes(info.total_size)} · {info.file_count} files</dd>
       {#if game.install}
@@ -119,6 +166,15 @@
 
     <section>
       <h3>Cloud saves</h3>
+      <p class="savestatus" class:auto={info.save_paths?.source && info.save_paths.source !== "none"}>
+        <span class="dot"></span>{saveStatus(info.save_paths?.source)}
+      </p>
+      {#if savePaths?.templates.length}
+        <details class="paths">
+          <summary>{savePaths.templates.length} save location{savePaths.templates.length === 1 ? "" : "s"}</summary>
+          <ul>{#each savePaths.templates as t}<li class="mono">{t}</li>{/each}</ul>
+        </details>
+      {/if}
       <dl class="facts">
         <dt>This device</dt>
         <dd>
@@ -155,14 +211,36 @@
 
 <style>
   .detail { border-left: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; min-height: 0; overflow: auto; }
-  .hero { position: relative; min-height: 190px; background: linear-gradient(160deg, #0c4a6e, #0b1320) center / cover; display: flex; flex-direction: column; justify-content: flex-end; padding: 18px; gap: 8px; flex: none; }
-  .shade { position: absolute; inset: 0; background: linear-gradient(to top, var(--bg) 4%, #0b132088 60%, #0b132055); }
-  .hero > :not(.shade) { position: relative; }
-  .close { position: absolute !important; top: 8px; right: 8px; padding: 4px 10px; }
-  h2 { font-size: 24px; text-shadow: 0 2px 10px #000; }
+  .hero { position: relative; min-height: 210px; background: linear-gradient(160deg, #0c4a6e, #0b1320); display: flex; flex-direction: column; justify-content: flex-end; padding: 18px; flex: none; overflow: hidden; }
+  .backdrop { position: absolute; inset: -16px; filter: blur(7px) brightness(.62) saturate(1.1); }
+  .shade { position: absolute; inset: 0; background: linear-gradient(to top, var(--bg) 2%, #0b132099 55%, #0b132044); }
+  .hero > :not(.shade):not(.backdrop) { position: relative; }
+  .heroRow { display: flex; gap: 16px; align-items: flex-end; }
+  .thumb { width: 98px; aspect-ratio: 3 / 4; flex: none; border-radius: 8px; overflow: hidden; border: 1px solid #38bdf855; box-shadow: 0 8px 24px #000a; background: linear-gradient(160deg, #0c4a6e, #0b1320); display: grid; place-items: center; font-size: 34px; font-weight: 700; }
+  .titles { min-width: 0; display: grid; gap: 10px; }
+  .logo { width: 250px; height: 78px; display: flex; align-items: flex-end; }
+  .logo :global(img) { filter: drop-shadow(0 2px 8px #000c); }
+  .close { position: absolute !important; top: 8px; right: 8px; padding: 4px 10px; z-index: 2; }
+  h2 { font-size: 24px; text-shadow: 0 2px 10px #000; line-height: 1.15; }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; }
   .body { padding: 18px; display: grid; gap: 16px; align-content: start; }
   .playrow { display: flex; gap: 10px; align-items: center; }
+  .menuwrap { position: relative; }
+  .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 200px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px; box-shadow: 0 16px 40px #000c; display: grid; }
+  .menu button { background: none; border: 0; text-align: left; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+  .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--panel-2); }
+  .menu button:disabled { opacity: .4; cursor: not-allowed; }
+  .menu button.danger { color: var(--danger); }
+  .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
+  .shots { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin: 0 -2px; }
+  .shots img { height: 96px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); flex: none; }
+  .savestatus { margin: 0 0 10px; display: flex; align-items: center; gap: 8px; color: var(--muted); }
+  .savestatus .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+  .savestatus.auto { color: var(--text); }
+  .savestatus.auto .dot { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  .paths { margin: -4px 0 12px; font-size: 12px; color: var(--muted); }
+  .paths summary { cursor: pointer; }
+  .paths ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; word-break: break-all; }
   .play { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .progress { display: grid; gap: 6px; }

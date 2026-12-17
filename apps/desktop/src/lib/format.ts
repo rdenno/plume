@@ -31,3 +31,22 @@ export function duration(secs: number): string {
 }
 
 export const short = (rev: string | null | undefined) => (rev ? rev.slice(0, 8) : "none");
+
+import type { GameInfo, ArtKind, SavePathSource } from "./types";
+
+export function hasArt(info: GameInfo, kind: ArtKind): boolean {
+  return info.art?.[kind] ?? (kind === "cover" && info.has_cover);
+}
+
+export function saveStatus(src: SavePathSource | undefined): string {
+  switch (src) {
+    case "ludusavi": return "Cloud saves: found via Ludusavi";
+    case "detected": return "Cloud saves: detected automatically";
+    case "manifest": return "Cloud saves: from plume.toml";
+    default: return "Cloud saves: will be detected on first play";
+  }
+}
+
+export function sourceLabel(s: string): string {
+  return s === "igdb" ? "IGDB" : s === "steam" ? "Steam" : "Manual";
+}

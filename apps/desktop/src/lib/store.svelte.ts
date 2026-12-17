@@ -1,8 +1,10 @@
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errMsg } from "./api";
+import { configure, start as startNav } from "./nav";
 import type {
-  Activity, Config, ConflictEvent, GameView, InstallProgress, OfflineEvent,
-  ServerInfo, SyncStatusEvent, WishlistItem,
+  Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, LaunchArgs,
+  MetadataMatchRequest, OfflineEvent, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem,
 } from "./types";
 
 export type Toast = { id: number; kind: "error" | "success" | "info"; text: string };
@@ -18,12 +20,42 @@ class Store {
   loading = $state(false);
   selectedId = $state<string | null>(null);
   activity = $state<Record<string, Activity>>({});
-  covers = $state<Record<string, string | null>>({});
+  /** Art data URLs keyed `<id>:<kind>`; bounded (oldest evicted, the backend re-serves from its own cache). */
+  art = $state<Record<string, string | null>>({});
+  launch = $state<LaunchArgs | null>(null);
+  ready = $state(false);
+  /** Big Picture (controller) mode. */
+  bp = $state(false);
+  lastInput = $state<"keyboard" | "gamepad">("keyboard");
+  focusedId = $state<string | null>(null);
+  steam = $state<SteamStatus | null>(null);
+  /** Dialog targets (shared by desktop and Big Picture). */
+  matchFor = $state<string | null>(null);
   toasts = $state<Toast[]>([]);
   conflict = $state<ConflictEvent | null>(null);
   offline = $state<OfflineEvent | null>(null);
   private toastSeq = 0;
-  private coverPending = new Set<string>();
+  private artPending = new Set<string>();
+  private static ART_LIMIT = 320;
+
+  /** Controller-friendly chrome (Big Picture or `--play` launch screen). */
+  get consoleUi(): boolean {
+    return this.bp || !!this.launch?.play;
+  }
+  get playId(): string | null {
+    return this.launch?.play ?? null;
+  }
+
+  async setBigPicture(on: boolean) {
+    this.bp = on;
+    try { localStorage.setItem("plume.bigpicture", on ? "1" : "0"); } catch { /* ignore */ }
+    configure({ consoleMode: on || !!this.playId });
+    try { await getCurrentWindow().setFullscreen(on); } catch { /* not available (browser preview) */ }
+  }
+  toggleBigPicture() {
+    if (this.playId) return;
+    void this.setBigPicture(!this.bp);
+  }
 
   toast(kind: Toast["kind"], text: string) {
     const id = ++this.toastSeq;
@@ -46,6 +78,24 @@ class Store {
   }
 
   async init() {
+    let launch: LaunchArgs;
+    try {
+      launch = await api.getLaunchArgs();
+    } catch {
+      launch = { big_picture: false, forced: false, play: null };
+    }
+    const pref = (() => { try { return localStorage.getItem("plume.bigpicture"); } catch { return null; } })();
+    const wantBp = !launch.play && (launch.forced || (pref !== null ? pref === "1" : launch.big_picture));
+    configure({
+      consoleMode: wantBp || !!launch.play,
+      onSelect: () => this.toggleBigPicture(),
+      onInputKind: (k) => { if (this.lastInput !== k) this.lastInput = k; },
+    });
+    startNav();
+    if (wantBp) {
+      this.bp = true;
+      try { await getCurrentWindow().setFullscreen(true); } catch { /* ignore */ }
+    }
     await listen<InstallProgress>("install-progress", (e) => {
       const p = e.payload;
       const cur = this.activity[p.game_id];
@@ -56,18 +106,27 @@ class Store {
     await listen<SyncStatusEvent>("sync-status", (e) => {
       const { game_id, message } = e.payload;
       const cur = this.activity[game_id];
-      if (cur && cur.kind !== "installing") this.activity[game_id] = { kind: "syncing", message };
+      if (message === "Running") this.activity[game_id] = { kind: "running" };
+      else if (cur && cur.kind !== "installing") this.activity[game_id] = { kind: "syncing", message };
     });
     try {
       this.config = await api.getConfig();
     } catch (e) {
       this.fail(e);
     }
+    this.launch = launch; // set last: `--play` mode needs the config loaded first
+    if (this.playId) {
+      this.ready = true;
+      return;
+    }
     if (this.needsSetup()) {
       this.view = "settings";
+      if (this.bp) await this.setBigPicture(false);
     } else {
+      this.ready = true;
       await this.refresh();
     }
+    this.ready = true;
   }
 
   async refresh() {
@@ -80,6 +139,7 @@ class Store {
       this.server = null;
       this.fail(e);
     }
+    for (const k of Object.keys(this.art)) if (this.art[k] === null) delete this.art[k];
     try {
       this.games = await api.listGames();
       if (this.selectedId && !this.selected) this.selectedId = null;
@@ -109,15 +169,80 @@ class Store {
     }
   }
 
-  async ensureCover(id: string) {
-    if (id in this.covers || this.coverPending.has(id)) return;
-    this.coverPending.add(id);
+  /** Fetches (once) and caches art for a game; read it through `artUrl`. */
+  async ensureArt(id: string, kind: ArtKind) {
+    const key = `${id}:${kind}`;
+    if (key in this.art || this.artPending.has(key)) return;
+    this.artPending.add(key);
     try {
-      this.covers[id] = await api.cover(id);
+      const url = await api.art(id, kind);
+      const keys = Object.keys(this.art);
+      if (keys.length >= Store.ART_LIMIT) for (const k of keys.slice(0, 40)) delete this.art[k];
+      this.art[key] = url;
     } catch {
-      this.covers[id] = null;
+      this.art[key] = null;
     } finally {
-      this.coverPending.delete(id);
+      this.artPending.delete(key);
+    }
+  }
+  artUrl(id: string, kind: ArtKind): string | null {
+    return this.art[`${id}:${kind}`] ?? null;
+  }
+  dropArt(id: string) {
+    for (const k of ["cover", "hero", "logo", "header"]) delete this.art[`${id}:${k}`];
+  }
+
+  async refreshMetadata(id: string) {
+    try {
+      const info = await api.metadataRefresh(id);
+      this.applyInfo(id, info);
+      this.toast("success", "Metadata refreshed");
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+  async matchMetadata(id: string, req: MetadataMatchRequest): Promise<boolean> {
+    try {
+      const info = await api.metadataMatch(id, req);
+      this.applyInfo(id, info);
+      this.toast("success", `Matched to ${info.metadata?.title ?? info.title}`);
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
+  }
+  private applyInfo(id: string, info: GameInfo) {
+    this.dropArt(id);
+    const g = this.games.find((x) => x.info.id === id);
+    if (g) g.info = info;
+  }
+
+  async loadSteam() {
+    try {
+      this.steam = await api.steamStatus();
+    } catch (e) {
+      this.steam = { steam_root: null, users: [], running: false };
+      this.fail(e);
+    }
+  }
+  async addToSteam(ids: string[]) {
+    if (!ids.length) return this.toast("info", "No installed games to add");
+    try {
+      const r = await api.steamAddShortcuts(ids);
+      const users = new Set(r.map((x) => x.user)).size;
+      this.toast("success", `Added ${ids.length} game${ids.length === 1 ? "" : "s"} to Steam${users > 1 ? ` (${users} users)` : ""}. Restart Steam to see ${ids.length === 1 ? "it" : "them"}.`);
+      void this.loadSteam();
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+  async removeFromSteam(ids: string[]) {
+    try {
+      const n = await api.steamRemoveShortcuts(ids);
+      this.toast("success", `Removed ${n} Steam shortcut${n === 1 ? "" : "s"}. Restart Steam to apply.`);
+    } catch (e) {
+      this.fail(e);
     }
   }
 

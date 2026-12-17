@@ -2506,6 +2506,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "clap",
+ "crc32fast",
  "dialoguer",
  "dirs 6.0.0",
  "futures",

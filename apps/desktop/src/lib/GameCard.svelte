@@ -2,15 +2,11 @@
   import { store } from "./store.svelte";
   import type { GameView } from "./types";
   import { platformGlyph, platformLabel } from "./icons";
+  import Art from "./Art.svelte";
 
   let { game, selected, onselect }: { game: GameView; selected: boolean; onselect: () => void } = $props();
   const info = $derived(game.info);
   const act = $derived(store.activity[info.id]);
-  const cover = $derived(store.covers[info.id]);
-
-  $effect(() => {
-    if (info.has_cover) store.ensureCover(info.id);
-  });
 
   function hue(s: string) {
     let h = 0;
@@ -21,11 +17,7 @@
 
 <button class="card" class:selected data-game={info.id} onclick={onselect} aria-pressed={selected}>
   <div class="art" style:--h={hue(info.id)}>
-    {#if cover}
-      <img src={cover} alt="" loading="lazy" />
-    {:else}
-      <span class="fallback">{info.title}</span>
-    {/if}
+    <Art {info} kind="cover"><span class="fallback">{info.title}</span></Art>
     <div class="badges">
       {#if game.install}<span class="chip ok">Installed</span>{/if}
       {#if game.update_available}<span class="chip warn">Update</span>{/if}
@@ -52,7 +44,6 @@
   .card:hover .art { border-color: var(--accent-dim); }
   .card:focus-visible { outline: none; }
   .card:focus-visible .art, .card.selected .art { border-color: var(--accent); box-shadow: 0 0 0 3px #38bdf844, 0 8px 24px #0008; }
-  img { width: 100%; height: 100%; object-fit: cover; }
   .fallback { padding: 14px; font-weight: 700; font-size: 18px; text-align: center; line-height: 1.2; text-shadow: 0 2px 8px #000a; }
   .badges { position: absolute; top: 6px; left: 6px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
   .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: #0008; }

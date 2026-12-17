@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   Config, ServerInfo, GameView, SaveRevision, WishlistItem, NewWishlistItem,
-  ScanReport, ConflictChoice, PlayReport, SyncOutcome,
+  ScanReport, ConflictChoice, PlayReport, SyncOutcome, ArtKind, GameInfo, MetadataCandidate,
+  MetadataMatchRequest, SavePathReport, SteamStatus, SteamShortcutResult, LaunchArgs,
 } from "./types";
 
 export const api = {
@@ -17,7 +18,16 @@ export const api = {
   play: (id: string, skipSync = false) => invoke<PlayReport>("play", { id, skipSync }),
   syncSaves: (id: string) => invoke<SyncOutcome>("sync_saves", { id }),
   saveHistory: (id: string) => invoke<SaveRevision[]>("save_history", { id }),
-  cover: (id: string) => invoke<string | null>("cover", { id }),
+  art: (id: string, kind: ArtKind) => invoke<string | null>("art", { id, kind }),
+  metadataSearch: (q: string) => invoke<MetadataCandidate[]>("metadata_search", { q }),
+  metadataMatch: (id: string, req: MetadataMatchRequest) => invoke<GameInfo>("metadata_match", { id, req }),
+  metadataRefresh: (id: string) => invoke<GameInfo>("metadata_refresh", { id }),
+  savePaths: (id: string) => invoke<SavePathReport>("save_paths", { id }),
+  steamStatus: () => invoke<SteamStatus>("steam_status"),
+  steamAddShortcuts: (ids: string[]) => invoke<SteamShortcutResult[]>("steam_add_shortcuts", { ids }),
+  steamRemoveShortcuts: (ids: string[]) => invoke<number>("steam_remove_shortcuts", { ids }),
+  getLaunchArgs: () => invoke<LaunchArgs>("get_launch_args"),
+  exitApp: () => invoke<void>("exit_app"),
   wishlist: () => invoke<WishlistItem[]>("wishlist"),
   wishlistAdd: (item: NewWishlistItem) => invoke<WishlistItem>("wishlist_add", { item }),
   wishlistRemove: (id: number) => invoke<void>("wishlist_remove", { id }),

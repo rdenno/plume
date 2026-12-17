@@ -43,6 +43,82 @@ export interface GameMeta {
   steam_appid?: number | null;
 }
 
+export interface GameArt {
+  cover: boolean;
+  hero: boolean;
+  logo: boolean;
+  header: boolean;
+  screenshots: string[];
+}
+export type ArtKind = "cover" | "hero" | "logo" | "header";
+
+export type MetadataSource = "igdb" | "steam" | "manual";
+
+export interface GameMetadata {
+  source: MetadataSource;
+  title: string;
+  igdb_id?: number | null;
+  steam_appid?: number | null;
+  summary?: string | null;
+  genres: string[];
+  developers: string[];
+  publishers: string[];
+  release_year?: number | null;
+  /** 0-100 */
+  rating?: number | null;
+  website?: string | null;
+  fetched_at: number;
+}
+
+export type SavePathSource = "manifest" | "ludusavi" | "detected" | "none";
+export interface SavePathSet {
+  source: SavePathSource;
+  ludusavi_name?: string | null;
+  windows: string[];
+  linux: string[];
+  macos: string[];
+}
+export interface SavePathReport {
+  game_id: string;
+  source: SavePathSource;
+  platform: string;
+  templates: string[];
+  roots: string[];
+}
+
+export interface MetadataCandidate {
+  source: MetadataSource;
+  title: string;
+  igdb_id: number | null;
+  steam_appid: number | null;
+  release_year: number | null;
+  cover_url: string | null;
+}
+export interface MetadataMatchRequest {
+  igdb_id?: number | null;
+  steam_appid?: number | null;
+  search?: string | null;
+}
+
+export interface SteamStatus {
+  steam_root: string | null;
+  users: string[];
+  running: boolean;
+}
+export interface SteamShortcutResult {
+  game_id: string;
+  app_id: number;
+  user: string;
+  art_written: string[];
+}
+
+export interface LaunchArgs {
+  big_picture: boolean;
+  /** `--big-picture` was passed explicitly (overrides the stored preference). */
+  forced: boolean;
+  play: string | null;
+}
+
 export interface GameInfo {
   id: string;
   title: string;
@@ -51,8 +127,11 @@ export interface GameInfo {
   file_count: number;
   manifest_hash: string;
   has_cover: boolean;
+  art?: GameArt;
   platforms: string[];
   meta: GameMeta;
+  metadata?: GameMetadata | null;
+  save_paths?: SavePathSet;
   latest_save: SaveRevision | null;
   updated_at: number;
 }

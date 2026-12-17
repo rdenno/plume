@@ -84,7 +84,7 @@
 
 <style>
   .lib { display: grid; grid-template-columns: 1fr; height: 100%; min-height: 0; }
-  .lib.withdetail { grid-template-columns: 1fr 440px; }
+  .lib.withdetail { grid-template-columns: 1fr 460px; }
   .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   header { display: flex; gap: 10px; padding: 16px 20px; align-items: center; border-bottom: 1px solid var(--line); }
   .search { max-width: 320px; }

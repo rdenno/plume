@@ -11,6 +11,11 @@
   let testing = $state(false);
   let saving = $state(false);
   let result = $state<{ ok: boolean; text: string } | null>(null);
+  const installedIds = $derived(store.games.filter((g) => g.install).map((g) => g.info.id));
+
+  $effect(() => {
+    if (!store.needsSetup()) void store.loadSteam();
+  });
 
   $effect(() => {
     if (store.config && !draft) {
@@ -113,12 +118,51 @@
           <input bind:value={proton} placeholder="GE-Proton" />
           <span class="hint">Used as PROTONPATH for Windows games on Linux.</span>
         </label>
-        <label class="field"><span>Ludusavi manifest path</span>
-          <input bind:value={ludusavi} placeholder="Optional: path to manifest.yaml" />
-        </label>
+        <details class="adv">
+          <summary>Advanced</summary>
+          <label class="field"><span>Local Ludusavi manifest override</span>
+            <input bind:value={ludusavi} placeholder="Not needed — the server finds save locations for you" />
+            <span class="hint">Save locations are resolved on the server (Ludusavi database) and learned automatically on first play. Only set this to force a local manifest file.</span>
+          </label>
+        </details>
         <label class="field"><span>Download concurrency</span>
           <input type="number" min="1" max="16" bind:value={draft.download_concurrency} />
         </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Interface</legend>
+        <div class="row">
+          <div>
+            <strong>Big Picture mode</strong>
+            <p class="muted small">Fullscreen, controller-first layout for TVs and the Steam Deck. Toggle any time with F11 or the Select button.</p>
+          </div>
+          <button type="button" class="btn" onclick={() => store.setBigPicture(true)}>Enter Big Picture</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Steam</legend>
+        {#if !store.steam}
+          <p class="muted small">Checking for Steam…</p>
+        {:else if store.steam.steam_root}
+          <p class="steamrow">
+            <span class="chip ok">Steam found</span>
+            <span class="muted small">{store.steam.users.length} user{store.steam.users.length === 1 ? "" : "s"} · <span class="path" title={store.steam.steam_root}>{store.steam.steam_root}</span></span>
+          </p>
+          {#if store.steam.running}
+            <p class="warnbox">Steam is running. Shortcuts only appear after you restart Steam.</p>
+          {/if}
+        {:else}
+          <p class="steamrow"><span class="chip warn">Steam not found</span><span class="muted small">Install Steam (or run it once) to add Plume games as non-Steam shortcuts.</span></p>
+        {/if}
+        <div class="row">
+          <p class="muted small">Adds each installed game as a Steam shortcut with artwork. It launches through Plume (<code>--play</code>), so cloud saves sync even from Gaming Mode.</p>
+          <div class="btns">
+            <button type="button" class="btn" disabled={!store.steam?.steam_root || !installedIds.length} onclick={() => store.addToSteam(installedIds)}>Add all installed games ({installedIds.length})</button>
+            <button type="button" class="btn ghost" disabled={!store.steam?.steam_root || !installedIds.length} onclick={() => store.removeFromSteam(installedIds)}>Remove</button>
+          </div>
+        </div>
       </fieldset>
 
       <div class="actions">
@@ -143,4 +187,12 @@
   .result.ok { color: var(--ok); }
   .result.bad { color: var(--danger); }
   .actions { display: flex; gap: 10px; }
+  .row { display: flex; gap: 18px; align-items: center; justify-content: space-between; }
+  .row p { margin: 4px 0 0; }
+  .btns { display: flex; gap: 8px; flex: none; }
+  .small { font-size: 12px; }
+  .steamrow { display: flex; gap: 10px; align-items: center; margin: 0; flex-wrap: wrap; }
+  .path { font-family: ui-monospace, monospace; }
+  .warnbox { margin: 0; background: #2a1d09; border: 1px solid #78350f; color: var(--warn); border-radius: 8px; padding: 8px 12px; font-size: 13px; }
+  .adv summary { cursor: pointer; color: var(--muted); margin-bottom: 10px; }
 </style>

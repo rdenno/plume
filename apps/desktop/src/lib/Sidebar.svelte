@@ -25,6 +25,10 @@
       </li>
     {/each}
   </ul>
+  <button class="bpbtn" onclick={() => store.setBigPicture(true)} title="Fullscreen controller mode (F11)">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M7 8h10a4 4 0 0 1 4 4v1a3 3 0 0 1-5 2.2L14.6 14H9.4L8 15.2A3 3 0 0 1 3 13v-1a4 4 0 0 1 4-4z" /><path d="M8 11v2M7 12h2M16 11.5h.01M18 12.5h.01" /></svg>
+    Big Picture
+  </button>
   <div class="status">
     <div class="row">
       <span class="dot" class:on={store.online === true} class:off={store.online === false}></span>
@@ -43,7 +47,9 @@
   li button { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: none; border: 0; padding: 10px 12px; border-radius: 8px; color: var(--muted); cursor: pointer; }
   li button:hover { background: var(--panel); color: var(--text); }
   li button.active { background: var(--panel-2); color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
-  .status { margin-top: auto; padding: 8px; font-size: 12px; display: grid; gap: 3px; }
+  .bpbtn { margin-top: auto; display: flex; align-items: center; gap: 10px; background: none; border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; color: var(--muted); cursor: pointer; }
+  .bpbtn:hover { color: var(--accent); border-color: var(--accent-dim); }
+  .status { padding: 8px; font-size: 12px; display: grid; gap: 3px; }
   .small { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row { display: flex; align-items: center; gap: 8px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
