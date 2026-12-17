@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::meta::GameMeta;
+use crate::meta::{GameMeta, Platform};
 
 /// Request header: the revision the uploaded save was built on (empty / absent = none).
 pub const HDR_PARENT_REV: &str = "x-plume-parent-rev";
@@ -58,8 +58,144 @@ pub struct GameInfo {
     pub meta: GameMeta,
     /// Current head of the save history, if any.
     pub latest_save: Option<SaveRevision>,
+    /// Artwork available from `GET /api/v1/games/{id}/art/{kind}`.
+    #[serde(default)]
+    pub art: GameArt,
+    /// Automatically fetched metadata (IGDB / Steam). Fields of `meta` that `plume.toml`
+    /// leaves empty are already filled from this by the server.
+    #[serde(default)]
+    pub metadata: Option<GameMetadata>,
+    /// Save path templates the server resolved for this game (plume.toml, Ludusavi match or
+    /// paths detected by clients). Clients need no local Ludusavi copy.
+    #[serde(default)]
+    pub save_paths: SavePathSet,
     /// Unix seconds of last (re)scan that changed this game.
     pub updated_at: i64,
+}
+
+/// Which artwork exists for a game. Served at `GET /api/v1/games/{id}/art/{kind}` where
+/// `kind` is `cover` (portrait 3:4), `hero` (wide background), `logo` (transparent) or
+/// `header` (landscape capsule).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameArt {
+    pub cover: bool,
+    pub hero: bool,
+    pub logo: bool,
+    pub header: bool,
+    /// Remote screenshot URLs (not proxied).
+    pub screenshots: Vec<String>,
+}
+
+/// Art kinds accepted by the art route.
+pub const ART_KINDS: &[&str] = &["cover", "hero", "logo", "header"];
+
+/// Where game metadata came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MetadataSource {
+    Igdb,
+    Steam,
+    Manual,
+}
+
+/// Metadata fetched from an online provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameMetadata {
+    pub source: MetadataSource,
+    /// Title as known by the provider.
+    pub title: String,
+    #[serde(default)]
+    pub igdb_id: Option<u64>,
+    #[serde(default)]
+    pub steam_appid: Option<u64>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub developers: Vec<String>,
+    #[serde(default)]
+    pub publishers: Vec<String>,
+    #[serde(default)]
+    pub release_year: Option<i32>,
+    /// 0-100 aggregated rating when known.
+    #[serde(default)]
+    pub rating: Option<f32>,
+    #[serde(default)]
+    pub website: Option<String>,
+    /// Unix seconds when fetched.
+    pub fetched_at: i64,
+}
+
+/// Where a game's save path templates came from (highest priority first).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SavePathSource {
+    /// Explicit `[saves]` in `plume.toml`.
+    Manifest,
+    /// Matched entry of the Ludusavi manifest.
+    Ludusavi,
+    /// Learned by clients diffing the filesystem around a play session.
+    Detected,
+    #[default]
+    None,
+}
+
+/// Save path templates per platform (Ludusavi placeholder syntax). Windows templates are
+/// also used for Windows builds running under Wine/Proton.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavePathSet {
+    pub source: SavePathSource,
+    /// Ludusavi entry name when `source == ludusavi`.
+    pub ludusavi_name: Option<String>,
+    pub windows: Vec<String>,
+    pub linux: Vec<String>,
+    pub macos: Vec<String>,
+}
+
+impl SavePathSet {
+    pub fn for_platform(&self, platform: Platform) -> &[String] {
+        match platform {
+            Platform::Windows => &self.windows,
+            Platform::Linux => &self.linux,
+            Platform::Macos => &self.macos,
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.windows.is_empty() && self.linux.is_empty() && self.macos.is_empty()
+    }
+}
+
+/// `POST /api/v1/games/{id}/save-paths/detected` — templates a client learned by watching
+/// which files a play session created or modified.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetectedSavePaths {
+    /// Platform the templates apply to (`windows` for Proton runs).
+    pub platform: Platform,
+    pub templates: Vec<String>,
+}
+
+/// `POST /api/v1/games/{id}/metadata/match` — pin the metadata match (fix a wrong guess).
+/// Exactly one of the ids, or `search` to re-run matching with a different title.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MetadataMatchRequest {
+    pub igdb_id: Option<u64>,
+    pub steam_appid: Option<u64>,
+    pub search: Option<String>,
+}
+
+/// One candidate from `GET /api/v1/metadata/search?q=`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MetadataCandidate {
+    pub source: MetadataSource,
+    pub title: String,
+    pub igdb_id: Option<u64>,
+    pub steam_appid: Option<u64>,
+    pub release_year: Option<i32>,
+    pub cover_url: Option<String>,
 }
 
 /// Save revision metadata (`GET /api/v1/games/{id}/saves/latest` and history).
@@ -188,6 +324,7 @@ pub mod events {
     pub const LIBRARY_GAME_UPDATED: &str = "library.game_updated";
     pub const LIBRARY_GAME_REMOVED: &str = "library.game_removed";
     pub const SAVE_UPLOADED: &str = "save.uploaded";
+    pub const METADATA_UPDATED: &str = "metadata.updated";
     pub const ALL: &[&str] = &[
         WISHLIST_ADDED,
         WISHLIST_REMOVED,
@@ -196,5 +333,6 @@ pub mod events {
         LIBRARY_GAME_UPDATED,
         LIBRARY_GAME_REMOVED,
         SAVE_UPLOADED,
+        METADATA_UPDATED,
     ];
 }

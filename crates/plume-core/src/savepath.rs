@@ -303,6 +303,95 @@ pub fn templates_for(
         .unwrap_or_default()
 }
 
+/// Effective templates for a platform, in priority order: explicit `plume.toml` `[saves]`,
+/// then the server-resolved set (Ludusavi match or detected), then a local Ludusavi entry.
+pub fn effective_templates(
+    meta: &GameMeta,
+    server: Option<&crate::api::SavePathSet>,
+    platform: Platform,
+    ludusavi: Option<&LudusaviGame>,
+) -> Vec<String> {
+    if meta.saves.disabled {
+        return vec![];
+    }
+    let explicit = templates_for(meta, platform, None);
+    if !explicit.is_empty() {
+        return explicit;
+    }
+    if let Some(s) = server {
+        let t = s.for_platform(platform);
+        if !t.is_empty() {
+            return t.to_vec();
+        }
+    }
+    ludusavi
+        .map(|g| ludusavi_templates(g, platform, meta.saves.include_config))
+        .unwrap_or_default()
+}
+
+impl PathContext {
+    /// Inverse of [`PathContext::expand`]: turn an absolute path on this machine into a
+    /// portable template by replacing the most specific known folder with its placeholder
+    /// (e.g. `/pfx/drive_c/users/steamuser/AppData/Roaming/Foo` -> `<winAppData>/Foo`).
+    /// Returns `None` if the path is not under any known folder.
+    pub fn templatize(&self, path: &Path) -> Option<String> {
+        let target = to_slash(path);
+        let names: &[&str] = if self.wine_prefix.is_some() {
+            &[
+                "winAppData",
+                "winLocalAppDataLow",
+                "winLocalAppData",
+                "winDocuments",
+                "winPublic",
+                "winProgramData",
+                "winDir",
+                "base",
+                "home",
+            ]
+        } else {
+            &[
+                "winAppData",
+                "winLocalAppDataLow",
+                "winLocalAppData",
+                "winDocuments",
+                "winPublic",
+                "winProgramData",
+                "winDir",
+                "xdgData",
+                "xdgConfig",
+                "base",
+                "home",
+            ]
+        };
+        let mut best: Option<(usize, String)> = None;
+        for name in names {
+            let Some(prefix) = self.placeholder(name) else {
+                continue;
+            };
+            let prefix = prefix.trim_end_matches('/').to_string();
+            if prefix.is_empty() {
+                continue;
+            }
+            let rest = if target == prefix {
+                Some("")
+            } else {
+                target.strip_prefix(&format!("{prefix}/"))
+            };
+            if let Some(rest) = rest {
+                if best.as_ref().is_none_or(|(len, _)| prefix.len() > *len) {
+                    let t = if rest.is_empty() {
+                        format!("<{name}>")
+                    } else {
+                        format!("<{name}>/{rest}")
+                    };
+                    best = Some((prefix.len(), t));
+                }
+            }
+        }
+        best.map(|(_, t)| t)
+    }
+}
+
 /// Resolve templates into roots, de-duplicating aliases.
 pub fn resolve_roots(ctx: &PathContext, templates: &[String]) -> Vec<SaveRoot> {
     let mut seen = std::collections::HashSet::new();
@@ -350,6 +439,68 @@ mod tests {
         let r = ctx.resolve("<base>/*.sav").unwrap();
         assert_eq!(r.base, PathBuf::from("/games/x"));
         assert_eq!(r.patterns, vec!["*.sav".to_string()]);
+    }
+
+    #[test]
+    fn templatize_roundtrip() {
+        let ctx = PathContext::wine(
+            "/games/celeste".into(),
+            "/home/u".into(),
+            "/pfx/celeste".into(),
+        );
+        let p = Path::new("/pfx/celeste/drive_c/users/steamuser/AppData/Roaming/Celeste/Saves");
+        let t = ctx.templatize(p).unwrap();
+        assert_eq!(t, "<winAppData>/Celeste/Saves");
+        assert_eq!(ctx.expand(&t).unwrap(), p.to_str().unwrap());
+        assert_eq!(
+            ctx.templatize(Path::new(
+                "/pfx/celeste/drive_c/users/steamuser/AppData/LocalLow/X"
+            ))
+            .unwrap(),
+            "<winLocalAppDataLow>/X"
+        );
+        assert_eq!(
+            ctx.templatize(Path::new("/games/celeste/Saves")).unwrap(),
+            "<base>/Saves"
+        );
+        assert!(ctx.templatize(Path::new("/etc/x")).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn templatize_native() {
+        let mut ctx = PathContext::native("/games/x".into(), "/home/u".into());
+        ctx.xdg_data = Some("/home/u/.local/share".into());
+        ctx.xdg_config = Some("/home/u/.config".into());
+        assert_eq!(
+            ctx.templatize(Path::new("/home/u/.local/share/Game/s"))
+                .unwrap(),
+            "<xdgData>/Game/s"
+        );
+        assert_eq!(
+            ctx.templatize(Path::new("/home/u/.game")).unwrap(),
+            "<home>/.game"
+        );
+    }
+
+    #[test]
+    fn effective_priority() {
+        let mut meta = GameMeta::default();
+        let server = crate::api::SavePathSet {
+            source: crate::api::SavePathSource::Ludusavi,
+            windows: vec!["<winAppData>/S".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            effective_templates(&meta, Some(&server), Platform::Windows, None),
+            vec!["<winAppData>/S"]
+        );
+        assert!(effective_templates(&meta, Some(&server), Platform::Linux, None).is_empty());
+        meta.saves.windows = vec!["<base>/x".into()];
+        assert_eq!(
+            effective_templates(&meta, Some(&server), Platform::Windows, None),
+            vec!["<base>/x"]
+        );
     }
 
     #[test]

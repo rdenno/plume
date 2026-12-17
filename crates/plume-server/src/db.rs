@@ -64,6 +64,12 @@ impl GameRow {
             file_count: self.file_count.max(0) as u64,
             manifest_hash: self.manifest_hash,
             has_cover: self.cover_file.is_some(),
+            art: plume_core::api::GameArt {
+                cover: self.cover_file.is_some(),
+                ..Default::default()
+            },
+            metadata: None,
+            save_paths: Default::default(),
             platforms: meta
                 .platforms()
                 .into_iter()
