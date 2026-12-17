@@ -455,18 +455,6 @@ pub mod events {
 // Discover (store browsing for games you don't own)
 // ---------------------------------------------------------------------------------------
 
-/// A price as displayed by a store.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Price {
-    /// Display string, e.g. `$19.99`.
-    pub final_formatted: String,
-    pub base_formatted: Option<String>,
-    pub discount_percent: u8,
-    pub currency: Option<String>,
-    #[serde(default)]
-    pub is_free: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoreLink {
     /// `gog`, `steam` or `igdb`.
@@ -498,8 +486,6 @@ pub struct DiscoverItem {
     pub coming_soon: bool,
     #[serde(default)]
     pub genres: Vec<String>,
-    #[serde(default)]
-    pub price: Option<Price>,
     /// 0-100.
     #[serde(default)]
     pub rating: Option<f32>,
@@ -542,13 +528,13 @@ pub enum SectionLayout {
 pub struct BrowseQuery {
     /// Category id from [`DiscoverCategory::id`].
     pub category: Option<String>,
-    /// `trending` (default), `new`, `upcoming`, `rating`, `discount`, `price`, `title`.
+    /// `trending` (default), `new`, `upcoming`, `rating`, `title`. Plume never shows prices:
+    /// store links exist only for reference.
     pub sort: Option<String>,
     pub q: Option<String>,
     /// 1-based.
     pub page: Option<u32>,
     pub drm_free_only: Option<bool>,
-    pub on_sale: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
