@@ -180,3 +180,131 @@ or conflict dialog.
 `plume sync <id>`, `plume saves <id>`, `plume status`, `plume wishlist [list]`,
 `plume wishlist add <title> [--igdb N] [--steam N] [--platform P]`, `plume wishlist rm <id>`,
 `plume scan`. Global `--config <file>`, `--yes` (non-interactive: offline=launch, conflict=abort).
+
+## 4. Round 2: zero-config saves, metadata/art, controller mode
+
+New shared types live in `plume_core::api` (`GameArt`, `ART_KINDS`, `GameMetadata`,
+`MetadataSource`, `SavePathSet`, `SavePathSource`, `DetectedSavePaths`,
+`MetadataMatchRequest`, `MetadataCandidate`, event `metadata.updated`) and
+`plume_core::savepath::{effective_templates, PathContext::templatize}`. `GameInfo` gained
+`art`, `metadata`, `save_paths` (`has_cover` stays, = `art.cover`).
+
+### 4.1 Save paths need no user work
+Priority: `plume.toml [saves]` (`source: manifest`) → Ludusavi match (`ludusavi`) →
+client-detected (`detected`) → none.
+
+* **Server owns the Ludusavi manifest.** Downloads
+  `https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/master/data/manifest.yaml`
+  (~18 MB, ~53k entries) to `<data_dir>/ludusavi/manifest.yaml` on startup if missing and then
+  every `ludusavi_refresh_hours` (default 168) using `If-None-Match` (ETag). Parse on a
+  blocking thread into a compact in-memory index (title, normalized title, steam ids incl.
+  `id.steamExtra`, installDir names → files). Config: `[ludusavi] enabled = true,
+  url = "...", refresh_hours = 168`. If download fails, keep using the cached copy; if none,
+  log a warning and continue (no Ludusavi matches).
+* **Matching** (per game, during scan and after manifest refresh): `plume.toml saves.ludusavi`
+  name → `steam_appid` (from plume.toml or fetched metadata) → normalized title (plume.toml
+  title, then metadata title) → normalized slug vs normalized `installDir` keys. Templates are
+  split per platform with `plume_core::savepath::ludusavi_templates` (include_config per
+  plume.toml). Entries with no `save`-tagged files don't count as a match.
+* **Detected paths:** `POST /api/v1/games/{id}/save-paths/detected` (`DetectedSavePaths`)
+  stores templates per (game, platform) in a table, replacing previous ones for that platform;
+  only used when there's no manifest/Ludusavi set for that platform. 204 on success, 400 for
+  templates that don't start with a known placeholder (`<base>`, `<home>`, `<win*>`, `<xdg*>`)
+  or contain `..`.
+* `GameInfo.save_paths` carries the effective set (per platform, merged: a Ludusavi set
+  might have Windows paths only while Linux paths come from detection — `source` reports the
+  Windows source if present, else Linux, else macOS).
+
+### 4.2 Client save detection (fallback)
+When the effective templates for the run mode are empty, `play` snapshots candidate roots
+before launch, diffs after exit, and derives save roots:
+* Candidate roots — Proton: `<prefix>/drive_c/users/steamuser/{AppData/Roaming,AppData/Local,
+  AppData/LocalLow,Documents,Saved Games}`, `<prefix>/drive_c/ProgramData`, install dir.
+  Native Linux: `$XDG_DATA_HOME`, `$XDG_CONFIG_HOME`, `~/` (depth-limited to 4, skipping
+  `.cache`, `.steam`, `.local/share/Steam`, `.var`, plume's own dirs), install dir. Windows:
+  `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%\AppData\LocalLow`, `Documents`,
+  `Saved Games`, install dir.
+* Ignore: Wine/Proton internals (`drive_c/windows`, `Temp`, `Microsoft`, `.wine` registries
+  `*.reg`), logs (`*.log`, `logs/`), caches (`cache`, `Cache`, `shadercache`, `GPUCache`,
+  `DXCache`, `NVIDIA`, `D3DSCache`, `CrashDumps`, `crashes`), files > 256 MiB, and anything
+  inside the install dir that is part of the game manifest.
+* Group changed files by their directory under the candidate root at depth ≤ 2 below the
+  known folder (e.g. `<winAppData>/Publisher/Game`), templatize with
+  `PathContext::templatize`, report to the server, cache in state, and immediately use them
+  for the post-exit upload. If nothing plausible changed, report nothing.
+
+### 4.3 Metadata & art (server)
+Config `[metadata]`: `enabled = true`, `igdb_client_id`, `igdb_client_secret` (Twitch app
+credentials; env `PLUME_IGDB_CLIENT_ID` / `PLUME_IGDB_CLIENT_SECRET`), `steam = true`,
+`refresh_days = 30`, plus test overrides `igdb_base_url`, `twitch_token_url`,
+`steam_store_base_url`, `steam_cdn_base_url`.
+* Providers: **IGDB** when credentials are set (OAuth client-credentials token from
+  `https://id.twitch.tv/oauth2/token`, cached until expiry; `POST https://api.igdb.com/v4/games`
+  with Apicalypse body; by id, by Steam id via `external_games`, or by `search`; cover from
+  `https://images.igdb.com/igdb/image/upload/t_cover_big_2x/<image_id>.jpg`, hero from first
+  artwork/screenshot `t_1080p`), and **Steam** (keyless):
+  `https://store.steampowered.com/api/storesearch/?term=<title>&cc=us&l=en` to find an appid,
+  `https://store.steampowered.com/api/appdetails?appids=<id>&l=en` for details, art from
+  `https://shared.steamstatic.com/store_item_assets/steam/apps/<id>/library_600x900_2x.jpg`
+  (cover), `library_hero.jpg` (hero), `logo.png` (logo), `header.jpg` (header).
+* Order: IGDB (if configured) then Steam to fill gaps (art especially). Matching uses
+  plume.toml ids first, then the Ludusavi Steam id, then title search; accept a title search
+  hit only when `normalize_title` equal, or a strong similarity (e.g. normalized Levenshtein
+  ≥ 0.85 or the query is a prefix match of a single result).
+* Runs in a background task after scans (never blocks a scan), bounded concurrency 2, small
+  delay between requests; failures are logged and retried at next refresh. Results stored in
+  DB; art downloaded to `<data_dir>/art/<game_id>/<kind>.<ext>`. Local
+  `.plume/{cover,hero,logo,header}.*` files always win over downloaded art.
+* `GameInfo.meta` empty fields (description, developer, publisher, release_year, genres,
+  igdb_id, steam_appid) are filled from metadata; `title` stays plume.toml title, else the
+  metadata title, else title-from-slug.
+* Routes: `GET /api/v1/games/{id}/art/{kind}` (image, `Cache-Control: max-age=86400`, 404 if
+  none; `/cover` keeps working), `GET /api/v1/metadata/search?q=` →
+  `Vec<MetadataCandidate>`, `POST /api/v1/games/{id}/metadata/match`
+  (`MetadataMatchRequest`; pins and refetches synchronously → `GameInfo`),
+  `POST /api/v1/games/{id}/metadata/refresh` → `GameInfo`. Fires `metadata.updated`.
+
+### 4.4 Client facade additions
+```rust
+impl Plume {
+    pub async fn art(&self, id: &str, kind: &str) -> Result<Option<(String, Vec<u8>)>>;
+    pub async fn metadata_search(&self, q: &str) -> Result<Vec<MetadataCandidate>>;
+    pub async fn metadata_match(&self, id: &str, req: MetadataMatchRequest) -> Result<GameInfo>;
+    pub async fn metadata_refresh(&self, id: &str) -> Result<GameInfo>;
+    /// Effective save templates + where they came from, for the current run mode.
+    pub async fn save_paths(&self, id: &str) -> Result<SavePathReport>;
+    pub fn steam_status(&self) -> SteamStatus;
+    pub async fn steam_add_shortcuts(&self, ids: &[String], launcher: SteamLauncher) -> Result<Vec<SteamShortcutResult>>;
+    pub async fn steam_remove_shortcuts(&self, ids: &[String]) -> Result<usize>;
+}
+pub struct SavePathReport { pub game_id: String, pub source: SavePathSource,
+    pub platform: Platform, pub templates: Vec<String>, pub roots: Vec<PathBuf> }
+pub struct SteamStatus { pub steam_root: Option<PathBuf>, pub users: Vec<String>, pub running: bool }
+pub enum SteamLauncher { Desktop { exe: PathBuf }, Cli { exe: PathBuf } }
+   // Desktop => target "<exe>" with launch options `--play <id>`;
+   // Cli => "<exe>" with `play <id> --yes`
+pub struct SteamShortcutResult { pub game_id: String, pub app_id: u32, pub user: String,
+    pub art_written: Vec<String> }
+```
+`SyncUi::on_status` is also called with `"Running"` right after the game process starts.
+Steam shortcuts: find Steam root (`~/.steam/steam`, `~/.local/share/Steam`,
+`~/.var/app/com.valvesoftware.Steam/.local/share/Steam`, Windows registry-free default
+`C:\Program Files (x86)\Steam`), each `userdata/<id>/config/shortcuts.vdf` (binary VDF —
+read, upsert entries tagged `plume:<game_id>` in the `tags` map, write atomically with a
+`.bak`), app id = CRC32(exe + appname) | 0x80000000 (the Steam convention), grid art copied to
+`userdata/<id>/config/grid/` as `<appid>p.jpg` (cover), `<appid>_hero.jpg`, `<appid>_logo.png`,
+`<appid>.jpg` (header). Warn that Steam must be restarted.
+
+### 4.5 Controller / SteamOS mode (desktop)
+* "Big Picture" UI mode in the desktop app: auto when `SteamDeck=1`, `SteamOS=1`,
+  `XDG_CURRENT_DESKTOP=gamescope` or `--big-picture`; toggle in settings and with F11/Select.
+  Fullscreen, 1280×800-first layout, large focusable tiles, hero art background.
+* Gamepad API navigation: D-pad/left stick move focus, A = activate, B = back/cancel,
+  X = game options, Y = search, LB/RB = switch tabs, Start = menu. Button hint bar. All
+  dialogs (conflict/offline) fully controller-operable.
+* `plume-desktop --play <id>`: opens directly into a compact controller-friendly "launching"
+  screen (art + status), performs sync with dialogs, runs the game, does post-exit sync,
+  then exits — this is what Steam shortcuts launch.
+* Tauri command `steam_status`, `steam_add_shortcuts(ids)` (uses the desktop exe path),
+  `steam_remove_shortcuts(ids)`, `art(id, kind)` data URL, `metadata_search`,
+  `metadata_match`, `metadata_refresh`, `save_paths`, `get_launch_args`.
