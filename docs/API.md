@@ -36,6 +36,7 @@ Non-2xx responses carry an `ApiError` body:
 | `bad_request` | 400 | Invalid body, bundle, slug, header or parameter |
 | `revision_mismatch` | 400 | `x-plume-revision` differs from the revision the server computed |
 | `conflict` | 409 | Save upload parent is not the current head |
+| `not_ready` | 409 | The game comes from an archive/installer that is not unpacked yet (`pending`, `unpacking`, `failed`, `unsupported`); returned by `manifest` and `files`. `message` has the status and reason |
 | `payload_too_large` | 413 | Save content exceeds `max_save_bytes` |
 | `internal` | 500 | Unexpected server error |
 
@@ -51,6 +52,9 @@ Non-2xx responses carry an `ApiError` body:
 | GET | `/games/{id}/cover` | image (alias of `art/cover`), or 404 |
 | GET | `/games/{id}/art/{kind}` | image for `cover`, `hero`, `logo` or `header`, or 404 |
 | POST | `/games/{id}/save-paths/detected` | 204 (client-detected save templates) |
+| GET | `/games/{id}/launch/candidates` | `LaunchCandidate[]`, best first |
+| POST | `/games/{id}/launch` | `GameInfo` (pin a launch executable) |
+| DELETE | `/games/{id}/launch/{platform}` | `GameInfo` (remove the pin) |
 | GET | `/metadata/search?q=` | `MetadataCandidate[]` |
 | POST | `/games/{id}/metadata/match` | `GameInfo` (pin a metadata match) |
 | POST | `/games/{id}/metadata/refresh` | `GameInfo` (refetch metadata and art) |
@@ -58,6 +62,11 @@ Non-2xx responses carry an `ApiError` body:
 | GET | `/games/{id}/saves/latest` | `SaveRevision`, or 404 `no_saves` |
 | GET | `/games/{id}/saves/{rev}` | bundle, `application/zstd` |
 | PUT | `/games/{id}/saves` | `SaveUploadResponse` (200 or 201) |
+| GET | `/discover` | `DiscoverHome` (store front page) |
+| GET | `/discover/browse` | `BrowsePage` |
+| GET | `/discover/categories` | `DiscoverCategory[]` |
+| GET | `/discover/items/{key}` | `DiscoverDetail` |
+| POST | `/discover/items/{key}/wishlist` | `WishlistItem` (201 new, 200 existing) |
 | GET | `/wishlist` | `WishlistItem[]` |
 | POST | `/wishlist` | 201 `WishlistItem` |
 | PATCH | `/wishlist/{id}` | `WishlistItem` |
@@ -76,7 +85,7 @@ curl $PLUME/api/v1/info
 `GameInfo`: `id`, `title`, `version`, `total_size`, `file_count`, `manifest_hash`, `has_cover`
 (same as `art.cover`), `platforms` (`windows`/`linux`/`macos`, those with a launch target), `meta`
 (parsed `plume.toml`, with empty fields filled from `metadata`), `latest_save` (a `SaveRevision` or
-null), `art`, `metadata`, `save_paths`, `updated_at` (Unix seconds).
+null), `art`, `metadata`, `save_paths`, `launch_sources`, `source`, `updated_at` (Unix seconds).
 
 - `art`: `{cover, hero, logo, header: bool, screenshots: string[]}`. The booleans say which
   images can be fetched from `/games/{id}/art/{kind}`; `screenshots` are remote URLs (not proxied).
@@ -88,12 +97,24 @@ null), `art`, `metadata`, `save_paths`, `updated_at` (Unix seconds).
   platform (priority `plume.toml` > Ludusavi > client-detected; see
   [SAVE_SYNC.md](SAVE_SYNC.md#finding-save-locations-automatic)). `source` is that of the first
   platform with templates; `ludusavi_name` is set when any platform came from Ludusavi.
+- `launch_sources`: `{windows, linux, macos}`, each one of `manifest` (`plume.toml`), `pinned`,
+  `gog`, `ludusavi`, `detected` (heuristics) or `none`. Says where the matching entry of
+  `meta.launch` came from. `meta.launch` itself is already filled with the effective target per
+  platform, so clients launch with no configuration. See
+  [SELF_HOSTING.md](SELF_HOSTING.md#launch-detection).
+- `source`: how the game arrived: `{kind: "directory"|"archive"|"installer", files[], status:
+  "ready"|"pending"|"unpacking"|"failed"|"unsupported", message}`. `files` are the archive or
+  installer files relative to the library root (empty for plain folders). Only `ready` games can
+  be installed; `manifest` and `files` answer `409 not_ready` otherwise.
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/games/hello-plume
 ```
 
 ### Manifest and files
+
+For games that are still being unpacked (or failed/unsupported) both routes return `409`
+`not_ready`.
 
 The manifest lists every file (`path`, `size`, `sha256`) plus the manifest hash. Files can only be
 fetched if their path is in the manifest.
@@ -116,6 +137,32 @@ served in preference to downloaded art. Responses carry `Cache-Control: public, 
 curl -H "Authorization: Bearer $TOKEN" -o cover.png $PLUME/api/v1/games/celeste/art/cover
 curl -H "Authorization: Bearer $TOKEN" -o hero.jpg  "$PLUME/api/v1/games/celeste/art/hero"
 curl -H "Authorization: Bearer $TOKEN" -o cover.png $PLUME/api/v1/games/celeste/cover   # alias
+```
+
+### Launch targets
+
+Detection is automatic (`plume.toml` > pinned > GOG > Ludusavi > heuristics). `LaunchCandidate`:
+`platform`, `exe` (relative to the game root), `args`, `working_dir`, `source` (`gog`, `ludusavi`
+or `detected`), `score` (higher is better) and `reason`.
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/games/hollow-knight/launch/candidates
+# (illustrative values)
+# [{"platform":"windows","exe":"Hollow Knight.exe","args":[],"working_dir":null,
+#   "source":"detected","score":300.0,"reason":"Windows executable, matches title, Unity layout, PE executable"}, ...]
+```
+
+Pin an executable for one platform (`LaunchPin`: `platform`, `exe`, optional `args`, optional
+`working_dir`). `exe` must be a file of the game's manifest (and `working_dir` a valid relative
+path), at most 64 args of at most 4096 bytes each, otherwise 400 `bad_request`. Returns the updated
+`GameInfo` (`launch_sources.<platform>` is `pinned`). Pins survive rescans and are overridden only
+by `plume.toml`. Unpin with `DELETE` (platform: `windows`, `linux` or `macos`).
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+     -d '{"platform":"windows","exe":"Bin/Game64.exe","args":["-windowed"]}' \
+     $PLUME/api/v1/games/hollow-knight/launch
+curl -X DELETE -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/games/hollow-knight/launch/windows
 ```
 
 ### Metadata and art
@@ -222,10 +269,76 @@ uploads; `curl` is for debugging.
    `{"status":"restored"}`. Otherwise the blob and row are stored: 201 `{"status":"created"}`.
    Revisions beyond `save_retention` are pruned (never the head). `save.uploaded` webhook fires.
 
+### Discover
+
+Store-like browsing of games you do not own, from the GOG catalogue and the Steam store, cached by
+the server (see [SELF_HOSTING.md](SELF_HOSTING.md#discover)). All routes return 400 `bad_request`
+("discover is disabled") when `[discover] enabled = false`, and 502-style failures surface as
+`internal` ("Discover providers unavailable") only if every provider fails and nothing is cached.
+
+An item's `key` is `gog:<id>` or `steam:<id>` (URL-safe). `DiscoverItem`: `key`, `title`,
+`cover_url` (portrait), `header_url` (landscape), `hero_url`, `release_date`, `release_year`,
+`coming_soon`, `genres`, `price` (`{final_formatted, base_formatted, discount_percent, currency,
+is_free}`), `rating` (0-100), `drm_free`, `platforms`, `stores` (`[{store, url}]`), `igdb_id`,
+`steam_appid`, `gog_id`, and two per-request annotations: `owned_game_id` (library game you
+already have) and `wishlist_id`.
+
+`GET /discover` returns `{sections, categories, providers, generated_at}`. Each section has `id`,
+`title`, `layout` (`hero`, `shelf`, `capsules`), `items` and an optional `browse` query for "See
+all". Section ids: `spotlight`, `trending`, `new`, `deals`, `upcoming`, `top_sellers`,
+`genre_rpg`, `genre_strategy`, `tag_indie`, `genre_adventure` (empty ones are omitted).
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover
+curl -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/categories
+# (illustrative)
+# [{"id":"genre:rpg","name":"Role-playing","kind":"genre"},
+#  {"id":"tag:indie","name":"Indie","kind":"tag"},
+#  {"id":"feature:single-player","name":"Single player","kind":"feature"}, ...]
+```
+
+`GET /discover/browse` takes query parameters (all optional; unknown values give 400):
+
+| Parameter | Meaning |
+| --- | --- |
+| `category` | a `DiscoverCategory.id`: `genre:<slug>`, `tag:<slug>` or `feature:<slug>` (a bare slug means `genre:`) |
+| `sort` | `trending` (default), `new`, `upcoming`, `rating`, `discount`, `price`, `title` |
+| `q` | search text (max 100 chars); page 1 of an uncategorised search also merges Steam results |
+| `page` | 1-based |
+| `drm_free_only` | `true` = GOG-sold DRM-free games only |
+| `on_sale` | `true` = discounted only |
+
+It returns `{items, page, total_pages, total_results}`.
+
+```sh
+curl -G -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/browse \
+     --data-urlencode "category=genre:rpg" -d sort=rating -d on_sale=true -d page=1
+curl -G -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/browse --data-urlencode "q=hollow knight"
+```
+
+`GET /discover/items/{key}` returns a `DiscoverDetail`: `item`, `description` (plain text),
+`developers`, `publishers`, `tags`, `features`, `screenshots`, `videos` and `similar`. 404
+`not_found` for an unknown key or a disabled provider.
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/items/gog:1207658924
+```
+
+`POST /discover/items/{key}/wishlist` adds the item to the wishlist in one call, copying its title,
+ids, `cover_url` and `store_url`. It is idempotent: an existing item (matched by GOG id, Steam
+appid, IGDB id or title) is returned with 200, a new one with 201 and a `wishlist.added` webhook.
+If you already own the game the new item is immediately `available` with its `game_id`.
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/items/steam:504230/wishlist
+```
+
 ### Wishlist
 
-`WishlistItem`: `id`, `title`, `igdb_id`, `steam_appid`, `platform`, `status`
-(`wanted` | `downloading` | `available`), `game_id`, `notes`, `created_at`, `updated_at`.
+`WishlistItem`: `id`, `title`, `igdb_id`, `steam_appid`, `gog_id`, `platform`, `status`
+(`wanted` | `downloading` | `available`), `game_id`, `notes`, `cover_url` (remote portrait image),
+`store_url`, `created_at`, `updated_at`. `gog_id`, `cover_url` and `store_url` are set when an item
+is added from Discover.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
@@ -238,7 +351,8 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "content-type: application/js
 curl -X DELETE -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/wishlist/1
 ```
 
-`POST` accepts `title` (required), `igdb_id`, `steam_appid`, `platform`, `notes`. `PATCH` accepts
+`POST` accepts `title` (required), `igdb_id`, `steam_appid`, `gog_id`, `platform`, `notes`,
+`cover_url`, `store_url`. `PATCH` accepts
 `title`, `status`, `game_id`, `notes`. Events: `wishlist.added`, `wishlist.updated`,
 `wishlist.removed`.
 
@@ -254,7 +368,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/library/scan
 
 `errors` holds per-game problems (`slug: message`), e.g. an invalid `plume.toml`. Wishlist items in
 `wanted`/`downloading` become `available` (with `game_id`) when a game matches by `igdb_id`,
-`steam_appid`, slug or normalised title (lowercase alphanumerics only).
+`steam_appid`, `gog_id` (including ids learned from `goggame-*.info`), slug or normalised title (lowercase alphanumerics only).
 
 ## Webhooks
 

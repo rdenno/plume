@@ -25,11 +25,19 @@ file, built-in defaults.
 | `[ludusavi] enabled` | `--ludusavi <bool>` | `PLUME_LUDUSAVI` | `true` | Download and refresh the Ludusavi save-path manifest |
 | `[ludusavi] url` | n/a | n/a | upstream `manifest.yaml` on GitHub | Manifest URL (mirrors) |
 | `[ludusavi] refresh_hours` | n/a | n/a | `168` | Hours between conditional refreshes; `0` = only at startup |
+| `[discover] enabled` | `--discover <bool>` | `PLUME_DISCOVER` | `true` | Store browsing (GOG / Steam) for the Discover page |
+| `[discover] country` / `currency` / `locale` | n/a | n/a | `US` / `USD` / `en-US` | Store region, prices and language |
+| `[discover] gog` / `steam` | n/a | n/a | `true` / `true` | Enable each catalogue provider |
+| `[unpack] enabled` | n/a | n/a | `true` | Unpack archives and installers found in the library |
+| `[unpack] dir` | n/a | n/a | `<data_dir>/unpacked` | Where unpacked games are stored |
+| `[unpack] delete_source_after` | n/a | n/a | `false` | Delete the archive/installer files after a successful unpack |
+| `[unpack] max_unpack_bytes` | n/a | n/a | `549755813888` (512 GiB) | Cap on the extracted size of one game (alias `max_bytes`) |
+| `[unpack] innoextract` / `sevenzip` / `unrar` | n/a | n/a | `innoextract` / `7z` / `unrar` | External tools: name on `PATH` or absolute path |
 
 A commented example is in [`examples/server/plume-server.toml`](../examples/server/plume-server.toml).
-Generate a token with `openssl rand -hex 24`. The `[metadata]` and `[ludusavi]` tables also accept
-undocumented endpoint overrides (`igdb_base_url`, `twitch_token_url`, ...) meant for tests and
-mirrors.
+Generate a token with `openssl rand -hex 24`. The `[metadata]`, `[ludusavi]` and `[discover]`
+tables also accept undocumented endpoint overrides (`igdb_base_url`, `twitch_token_url`,
+`gog_catalog_base_url`, ...) meant for tests and mirrors.
 
 ## Metadata and save paths
 
@@ -118,6 +126,160 @@ How it behaves:
   metadata routes then answer `400`. `plume.toml` data and local art keep working.
 - `metadata.updated` webhooks fire after each successful fetch.
 
+## Archives and installers
+
+You do not have to unpack anything by hand. The server turns these into games (details of how
+this fits the whole workflow: [LIBRARY.md](LIBRARY.md)):
+
+| Dropped into the library | Slug |
+| --- | --- |
+| a loose file `<Name>.<ext>` in the library root | slugified file name |
+| a folder that contains only archives/installers (plus optional `plume.toml`, `.plume/`, `.txt`/`.nfo`/images) | the folder name (must be a valid slug) |
+| multi-part GOG installer: `setup_x.exe` + `setup_x-1.bin`, `-2.bin`... | one game |
+
+Slug derivation strips the extension, bracketed groups (`(64bit)`, `(GOG)`, `[x]`), version
+numbers (`v1.4`, `1.5.78.11833`, `build 123`), platform/noise words (`setup`, `gog`, `win`, `linux`,
+`64bit`, `installer`, ...) and trailing build numbers. Examples:
+
+- `setup_hollow_knight_1.5.78.11833_(64bit)_(51298).exe` -> `hollow-knight`
+- `Celeste v1.4.zip` -> `celeste`
+- `stardew_valley_1_6_9_24310_70161.sh` -> `stardew-valley`
+
+A file whose slug cannot be derived is skipped with a warning; if a plain game folder with the same
+slug exists it wins and the file is ignored (warning in `errors` of the scan report).
+
+Formats: `.zip`, `.7z`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`, `.tar.zst`, `.tar.bz2` are unpacked
+in-process. These need an external tool on the server:
+
+| Input | Tool | Notes |
+| --- | --- | --- |
+| GOG / Inno Setup `.exe` (`setup_*.exe`, or an exe that contains the Inno marker) | `innoextract` | GOG `app/` becomes the game root; `__redist`, `tmp`, `commonappdata` are dropped |
+| other `.exe` installers (NSIS) | `7z` | |
+| `.rar` | `unrar`, else `7z` | |
+| GOG Linux `.sh` (MojoSetup) | none | built in; `data/noarch/` becomes the root |
+| `.dmg`, `.pkg` | n/a | always `unsupported` |
+
+The **Docker image already includes `innoextract` and `p7zip-full` (`7z`)**; it does not ship
+`unrar` (RAR archives still work through `7z`). On a bare-metal install, install the tools you need
+(`apt install innoextract p7zip-full`); override locations with `[unpack] innoextract`, `sevenzip`,
+`unrar`. A bare `game.exe` is a game, not an installer: loose `.exe` files only count when their
+name contains `setup`/`install` or they have `-N.bin` parts.
+
+Where things go: files are unpacked to `<data_dir>/unpacked/<slug>/` (or `[unpack] dir`) via a
+staging directory and an atomic rename; an archive that wraps everything in one top-level folder
+is unwrapped. Unpacking runs on a single background worker, one game at a time. **Disk use:**
+you keep the original archive and the unpacked copy, so budget for both, unless you set
+`delete_source_after = true` (the originals are deleted after a successful unpack; this needs a
+writable library, so drop `:ro` from the Docker volume).
+
+Status (`GameInfo.source.status`, shown by `plume games` and the apps):
+
+| Status | Meaning |
+| --- | --- |
+| `pending` | queued |
+| `unpacking` | being extracted |
+| `failed` | extraction error (`source.message`); retried after a server restart or when the files change |
+| `unsupported` | format recognised but the tool is missing (message says which) |
+| `ready` | installable |
+
+Manifest and file routes answer `409 not_ready` for games that are not `ready`, and `plume install`
+refuses them. Interrupted jobs and `failed`/`unsupported` ones are retried at startup (so installing
+a missing tool and restarting fixes them).
+
+Re-unpacking: the server fingerprints names, sizes and mtimes of the source files; if they change
+the game is unpacked again, and the old tree is kept until the new one is ready. Removing the
+source removes the unpacked game (unless it was deleted by `delete_source_after`).
+
+Safety: entry paths must be relative with no `..` (zip-slip guard), symlinks and hard links are
+skipped, and the total extracted size is capped by `max_unpack_bytes`. External tools get the same
+checks on their output.
+
+Metadata overlay: an unpacked game's `plume.toml` and `.plume/` art live next to the source, in
+`<library>/<slug>/` (a folder holding nothing but those files is treated as the overlay for the
+same-named loose archive or installer). The scanner reads them from there and falls back to a
+`plume.toml` inside the unpacked tree. They never become part of the download.
+
+```toml
+[unpack]
+enabled = true
+# dir = "/data/unpacked"
+delete_source_after = false
+# max_unpack_bytes = 549755813888
+# innoextract = "innoextract"   # sevenzip = "7z", unrar = "unrar"
+```
+
+## Launch detection
+
+You do not have to write `[launch.*]`. For every platform the server picks the executable in this
+order, and reports the origin in `GameInfo.launch_sources` (`manifest`, `pinned`, `gog`, `ludusavi`,
+`detected`, `none`):
+
+1. `plume.toml` `[launch.<platform>]`
+2. an executable **pinned** by a user (desktop *Choose executable...*, `plume launch`, or
+   `POST /games/{id}/launch`); survives rescans
+3. **GOG layout**: the primary (or other `game`-category) play task of `goggame-<id>.info`
+   (Windows), or `start.sh` in the root (Linux)
+4. **Ludusavi** `launch` entries of the matched game whose path exists in the build (64-bit and
+   matching OS preferred)
+5. **Heuristics** over every candidate file
+
+Heuristic scoring (additive; the best candidate per platform wins, the rest are listed as
+candidates): base 100; `.exe` files need PE magic, Linux candidates are ELF files, `*.x86_64`,
+`*.x86` or executable `*.sh`, macOS `*.app/Contents/MacOS/*`. Skipped: files under `redist`,
+`_CommonRedist`, `DirectX`, `support`, `tools`, `installers`, ... Penalised: installers, uninstallers,
+redistributables and crash handlers (-300), `*report*` (-200), `*server*`/`*editor*`/`*benchmark*`
+(-80), `*config*`/`*settings*` (-60), `*launcher*` (-30; some games need it). Rewarded: file name
+equal to the title or slug (+120), containing it (+70) or resembling it (+40); shallow depth
+(-8 per level, max -40); Unity layout `X.exe` + `X_Data/` (+60); Unreal root stub next to
+`*/Binaries/*/*-Shipping.exe` (+80, the shipping exe itself +20); size (+4 per doubling over
+1 MiB, max +20); 64-bit markers (+15) over 32-bit (-15). Candidates scoring 0 or less are dropped.
+GOG primary tasks score 1000, other GOG tasks 400, Ludusavi entries 800 (+20 for 64-bit).
+
+Inspect or override from the CLI: `plume launch <id>` lists candidates with scores and reasons.
+
+While reading the build the detector also learns the GOG product id (`goggame-<id>.info`) and
+Steam appid (`steam_appid.txt`). These feed metadata matching (`steam_appid` is filled into the
+game when empty), Ludusavi save paths, wishlist fulfilment (by `gog_id`) and the "owned" marks
+in Discover.
+
+## Discover
+
+Discover is a store-like page of games you do **not** own, built from keyless public endpoints:
+the GOG catalogue (`catalog.gog.com`, `api.gog.com`) and the Steam store
+(`store.steampowered.com` and its CDN). Home sections (empty ones are skipped): `spotlight`,
+`trending` (DRM-free), `new`, `deals`, `upcoming`, `top_sellers` (Steam) and genre shelves
+(`genre_rpg`, `genre_strategy`, `tag_indie`, `genre_adventure`). Items from both stores are
+merged by normalised title; GOG data wins and marks them DRM-free. Each item is annotated per
+request as owned (`owned_game_id`) or wishlisted (`wishlist_id`), and can be added to the
+wishlist in one click. Item keys are `gog:<id>` or `steam:<id>`.
+
+**Privacy:** all catalogue and store-page requests are made by your server; clients only talk to
+your server for them. No account, credential or personal data is sent, just catalogue queries
+(plus the region parameters below). One caveat: Discover items carry remote image URLs
+(`cover_url`, `header_url`, screenshots) and the desktop app loads those images directly from the
+stores' CDNs, so those image requests come from the device. IGDB is not used by Discover.
+
+**Caching:** responses are cached in memory and in SQLite (`discover_cache`) with these TTLs:
+home 1 h, browse 30 min, details 24 h, categories 24 h; pages built while a provider failed are
+cached for 5 min. Stale entries (up to 7 days past expiry) are served immediately and refreshed
+in the background; a failing provider is not retried for 60 s, and one provider failing does not
+fail the page.
+
+```toml
+[discover]
+enabled = true
+country = "US"       # store region
+currency = "USD"
+locale = "en-US"
+gog = true           # either provider can be switched off
+steam = true
+```
+
+**Disable:** `[discover] enabled = false`, `PLUME_DISCOVER=false` or `--discover false`. The
+`/discover*` routes then answer `400 bad_request` ("discover is disabled"). Setting only `gog = false` / `steam = false` disables one provider. The server
+needs outbound HTTPS to `catalog.gog.com`, `api.gog.com` and `store.steampowered.com` when enabled (the apps also fetch
+images from the stores' CDNs). API: [API.md](API.md#discover).
+
 ## Library layout
 
 ```text
@@ -135,7 +297,9 @@ How it behaves:
   most 128 characters. Other directories are skipped with a warning.
 - Everything except `plume.toml` and `.plume/` is part of the game and is served to clients.
 - Without `plume.toml` the title is derived from the slug (`hollow-knight` -> `Hollow Knight`) and
-  the game has no launch targets, so it can be installed but not launched.
+  the launch target is detected automatically ([Launch detection](#launch-detection)).
+- Loose archives, installers and installer-only folders become games too
+  ([Archives and installers](#archives-and-installers)).
 - Scans are incremental. Add or change a game, then wait for the next scan or call
   `POST /api/v1/library/scan` / `plume scan`.
 
@@ -244,7 +408,9 @@ export PLUME_TOKENS=$(openssl rand -hex 24)
 docker compose up -d --build
 ```
 
-The compose file mounts `./games` at `/games` (read-only is fine) and `./data` at `/data`.
+The compose file mounts `./games` at `/games` (read-only is fine, unless you enable
+`[unpack] delete_source_after`) and `./data` at `/data`. Unpacked games are stored in `/data/unpacked`, so size that
+volume for them. The image includes `innoextract` and `p7zip-full`.
 The container runs as an unprivileged user (uid 10001); make `./data` writable by it:
 `sudo chown -R 10001 data`.
 
@@ -255,7 +421,9 @@ Everything stateful is in `data_dir`:
 - `plume.db`: SQLite (revision history, heads, wishlist, metadata, detected save paths). Do not copy it while the server is
   writing; use `sqlite3 data/plume.db ".backup 'plume-backup.db'"`, or stop the server.
 - `saves/`: immutable `tar.zst` blobs; safe to copy at any time (e.g. `rsync`, restic, borg).
-- `art/` (downloaded artwork) and `ludusavi/` (manifest cache) are re-creatable and need no backup.
+- `art/` (downloaded artwork), `ludusavi/` (manifest cache) and `unpacked/` (re-created from the
+  original archives/installers, unless you delete them with `delete_source_after`) need no backup
+  as long as the sources are kept.
 
 Back up the pair together. The game library is just your files; back it up like any media
 collection. Each client also keeps `save-backups/` (see [SAVE_SYNC.md](SAVE_SYNC.md)).

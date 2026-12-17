@@ -49,3 +49,26 @@ save_retention = 50
 # enabled = true             # false: no download (a cached <data_dir>/ludusavi/manifest.yaml is still used)
 # refresh_hours = 168        # conditional (ETag) refresh interval; 0 = only at startup
 # url = "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/master/data/manifest.yaml"
+
+# Archives and installers dropped into the library (loose .zip/.7z/.tar.*/.rar files, GOG
+# setup_*.exe + .bin parts, GOG Linux .sh, or a folder holding only such files) are unpacked by
+# a background worker into <data_dir>/unpacked/<slug>. Needs `innoextract` (GOG / Inno Setup .exe),
+# `7z` (NSIS .exe, .rar fallback) and optionally `unrar`; the Docker image has innoextract and 7z.
+# [unpack]
+# enabled = true
+# dir = "./data/unpacked"            # default: <data_dir>/unpacked
+# delete_source_after = false        # true: delete the archive/installer after a successful unpack
+# max_unpack_bytes = 549755813888    # cap per game (512 GiB)
+# innoextract = "innoextract"        # program name on PATH or an absolute path
+# sevenzip = "7z"
+# unrar = "unrar"
+
+# Discover page: browse games you do not own (GOG catalogue + Steam store, keyless). Only the
+# server contacts these services; responses are cached. Env var: PLUME_DISCOVER, flag --discover.
+# [discover]
+# enabled = true
+# country = "US"
+# currency = "USD"
+# locale = "en-US"
+# gog = true
+# steam = true

@@ -18,13 +18,14 @@ All calls need `Authorization: Bearer <token>` (see [API.md](API.md)).
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/v1/wishlist` | List items |
-| POST | `/api/v1/wishlist` | Add `{title, igdb_id?, steam_appid?, platform?, notes?}` |
+| POST | `/api/v1/wishlist` | Add `{title, igdb_id?, steam_appid?, gog_id?, platform?, notes?, cover_url?, store_url?}` |
+| POST | `/api/v1/discover/items/{key}/wishlist` | Add a Discover item (`gog:<id>` / `steam:<id>`) with its ids, cover and store URL; idempotent |
 | PATCH | `/api/v1/wishlist/{id}` | Update `title`, `status`, `game_id`, `notes` |
 | DELETE | `/api/v1/wishlist/{id}` | Remove |
 | POST | `/api/v1/library/scan` | Rescan now; fulfils matching items |
 
 Status values: `wanted`, `downloading`, `available`. A scan sets matching `wanted`/`downloading`
-items to `available` and fills `game_id`. Matching order: `igdb_id`, `steam_appid`, slug, then the
+items to `available` and fills `game_id`. Matching order: `igdb_id`, `steam_appid`, `gog_id`, slug, then the
 normalised title (lowercase letters and digits only: `"Hollow Knight: Silksong"` matches
 `hollowknightsilksong`). To make matching reliable, put `igdb_id`/`steam_appid` in the game's
 `plume.toml` and send them when adding wishlist items.
@@ -46,7 +47,17 @@ Configure receivers in the server config ([SELF_HOSTING.md](SELF_HOSTING.md)). E
 
 Envelope, headers, signature verification and retry behaviour: [API.md](API.md#webhooks).
 
+Items added from the Discover page (`wishlist.added` fires for them too) carry `gog_id`,
+`cover_url` and `store_url`, so a downloader can tell which store product was meant. The `gog_id`
+of a library game is learned automatically from its `goggame-<id>.info` file, so a GOG build
+fulfils the wishlist item without any `plume.toml`.
+
 ## Post-processing script
+
+Since Plume now unpacks archives and installers and detects launch targets itself, the simplest
+post-processing step is to move the finished download into the library as is (a folder, a `.zip`,
+a GOG `setup_*.exe` + `.bin` parts, ...) and call `POST /library/scan`. The script below is still
+useful when you want an explicit `plume.toml`.
 
 Moves a finished download into the library, writes a minimal `plume.toml`, and asks Plume to
 rescan. Usage: `plume-import.sh <download-dir> "<Title>" <exe-relative-path> [igdb_id]`.

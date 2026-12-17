@@ -426,11 +426,7 @@ async fn fulfil_wishlist(pool: &SqlitePool) -> anyhow::Result<Vec<WishlistItem>>
         let norm = normalize_title(&row.title);
         let hit = games.iter().find(|g| {
             (row.gog_id.is_some()
-                && row.gog_id.map(|v| v as u64)
-                    == learned_gog
-                        .get(&g.id)
-                        .copied()
-                        .or_else(|| crate::discover::annotate::game_gog_id(&g.id)))
+                && row.gog_id.map(|v| v as u64) == learned_gog.get(&g.id).copied())
                 || (row.igdb_id.is_some() && row.igdb_id == g.igdb_id)
                 || (row.steam_appid.is_some() && row.steam_appid == g.steam_appid)
                 || (!norm.is_empty()

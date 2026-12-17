@@ -10,15 +10,6 @@ use sqlx::SqlitePool;
 use super::loose_key;
 use crate::db;
 
-/// GOG product id of a library game.
-///
-/// Hook for launch detection (GOG `goggame-<id>.info` files): once the game's GOG id is
-/// stored, return it here and both Discover ownership matching and wishlist fulfilment pick
-/// it up.
-pub fn game_gog_id(_game_id: &str) -> Option<u64> {
-    None
-}
-
 #[derive(Default)]
 pub struct Annotator {
     owned_gog: HashMap<u64, String>,
@@ -66,7 +57,7 @@ impl Annotator {
                 steam = steam.or(md.steam_appid.map(|v| v as i64));
             }
             steam = steam.or(learned_steam);
-            if let Some(id) = learned_gog.map(|v| v as u64).or_else(|| game_gog_id(&g.id)) {
+            if let Some(id) = learned_gog.map(|v| v as u64) {
                 a.owned_gog.entry(id).or_insert_with(|| g.id.clone());
             }
             if let Some(id) = steam {

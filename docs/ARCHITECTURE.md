@@ -59,6 +59,32 @@ name (lowercase ASCII letters, digits, `-`, `_`, `.`). Optional `plume.toml` and
   hashes, and removes files no longer in the manifest.
 - Install state (`state.json`) records the manifest hash, so the UI can show "update available".
 
+### Archives and installers
+
+`unpack/` lets the library contain loose archives (`.zip`, `.7z`, `.tar.*`, `.rar`) and installers
+(GOG/Inno `setup_*.exe` with `.bin` parts, NSIS, GOG Linux `.sh`) as well as plain folders. Each
+scan calls `unpack::plan` to find sources and derive slugs (`unpack/slug.rs`), reconciles them with
+the `unpack_jobs` table (a fingerprint of names, sizes and mtimes triggers a re-unpack), and a
+single background worker extracts one game at a time into `<data_dir>/unpacked/<slug>/` through a
+staging directory and an atomic rename. In-process extractors handle zip, 7z, tar variants and the
+MojoSetup zip embedded in GOG `.sh` files; `innoextract`, `7z` and `unrar` are external tools. All
+extractors reject `..`/absolute paths, skip links and honour `max_unpack_bytes`. The scanner then
+treats the unpacked directory as the game root; `plume.toml` and `.plume/` are still read from
+`<library>/<slug>/`. Until `ready`, the game is listed with `GameInfo.source.status` and
+manifest/file routes return `409 not_ready`. User guide: [LIBRARY.md](LIBRARY.md); operation:
+[SELF_HOSTING.md](SELF_HOSTING.md#archives-and-installers).
+
+### Launch detection
+
+`plume_core::launch_detect` is a pure function over a game's file list (plus `goggame-*.info`,
+`steam_appid.txt` and a few magic bytes) that returns scored candidates per platform and any GOG
+id / Steam appid it found. The server (`launch.rs`) runs it after scans and Ludusavi reloads
+(feeding in Ludusavi `launch` entries), stores candidates and learned ids in `game_launch`, and
+user pins in `launch_pins`. `gameinfo.rs` resolves the effective `meta.launch` per platform as
+`plume.toml` > pin > detected and reports the origin in `launch_sources`. Routes:
+`launch/candidates`, `POST launch`, `DELETE launch/{platform}`. Scoring:
+[SELF_HOSTING.md](SELF_HOSTING.md#launch-detection).
+
 Client data layout (`dirs::data_dir()/plume/`): `games/<id>/` (installs), `prefixes/<id>/`
 (Wine prefixes), `save-backups/<id>/` (safety copies), `state.json`.
 
@@ -108,6 +134,18 @@ or a lone prefix match) unless the user pinned a match (`POST /games/{id}/metada
 rows and pins are in SQLite; images are stored in `<data_dir>/art/<game_id>/`. `GameInfo` is
 assembled in `gameinfo.rs`: `plume.toml` values win, empty fields are filled from metadata, and a
 local `.plume/<kind>.*` file beats downloaded art. Operation: [SELF_HOSTING.md](SELF_HOSTING.md#metadata-and-art).
+
+## Discover
+
+`discover/` (`gog.rs`, `steam.rs`, `mod.rs`) builds a store front for games you do not own from the
+keyless GOG catalogue/API and Steam store endpoints. Results pass through a two-level cache
+(`cache.rs`: memory + the `discover_cache` SQLite table) with per-kind TTLs, stale-while-
+revalidate, single-flight fetches and a failure cooldown, so a provider outage degrades the page
+instead of breaking it. GOG and Steam items are merged by normalised title; `annotate.rs` adds
+`owned_game_id` / `wishlist_id` per request from the library (including GOG/Steam ids learned by
+launch detection) and the wishlist. `POST /discover/items/{key}/wishlist` turns an item into a
+wishlist row. Only the server talks to the stores' APIs. Config `[discover]`; routes in
+[API.md](API.md#discover).
 
 ## Controller and SteamOS mode
 
@@ -180,7 +218,8 @@ post-exit upload fails, the game is marked `pending_upload` and handled at the n
 `/api/v1/wishlist` stores desired games (`wanted`, `downloading`, `available`) with `igdb_id`,
 `steam_appid`, `platform`, `notes`. Webhooks (`wishlist.*`, `library.*`, `save.uploaded`, `metadata.updated`) are POSTed
 as JSON, optionally HMAC-SHA256 signed. A scan flips `wanted`/`downloading` items to `available`
-when a new game matches by `igdb_id`, `steam_appid`, slug or normalised title. See
+when a new game matches by `igdb_id`, `steam_appid`, `gog_id`, slug or normalised title. Items can
+also be created from Discover (with `gog_id`, `cover_url`, `store_url`). See
 [INTEGRATIONS.md](INTEGRATIONS.md).
 
 ## Security
@@ -204,4 +243,5 @@ validated against the manifest, so traversal is not possible.
 | `PATCH /wishlist/{id}` not listed | Implemented | Downloaders update status (`downloading`). |
 | Optional IGDB/PCGamingWiki scrape | Server-side IGDB (optional) and keyless Steam store metadata and art, with local `.plume/` overrides; PCGamingWiki not implemented | Zero-config library polish; see [Metadata and art](#metadata-and-art). |
 | Save paths from `plume.toml` or a client-side Ludusavi file | Server-owned Ludusavi index plus client detection; `plume.toml` `[saves]` is an override | No manual work per game or per device. |
+| Games are folders in the library | Folders, loose archives and installers; launch targets detected without `plume.toml` | The library should work with whatever you downloaded; see [LIBRARY.md](LIBRARY.md). |
 | S3/Backblaze mirroring | Not implemented | Back up `data_dir` instead ([SELF_HOSTING.md](SELF_HOSTING.md#backups)). |

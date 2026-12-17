@@ -8,8 +8,21 @@ Plume is a small server you run at home and a launcher (CLI and Tauri desktop ap
 your devices. The server hosts your DRM-free game builds. The launcher installs them, runs them
 (through Wine/Proton on Linux when needed) and keeps your saves in sync between devices.
 
+**New to Plume? Read [How the library works](docs/LIBRARY.md):** put your DRM-free games (folders,
+zips, GOG installers) on your server and install them on any device as easily as on Steam.
+
 ## Features
 
+- **Drop in anything, no config.** Plain folders, loose archives (`.zip`, `.7z`, `.tar.*`, `.rar`),
+  GOG installers (`setup_*.exe` + `.bin`, Linux `.sh`) and installer-only folders all become
+  games; the server unpacks them in the background. See
+  [docs/LIBRARY.md](docs/LIBRARY.md).
+- **Automatic launch detection.** No `plume.toml` needed: the server finds the executable from
+  GOG metadata, Ludusavi launch entries or file heuristics. Wrong pick? Choose another
+  executable in the app or with `plume launch`.
+- **Discover.** A store-like page of games you do not own (trending, new, deals, categories,
+  search) from GOG and Steam, cached by your server, with one-click wishlisting. See
+  [Discover](#discover).
 - **Self-hosted distribution.** The server scans a folder of games, builds SHA-256 file
   manifests and serves files over HTTP with `Range` support. Clients download only missing or
   changed files and can resume interrupted downloads.
@@ -47,6 +60,8 @@ Non-goals: no indexer/torrent/Usenet support, no DRM, no manual snapshot UI.
 | Big Picture mode (controller / Steam Deck) | Desktop game detail with metadata and art |
 | ![Save conflict in Big Picture](apps/desktop/docs/screenshots/bigpicture-conflict.png) | ![Launch screen used by Steam shortcuts](apps/desktop/docs/screenshots/play-launching.png) |
 | Local vs. Cloud save conflict | `--play` launch screen from Steam |
+| ![Discover home](apps/desktop/docs/screenshots/discover-home.png) | ![Discover store page](apps/desktop/docs/screenshots/discover-item.png) |
+| Discover: games you do not own | Store page with one-click wishlist |
 
 ## Architecture
 
@@ -83,8 +98,9 @@ docker compose up -d --build
 curl http://localhost:7878/api/v1/info
 ```
 
-Put each game in `games/<slug>/` (lowercase letters, digits, `-`, `_`, `.`), optionally with a
-`plume.toml`. Try the demo games: `cp -r examples/library/* games/`, then
+Put each game in `games/<slug>/` (lowercase letters, digits, `-`, `_`, `.`), or just drop a
+`.zip`/`.7z` archive or a GOG installer into `games/` and let the server unpack it. A `plume.toml`
+is optional. Try the demo games: `cp -r examples/library/* games/`, then
 `curl -X POST -H "Authorization: Bearer $PLUME_TOKENS" http://localhost:7878/api/v1/library/scan`.
 
 ### Server with cargo
@@ -97,7 +113,9 @@ cargo run --release -p plume-server -- \
 Without any `--token` auth is disabled (the server logs a warning). See
 [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) for all options.
 
-Metadata/art (Steam store) and Ludusavi save paths work out of the box. For IGDB, create a free
+Metadata/art (Steam store), Ludusavi save paths, launch detection and Discover work out of the box.
+Unpacking GOG installers needs `innoextract` and RAR/NSIS needs `7z`/`unrar` on the server; the
+Docker image includes `innoextract` and `7z`. For IGDB, create a free
 Twitch application once at <https://dev.twitch.tv/console> and set `PLUME_IGDB_CLIENT_ID` and
 `PLUME_IGDB_CLIENT_SECRET` ([how](docs/SELF_HOSTING.md#metadata-and-art)).
 
@@ -128,8 +146,19 @@ plume meta refresh <id>
 plume steam status
 plume steam add <id>... | --all [--cli]
 plume steam remove <id>... | --all
+plume launch <id>                # current launch targets and scored candidates
+plume launch <id> --pin EXE [--platform P] [-- ARGS...]   # pin an executable (path in the game)
+plume launch <id> --unpin [--platform P]
+plume discover [--section ID]    # store front page (trending, new, deals, ...)
+plume discover browse [--category C] [--sort S] [--sale] [--drm-free] [--page N] [QUERY...]
+plume discover show <key> | want <key> | categories     # key: gog:ID or steam:ID
 plume wishlist [list] | wishlist add <title> [--igdb N] [--steam N] [--platform P] | wishlist rm <id>
 ```
+
+`--platform` is `windows`, `linux` or `macos` (default: this device). `--sort` is `trending`,
+`new`, `upcoming`, `rating`, `discount`, `price` or `title`; categories look like `genre:rpg`,
+`tag:indie`, `feature:...` (see `plume discover categories`). `plume games` shows the unpack status
+of games that are not ready yet.
 
 Global flags: `--config <file>` (env `PLUME_CLIENT_CONFIG`) and `-y/--yes` (non-interactive: launch
 when offline, abort on save conflicts). Config keys for `config set`: `server_url`, `token`,
@@ -138,6 +167,20 @@ when offline, abort on save conflicts). Config keys for `config set`: `server_ur
 Ludusavi manifest), `download_concurrency`. The config file lives in the platform config dir
 (`~/.config/plume/config.toml` on Linux); data (games, prefixes, `save-backups/`, `state.json`)
 in `~/.local/share/plume/`.
+
+### Discover
+
+The *Discover* page (desktop app, Big Picture mode and `plume discover`) shows games you do not
+own, like a store front: spotlight, trending DRM-free, new releases, deals, coming soon, Steam top
+sellers and genre shelves, plus categories, sorting and search. Items you already own or have
+wishlisted are marked, and one click adds a game to your wishlist (the same wishlist that
+[Questarr and other tools](docs/INTEGRATIONS.md) fulfil). Data comes from the keyless GOG catalogue
+and Steam store APIs.
+
+Privacy: only your server queries GOG and Steam, and it caches the answers; no account or
+credentials are involved. (The desktop app loads store cover images directly from the stores'
+CDNs.) Turn it off with `[discover] enabled = false`, `PLUME_DISCOVER=false` or
+`--discover false` ([details](docs/SELF_HOSTING.md#discover)).
 
 ### Desktop app
 
@@ -161,7 +204,7 @@ crates/plume-core     shared types: manifests, save bundles, sync decisions, plu
 crates/plume-server   axum + SQLite server (binary: plume-server)
 crates/plume-client   client library and `plume` CLI
 apps/desktop          Tauri v2 desktop app (web UI in apps/desktop/src)
-docs/                 architecture, API, self-hosting, save sync, integrations, SteamOS
+docs/                 library guide, architecture, API, self-hosting, save sync, integrations, SteamOS
 examples/             sample server config and demo library
 assets/               logo
 ```
@@ -185,12 +228,17 @@ Working prototype: server, client library, CLI and desktop app implement the ful
 
 Done:
 
+- Archive and installer unpacking (zip/7z/tar/rar, GOG and Inno Setup/NSIS installers, GOG Linux `.sh`)
+- Zero-config launch detection (GOG, Ludusavi, heuristics) with pinning
+- Discover store page (GOG + Steam) with one-click wishlist
 - Controller / SteamOS Big Picture mode, `--play` launch screen and Steam shortcuts with grid art
 - IGDB and Steam metadata and art, with match fixing
 - Automatic save detection: server-side Ludusavi matching plus client detection for unknown games
 
 Not yet done:
 
+- Discover: IGDB-backed sections, filters beyond category/sort/sale/DRM-free
+- `.dmg`/`.pkg` installers (marked `unsupported`)
 - PCGamingWiki metadata
 - Delta (rsync-style) updates; today updates are per-file
 - Per-user accounts (tokens are shared secrets)
