@@ -1,0 +1,32 @@
+# Example plume-server configuration. Run with:
+#   plume-server --config examples/server/plume-server.toml
+# Command-line flags and PLUME_* environment variables override these values.
+
+# Address to listen on.
+bind = "0.0.0.0:7878"
+
+# One directory per game: <library_dir>/<slug>/ (slug: [a-z0-9._-]).
+library_dir = "./examples/library"
+
+# plume.db and saves/<game_id>/<revision>.tar.zst live here.
+data_dir = "./data"
+
+# Accepted bearer tokens. Leave empty or omit to DISABLE authentication (not recommended).
+tokens = ["change-me"]
+
+# Seconds between periodic library rescans; 0 disables (use POST /api/v1/library/scan).
+scan_interval_secs = 300
+
+# Maximum uncompressed size of one save upload, in bytes (512 MiB).
+max_save_bytes = 536870912
+
+# Save revisions kept per game. The current head is never pruned.
+save_retention = 50
+
+# Webhooks (repeatable). Omit `events` or leave it empty to receive every event:
+# wishlist.added, wishlist.removed, wishlist.updated, library.game_added,
+# library.game_updated, library.game_removed, save.uploaded
+# [[webhooks]]
+# url = "http://questarr-bridge:8080/plume"
+# events = ["wishlist.added", "wishlist.removed"]
+# secret = "hmac-secret"        # optional; adds X-Plume-Signature: sha256=<hex>

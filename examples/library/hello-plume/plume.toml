@@ -1,0 +1,10 @@
+title = "Hello Plume"
+version = "1.0.0"
+description = "Tiny native Linux demo: counts how many times it has been launched."
+developer = "Plume"
+
+[launch.linux]
+exe = "hello.sh"
+
+[saves]
+linux = ["<xdgData>/hello-plume"]

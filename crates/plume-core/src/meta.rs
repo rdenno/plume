@@ -17,7 +17,7 @@
 //! exe = "Celeste"
 //!
 //! [compat]
-//! umu_game_id = "umu-504230"   # defaults to "umu-<steam_appid>" or "0"
+//! umu_game_id = "umu-504230"   # defaults to "umu-<steam_appid>" or "umu-default"
 //! proton = "GE-Proton"          # PROTONPATH passed to umu-launcher
 //!
 //! [saves]
@@ -171,7 +171,7 @@ impl GameMeta {
 
 /// Turn a directory name into a display title: `hollow-knight` -> `Hollow Knight`.
 pub fn title_from_slug(slug: &str) -> String {
-    slug.split(|c: char| c == '-' || c == '_' || c == ' ')
+    slug.split(['-', '_', ' '])
         .filter(|s| !s.is_empty())
         .map(|w| {
             let mut c = w.chars();

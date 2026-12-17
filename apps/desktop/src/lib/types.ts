@@ -1,0 +1,182 @@
+export interface Config {
+  server_url: string;
+  token: string | null;
+  device_id: string;
+  device_name: string;
+  library_dir: string;
+  prefixes_dir: string;
+  data_dir: string;
+  umu_run: string;
+  default_proton: string | null;
+  ludusavi_manifest: string | null;
+  download_concurrency: number;
+}
+
+export interface ServerInfo {
+  name: string;
+  version: string;
+  api_version: string;
+  auth_required: boolean;
+}
+
+export interface SaveRevision {
+  game_id: string;
+  revision_id: string;
+  parent_rev: string | null;
+  device_id: string;
+  device_name: string | null;
+  created_at: number;
+  size_bytes: number;
+  content_size: number;
+  file_count: number;
+}
+
+export interface GameMeta {
+  title?: string | null;
+  version?: string | null;
+  description?: string | null;
+  developer?: string | null;
+  publisher?: string | null;
+  release_year?: number | null;
+  genres?: string[];
+  igdb_id?: number | null;
+  steam_appid?: number | null;
+}
+
+export interface GameInfo {
+  id: string;
+  title: string;
+  version: string | null;
+  total_size: number;
+  file_count: number;
+  manifest_hash: string;
+  has_cover: boolean;
+  platforms: string[];
+  meta: GameMeta;
+  latest_save: SaveRevision | null;
+  updated_at: number;
+}
+
+export interface InstallRecord {
+  game_id: string;
+  title: string;
+  install_dir: string;
+  version: string | null;
+  manifest_hash: string;
+  installed_at: number;
+  size_bytes: number;
+  last_synced_rev: string | null;
+  last_synced_at: number | null;
+  pending_upload: boolean;
+  last_played_at: number | null;
+  playtime_secs: number;
+}
+
+export interface GameView {
+  info: GameInfo;
+  install: InstallRecord | null;
+  update_available: boolean;
+  pending_upload: boolean;
+}
+
+export type InstallPhase = "planning" | "downloading" | "finalizing" | "done";
+
+export interface InstallProgress {
+  game_id: string;
+  phase: InstallPhase;
+  current_file: string | null;
+  bytes_done: number;
+  bytes_total: number;
+  files_done: number;
+  files_total: number;
+}
+
+export interface SaveSide {
+  revision: string;
+  device_name: string | null;
+  modified_at: number | null;
+  size_bytes: number;
+  file_count: number;
+}
+
+export interface ConflictInfo {
+  game_id: string;
+  title: string;
+  local: SaveSide;
+  cloud: SaveSide;
+}
+
+export type ConflictChoice = "keep_local" | "use_cloud" | "cancel";
+
+export interface ConflictEvent {
+  request_id: string;
+  conflict: ConflictInfo;
+}
+export interface OfflineEvent {
+  request_id: string;
+  game_id: string;
+  title: string;
+}
+export interface SyncStatusEvent {
+  game_id: string;
+  message: string;
+}
+
+export type SyncOutcome =
+  | { outcome: "up_to_date" }
+  | { outcome: "pulled"; revision: string }
+  | { outcome: "pushed"; revision: string }
+  | { outcome: "kept_local"; revision: string }
+  | { outcome: "used_cloud"; revision: string }
+  | { outcome: "offline" }
+  | { outcome: "cancelled" }
+  | { outcome: "pending_upload" }
+  | { outcome: "no_save_paths" };
+
+export interface PlayReport {
+  game_id: string;
+  pre_sync: SyncOutcome;
+  command: string[];
+  exit_code: number | null;
+  played_secs: number;
+  post_sync: SyncOutcome | null;
+}
+
+export type WishlistStatus = "wanted" | "downloading" | "available";
+
+export interface WishlistItem {
+  id: number;
+  title: string;
+  igdb_id: number | null;
+  steam_appid: number | null;
+  platform: string | null;
+  status: WishlistStatus;
+  game_id: string | null;
+  notes: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface NewWishlistItem {
+  title: string;
+  igdb_id?: number | null;
+  steam_appid?: number | null;
+  platform?: string | null;
+  notes?: string | null;
+}
+
+export interface ScanReport {
+  added: string[];
+  updated: string[];
+  removed: string[];
+  unchanged: number;
+  wishlist_fulfilled: number[];
+  errors: string[];
+  duration_ms: number;
+}
+
+/** Transient per-game UI activity state. */
+export type Activity =
+  | { kind: "installing"; progress: InstallProgress | null; verify: boolean }
+  | { kind: "syncing"; message: string }
+  | { kind: "running" };

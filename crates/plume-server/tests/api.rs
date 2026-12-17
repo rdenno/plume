@@ -1,0 +1,733 @@
+mod common;
+
+use std::time::Duration;
+
+use common::{bundle, write_game, TestServer};
+use plume_core::api::*;
+use reqwest::StatusCode;
+use serde_json::json;
+
+const META: &str = r#"
+title = "Hollow Knight"
+version = "1.5.0"
+igdb_id = 14593
+[launch.windows]
+exe = "hk.exe"
+"#;
+
+fn hk(lib: &std::path::Path) {
+    write_game(
+        lib,
+        "hollow-knight",
+        &[
+            ("hk.exe", b"MZ-binary"),
+            ("data/level.dat", b"0123456789abcdef"),
+        ],
+        Some(META),
+    );
+    std::fs::create_dir_all(lib.join("hollow-knight/.plume")).unwrap();
+    std::fs::write(lib.join("hollow-knight/.plume/cover.png"), b"\x89PNGfake").unwrap();
+}
+
+async fn err_of(resp: reqwest::Response) -> (StatusCode, ApiError) {
+    let st = resp.status();
+    (st, resp.json().await.unwrap())
+}
+
+#[tokio::test]
+async fn scan_lists_games_and_manifest() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    write_game(&s.library, "plain-game", &[("a.txt", b"hi")], None);
+    // directories with invalid slugs are skipped
+    write_game(&s.library, "Bad Name", &[("a.txt", b"hi")], None);
+
+    let report: ScanReport = s
+        .client
+        .post(s.url("/library/scan"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(report.added, vec!["plain-game"]);
+    assert_eq!(report.unchanged, 1);
+
+    let info: ServerInfo = s
+        .client
+        .get(s.url("/info"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(!info.auth_required);
+
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    assert_eq!(games.len(), 2);
+    assert_eq!(games[0].title, "Hollow Knight");
+    assert_eq!(games[1].title, "Plain Game");
+    assert!(games[0].has_cover && !games[1].has_cover);
+    assert_eq!(games[0].platforms, vec!["windows"]);
+    assert_eq!(games[0].total_size, 9 + 16);
+
+    let m: plume_core::manifest::GameManifest = s
+        .get("/games/hollow-knight/manifest")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let paths: Vec<_> = m.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, vec!["data/level.dat", "hk.exe"]);
+    assert_eq!(m.manifest_hash, games[0].manifest_hash);
+    assert_eq!(
+        m.files[1].sha256,
+        plume_core::hash::sha256_bytes(b"MZ-binary")
+    );
+
+    let cover = s.get("/games/hollow-knight/cover").send().await.unwrap();
+    assert_eq!(cover.status(), 200);
+    assert_eq!(cover.headers()["content-type"], "image/png");
+    assert_eq!(
+        s.get("/games/plain-game/cover")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(s.get("/games/nope").send().await.unwrap().status(), 404);
+}
+
+#[tokio::test]
+async fn rescan_detects_changes_and_removals() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    let rescan = || async { s.state.scan().await.unwrap() };
+    let r = rescan().await;
+    assert_eq!((r.added.len(), r.updated.len(), r.unchanged), (0, 0, 1));
+
+    std::fs::write(s.library.join("hollow-knight/data/level.dat"), b"changed!").unwrap();
+    let r = rescan().await;
+    assert_eq!(r.updated, vec!["hollow-knight"]);
+    let m: plume_core::manifest::GameManifest = s
+        .get("/games/hollow-knight/manifest")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let f = m.files.iter().find(|f| f.path == "data/level.dat").unwrap();
+    assert_eq!(f.sha256, plume_core::hash::sha256_bytes(b"changed!"));
+
+    std::fs::remove_dir_all(s.library.join("hollow-knight")).unwrap();
+    let r = rescan().await;
+    assert_eq!(r.removed, vec!["hollow-knight"]);
+    assert_eq!(
+        s.get("/games/hollow-knight").send().await.unwrap().status(),
+        404
+    );
+}
+
+#[tokio::test]
+async fn invalid_plume_toml_reports_error_but_serves_game() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            write_game(
+                lib,
+                "broken",
+                &[("x.bin", b"1")],
+                Some("title = [unterminated"),
+            )
+        },
+        |_| {},
+    )
+    .await;
+    let report = s.state.scan().await.unwrap();
+    assert_eq!(report.errors.len(), 1, "{report:?}");
+    assert!(report.errors[0].starts_with("broken:"));
+    let g: GameInfo = s
+        .get("/games/broken")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(g.title, "Broken");
+}
+
+#[tokio::test]
+async fn range_requests_return_partial_content() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    let full = s
+        .get("/games/hollow-knight/files/data/level.dat")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(full.status(), 200);
+    assert_eq!(full.headers()["accept-ranges"], "bytes");
+    assert_eq!(full.bytes().await.unwrap().as_ref(), b"0123456789abcdef");
+
+    let part = s
+        .get("/games/hollow-knight/files/data/level.dat")
+        .header("range", "bytes=4-9")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(part.status(), 206);
+    assert_eq!(part.headers()["content-range"], "bytes 4-9/16");
+    assert_eq!(part.bytes().await.unwrap().as_ref(), b"456789");
+}
+
+#[tokio::test]
+async fn files_outside_manifest_are_not_served() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    write_game(&s.library, "other", &[("secret.txt", b"top secret")], None);
+    s.state.scan().await.unwrap();
+
+    for path in [
+        "%2e%2e/other/secret.txt",
+        "data/%2e%2e/%2e%2e/other/secret.txt",
+        "..%2fother%2fsecret.txt",
+        "%2fetc%2fpasswd",
+        "plume.toml",
+        ".plume/cover.png",
+        "nope.txt",
+    ] {
+        let r = s
+            .get(&format!("/games/hollow-knight/files/{path}"))
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            r.status() == 400 || r.status() == 404,
+            "{path} -> {}",
+            r.status()
+        );
+        let (_, e) = err_of(r).await;
+        assert!(e.code == "bad_request" || e.code == "not_found");
+    }
+}
+
+#[tokio::test]
+async fn auth_required_and_accepted() {
+    let s =
+        TestServer::start_prepared(hk, |c| c.tokens = vec!["s3cret".into(), "other".into()]).await;
+
+    // info and dashboard are public
+    let info: ServerInfo = s
+        .client
+        .get(s.url("/info"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(info.auth_required);
+    let dash = s.client.get(&s.base).send().await.unwrap();
+    assert_eq!(dash.status(), 200);
+    assert!(dash.text().await.unwrap().contains("Plume"));
+
+    let r = s.get("/games").send().await.unwrap();
+    let (st, e) = err_of(r).await;
+    assert_eq!(
+        (st, e.code.as_str()),
+        (StatusCode::UNAUTHORIZED, "unauthorized")
+    );
+    assert_eq!(
+        s.get("/games")
+            .bearer_auth("wrong")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        s.get("/games")
+            .bearer_auth("s3cret")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        s.get("/games")
+            .bearer_auth("other")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        s.get("/games?token=s3cret").send().await.unwrap().status(),
+        200
+    );
+    assert_eq!(
+        s.get("/games?token=nope").send().await.unwrap().status(),
+        401
+    );
+    assert_eq!(
+        s.get("/games/hollow-knight/cover?token=s3cret")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+}
+
+struct Up<'a> {
+    s: &'a TestServer,
+}
+
+impl Up<'_> {
+    async fn put(
+        &self,
+        body: &plume_core::bundle::Bundle,
+        parent: Option<&str>,
+        force: bool,
+        claimed: Option<&str>,
+    ) -> reqwest::Response {
+        let mut req = self
+            .s
+            .client
+            .put(self.s.url("/games/hollow-knight/saves"))
+            .header(HDR_DEVICE_ID, "dev-1")
+            .header(HDR_DEVICE_NAME, "Deck")
+            .header(HDR_PARENT_REV, parent.unwrap_or(""))
+            .body(body.bytes.clone());
+        if force {
+            req = req.header(HDR_FORCE, "true");
+        }
+        if let Some(c) = claimed {
+            req = req.header(HDR_REVISION, c);
+        }
+        req.send().await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn save_upload_flow() {
+    let s = TestServer::start_prepared(hk, |c| c.save_retention = 2).await;
+    let up = Up { s: &s };
+    let b1 = bundle(&[("slot1.sav", b"one")]);
+    let b2 = bundle(&[("slot1.sav", b"two")]);
+    let b3 = bundle(&[("slot1.sav", b"three")]);
+    let b4 = bundle(&[("slot1.sav", b"four")]);
+
+    // no saves yet
+    let r = s
+        .get("/games/hollow-knight/saves/latest")
+        .send()
+        .await
+        .unwrap();
+    let (st, e) = err_of(r).await;
+    assert_eq!((st, e.code.as_str()), (StatusCode::NOT_FOUND, "no_saves"));
+
+    // create
+    let r = up.put(&b1, None, false, Some(&b1.revision)).await;
+    assert_eq!(r.status(), 201);
+    let resp: SaveUploadResponse = r.json().await.unwrap();
+    assert_eq!(resp.status, "created");
+    assert_eq!(resp.revision.revision_id, b1.revision);
+    assert_eq!(resp.revision.device_name.as_deref(), Some("Deck"));
+    assert_eq!(resp.revision.file_count, 1);
+    assert_eq!(resp.revision.content_size, 3);
+    assert!(resp.revision.parent_rev.is_none());
+
+    // unchanged
+    let r = up.put(&b1, Some(&b1.revision), false, None).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(
+        r.json::<SaveUploadResponse>().await.unwrap().status,
+        "unchanged"
+    );
+
+    // second revision with proper parent
+    let r = up.put(&b2, Some(&b1.revision), false, None).await;
+    assert_eq!(r.status(), 201);
+
+    // conflict: stale parent, or no parent
+    for parent in [Some(b1.revision.as_str()), None] {
+        let r = up.put(&b3, parent, false, None).await;
+        assert_eq!(r.status(), 409);
+        let e: ApiError = r.json().await.unwrap();
+        assert_eq!(e.code, "conflict");
+        assert_eq!(e.head.unwrap().revision_id, b2.revision);
+    }
+
+    // force overrides
+    let r = up.put(&b3, Some(&b1.revision), true, None).await;
+    assert_eq!(r.status(), 201);
+    let latest: SaveRevision = s
+        .get("/games/hollow-knight/saves/latest")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(latest.revision_id, b3.revision);
+
+    // retention = 2: b1 pruned, b2 + b3 kept; the blob is gone too
+    let hist: Vec<SaveRevision> = s
+        .get("/games/hollow-knight/saves")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let ids: Vec<_> = hist.iter().map(|h| h.revision_id.clone()).collect();
+    assert_eq!(ids, vec![b3.revision.clone(), b2.revision.clone()]);
+    assert_eq!(
+        s.get(&format!("/games/hollow-knight/saves/{}", b1.revision))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+
+    // restored: re-upload b2 (existing in history) becomes head again
+    let r = up.put(&b2, Some(&b3.revision), false, None).await;
+    assert_eq!(r.status(), 200);
+    let resp: SaveUploadResponse = r.json().await.unwrap();
+    assert_eq!(resp.status, "restored");
+    let latest: SaveRevision = s
+        .get("/games/hollow-knight/saves/latest")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(latest.revision_id, b2.revision);
+
+    // head is never pruned, even when it is the oldest
+    let r = up.put(&b4, Some(&b2.revision), false, None).await;
+    assert_eq!(r.status(), 201);
+    let hist: Vec<SaveRevision> = s
+        .get("/games/hollow-knight/saves")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(hist.len(), 2);
+    assert_eq!(hist[0].revision_id, b4.revision);
+
+    // download returns the exact bundle
+    let dl = s
+        .get(&format!("/games/hollow-knight/saves/{}", b4.revision))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(dl.status(), 200);
+    assert_eq!(dl.headers()["content-type"], "application/zstd");
+    assert_eq!(dl.bytes().await.unwrap().as_ref(), b4.bytes.as_slice());
+
+    // the game listing exposes the head
+    let g: GameInfo = s
+        .get("/games/hollow-knight")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(g.latest_save.unwrap().revision_id, b4.revision);
+}
+
+#[tokio::test]
+async fn save_upload_validation() {
+    let s = TestServer::start_prepared(hk, |c| c.max_save_bytes = 1024).await;
+    let up = Up { s: &s };
+    let b = bundle(&[("a.sav", b"data")]);
+
+    let r = up.put(&b, None, false, Some("deadbeef")).await;
+    let (st, e) = err_of(r).await;
+    assert_eq!(
+        (st, e.code.as_str()),
+        (StatusCode::BAD_REQUEST, "revision_mismatch")
+    );
+
+    let garbage = plume_core::bundle::Bundle {
+        bytes: b"not a zstd stream".to_vec(),
+        ..b.clone()
+    };
+    let (st, e) = err_of(up.put(&garbage, None, false, None).await).await;
+    assert_eq!(
+        (st, e.code.as_str()),
+        (StatusCode::BAD_REQUEST, "bad_request")
+    );
+
+    // missing device id
+    let r = s
+        .client
+        .put(s.url("/games/hollow-knight/saves"))
+        .body(b.bytes.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(err_of(r).await.1.code, "bad_request");
+
+    // unknown game
+    let r = s
+        .client
+        .put(s.url("/games/ghost/saves"))
+        .header(HDR_DEVICE_ID, "d")
+        .body(b.bytes.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 404);
+
+    // oversized compressed body
+    let big = vec![7u8; 4096];
+    let r = s
+        .client
+        .put(s.url("/games/hollow-knight/saves"))
+        .header(HDR_DEVICE_ID, "d")
+        .body(big)
+        .send()
+        .await
+        .unwrap();
+    let (st, e) = err_of(r).await;
+    assert_eq!(
+        (st, e.code.as_str()),
+        (StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large")
+    );
+
+    // nothing was stored
+    let hist: Vec<SaveRevision> = s
+        .get("/games/hollow-knight/saves")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(hist.is_empty());
+}
+
+#[tokio::test]
+async fn wishlist_crud_and_fulfilment() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    let post = |body: serde_json::Value| s.client.post(s.url("/wishlist")).json(&body).send();
+
+    let r = post(json!({"title": "  "})).await.unwrap();
+    assert_eq!(r.status(), 400);
+
+    let r = post(json!({"title": "Celeste", "steam_appid": 504230}))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let celeste: WishlistItem = r.json().await.unwrap();
+    assert_eq!(celeste.status, WishlistStatus::Wanted);
+    let by_title: WishlistItem = post(json!({"title": "Hollow-Knight!"}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let by_igdb: WishlistItem = post(json!({"title": "Something else", "igdb_id": 14593}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let removed: WishlistItem = post(json!({"title": "Gone"}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    let r = s
+        .client
+        .patch(s.url(&format!("/wishlist/{}", celeste.id)))
+        .json(&json!({"status": "downloading", "notes": "soon"}))
+        .send()
+        .await
+        .unwrap();
+    let patched: WishlistItem = r.json().await.unwrap();
+    assert_eq!(patched.status, WishlistStatus::Downloading);
+    assert_eq!(patched.notes.as_deref(), Some("soon"));
+    assert_eq!(
+        s.client
+            .patch(s.url("/wishlist/9999"))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+
+    assert_eq!(
+        s.client
+            .delete(s.url(&format!("/wishlist/{}", removed.id)))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert_eq!(
+        s.client
+            .delete(s.url(&format!("/wishlist/{}", removed.id)))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+
+    // nothing fulfilled yet by a scan (matches were already in the library, scan flips them)
+    let report = s.state.scan().await.unwrap();
+    let mut fulfilled = report.wishlist_fulfilled.clone();
+    fulfilled.sort();
+    assert_eq!(fulfilled, vec![by_title.id, by_igdb.id]);
+
+    let items: Vec<WishlistItem> = s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 3);
+    let t = items.iter().find(|i| i.id == by_title.id).unwrap();
+    assert_eq!(
+        (t.status, t.game_id.as_deref()),
+        (WishlistStatus::Available, Some("hollow-knight"))
+    );
+
+    // Celeste appears in the library -> matched by steam appid even with a different title
+    write_game(
+        &s.library,
+        "celeste-2018",
+        &[("c.exe", b"x")],
+        Some("steam_appid = 504230"),
+    );
+    let report = s.state.scan().await.unwrap();
+    assert_eq!(report.wishlist_fulfilled, vec![celeste.id]);
+    // already available items are not re-fulfilled
+    assert!(s.state.scan().await.unwrap().wishlist_fulfilled.is_empty());
+}
+
+#[tokio::test]
+async fn concurrent_scans_serialize() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    let (a, b, c) = tokio::join!(s.state.scan(), s.state.scan(), s.state.scan());
+    for r in [a, b, c] {
+        let r = r.unwrap();
+        assert_eq!(r.unchanged, 1);
+        assert!(r.added.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn webhooks_are_delivered_with_signature() {
+    use axum::{extract::State, http::HeaderMap, routing::post, Router};
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+
+    type Msg = (HeaderMap, Vec<u8>);
+    let (tx, mut rx) = mpsc::unbounded_channel::<Msg>();
+    let app = Router::new()
+        .route(
+            "/hook",
+            post(
+                |State(tx): State<Arc<mpsc::UnboundedSender<Msg>>>,
+                 h: HeaderMap,
+                 b: axum::body::Bytes| async move {
+                    let _ = tx.send((h, b.to_vec()));
+                },
+            ),
+        )
+        .with_state(Arc::new(tx));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hook_url = format!("http://{}/hook", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+
+    let s = TestServer::start_with(|c| {
+        c.webhooks = vec![plume_server::WebhookConfig {
+            url: hook_url,
+            events: vec!["wishlist.added".into(), "library.game_added".into()],
+            secret: Some("hunter2".into()),
+        }];
+    })
+    .await;
+
+    // filtered-out event first, then a delivered one
+    let r = s
+        .client
+        .post(s.url("/wishlist"))
+        .json(&json!({"title": "Hades"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let (headers, body) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(headers[HDR_EVENT], "wishlist.added");
+    let expected = plume_server::webhooks::sign("hunter2", &body);
+    assert_eq!(headers[HDR_SIGNATURE].to_str().unwrap(), expected);
+    let payload: WebhookPayload = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload.event, "wishlist.added");
+    assert_eq!(payload.data["title"], "Hades");
+
+    write_game(&s.library, "new-game", &[("a", b"1")], None);
+    s.state.scan().await.unwrap();
+    let (headers, body) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(headers[HDR_EVENT], "library.game_added");
+    let payload: WebhookPayload = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload.data["game_id"], "new-game");
+
+    // removal is not subscribed -> nothing arrives
+    s.client.delete(s.url("/wishlist/1")).send().await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(500), rx.recv())
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn dashboard_and_assets() {
+    let s = TestServer::start().await;
+    let r = s.client.get(&s.base).send().await.unwrap();
+    assert!(r.headers()["content-type"]
+        .to_str()
+        .unwrap()
+        .starts_with("text/html"));
+    let icon = s
+        .client
+        .get(format!("{}/assets/plume-icon.svg", s.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(icon.headers()["content-type"], "image/svg+xml");
+    let r = s
+        .client
+        .get(format!("{}/nope", s.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 404);
+}

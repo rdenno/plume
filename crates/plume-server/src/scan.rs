@@ -1,0 +1,345 @@
+//! Incremental library scanner.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use anyhow::Context;
+use plume_core::api::{events, ScanReport, WishlistItem, WishlistStatus};
+use plume_core::manifest::{build_manifest, GameManifest, ScannedFile};
+use plume_core::meta::{
+    is_valid_slug, normalize_title, title_from_slug, GameMeta, META_DIR, META_FILE,
+};
+use serde_json::json;
+use sqlx::{FromRow, SqlitePool};
+
+use crate::{db, AppState};
+
+const COVER_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+
+/// Everything learned about one game directory (computed off the async runtime).
+struct Inspected {
+    meta: GameMeta,
+    meta_error: Option<String>,
+    cover: Option<String>,
+    manifest: GameManifest,
+    scanned: Vec<ScannedFile>,
+}
+
+#[derive(FromRow)]
+struct ExistingGame {
+    id: String,
+    manifest_hash: String,
+    meta_json: String,
+    cover_file: Option<String>,
+}
+
+#[derive(FromRow)]
+struct CachedFile {
+    path: String,
+    size: i64,
+    mtime_ns: i64,
+    sha256: String,
+}
+
+fn find_cover(dir: &Path) -> Option<String> {
+    COVER_EXTS
+        .iter()
+        .map(|ext| format!("cover.{ext}"))
+        .find(|name| dir.join(META_DIR).join(name).is_file())
+}
+
+fn inspect_dir(
+    slug: &str,
+    dir: &Path,
+    cache: &HashMap<String, (u64, i64, String)>,
+) -> anyhow::Result<Inspected> {
+    let (meta, meta_error) = match std::fs::read_to_string(dir.join(META_FILE)) {
+        Ok(text) => match GameMeta::parse(&text) {
+            Ok(m) => (m, None),
+            Err(e) => (GameMeta::default(), Some(e.to_string())),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (GameMeta::default(), None),
+        Err(e) => (
+            GameMeta::default(),
+            Some(format!("reading {META_FILE}: {e}")),
+        ),
+    };
+    let (manifest, scanned) = build_manifest(slug, meta.version.clone(), dir, cache)?;
+    Ok(Inspected {
+        meta,
+        meta_error,
+        cover: find_cover(dir),
+        manifest,
+        scanned,
+    })
+}
+
+/// Valid game directories directly under the library root, as `(slug, path)`.
+fn discover(library: &Path, errors: &mut Vec<String>) -> anyhow::Result<Vec<(String, PathBuf)>> {
+    let mut out = Vec::new();
+    let rd = match std::fs::read_dir(library) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tracing::warn!(dir = %library.display(), "library directory does not exist");
+            return Ok(out);
+        }
+        Err(e) => return Err(e).with_context(|| format!("reading {}", library.display())),
+    };
+    for entry in rd {
+        let entry = entry?;
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_valid_slug(&name) {
+            if !name.starts_with('.') {
+                tracing::warn!(dir = %name, "skipping directory with invalid game slug");
+                errors.push(format!("{name}: invalid slug, directory skipped"));
+            }
+            continue;
+        }
+        out.push((name, path));
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Run a scan. Concurrent callers serialize on the scan lock.
+pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
+    let _guard = state.scan_lock().lock().await;
+    let started = Instant::now();
+    let pool = state.db();
+    let mut report = ScanReport::default();
+
+    let library = state.config().library_dir.clone();
+    let (found, mut discover_errors) = tokio::task::spawn_blocking(move || {
+        let mut errs = Vec::new();
+        discover(&library, &mut errs).map(|f| (f, errs))
+    })
+    .await??;
+    report.errors.append(&mut discover_errors);
+
+    let existing: HashMap<String, ExistingGame> = sqlx::query_as::<_, ExistingGame>(
+        "SELECT id, manifest_hash, meta_json, cover_file FROM games",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|g| (g.id.clone(), g))
+    .collect();
+
+    let mut present = HashSet::new();
+    let mut events_out: Vec<(&'static str, serde_json::Value)> = Vec::new();
+
+    for (slug, dir) in found {
+        present.insert(slug.clone());
+        let cache: HashMap<String, (u64, i64, String)> = sqlx::query_as::<_, CachedFile>(
+            "SELECT path, size, mtime_ns, sha256 FROM game_files WHERE game_id = ?",
+        )
+        .bind(&slug)
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|f| (f.path, (f.size.max(0) as u64, f.mtime_ns, f.sha256)))
+        .collect();
+
+        let inspected = {
+            let slug = slug.clone();
+            tokio::task::spawn_blocking(move || inspect_dir(&slug, &dir, &cache)).await?
+        };
+        let inspected = match inspected {
+            Ok(i) => i,
+            Err(e) => {
+                tracing::error!(game = %slug, error = %format!("{e:#}"), "scanning game failed");
+                report.errors.push(format!("{slug}: {e:#}"));
+                continue;
+            }
+        };
+        if let Some(msg) = &inspected.meta_error {
+            tracing::warn!(game = %slug, error = %msg, "invalid plume.toml, using defaults");
+            report
+                .errors
+                .push(format!("{slug}: invalid plume.toml: {msg}"));
+        }
+
+        let meta_json = serde_json::to_string(&inspected.meta)?;
+        let unchanged = existing.get(&slug).is_some_and(|old| {
+            old.manifest_hash == inspected.manifest.manifest_hash
+                && old.meta_json == meta_json
+                && old.cover_file == inspected.cover
+        });
+        if unchanged {
+            report.unchanged += 1;
+            continue;
+        }
+        let is_new = !existing.contains_key(&slug);
+        let title = inspected
+            .meta
+            .title
+            .clone()
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| title_from_slug(&slug));
+        store_game(pool, &slug, &title, &meta_json, &inspected).await?;
+        let data = json!({
+            "game_id": slug,
+            "title": title,
+            "version": inspected.manifest.version,
+            "manifest_hash": inspected.manifest.manifest_hash,
+        });
+        if is_new {
+            tracing::info!(game = %slug, files = inspected.scanned.len(), "game added");
+            report.added.push(slug);
+            events_out.push((events::LIBRARY_GAME_ADDED, data));
+        } else {
+            tracing::info!(game = %slug, "game updated");
+            report.updated.push(slug);
+            events_out.push((events::LIBRARY_GAME_UPDATED, data));
+        }
+    }
+
+    for id in existing.keys().filter(|id| !present.contains(*id)) {
+        let mut tx = pool.begin().await?;
+        sqlx::query("DELETE FROM game_files WHERE game_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM games WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        tracing::info!(game = %id, "game removed");
+        report.removed.push(id.clone());
+        events_out.push((events::LIBRARY_GAME_REMOVED, json!({ "game_id": id })));
+    }
+    report.removed.sort();
+
+    let fulfilled = fulfil_wishlist(pool).await?;
+    for item in &fulfilled {
+        report.wishlist_fulfilled.push(item.id);
+        events_out.push((events::WISHLIST_UPDATED, json!(item)));
+    }
+
+    report.duration_ms = started.elapsed().as_millis() as u64;
+    for (event, data) in events_out {
+        state.webhooks().fire(event, data);
+    }
+    tracing::info!(
+        added = report.added.len(),
+        updated = report.updated.len(),
+        removed = report.removed.len(),
+        unchanged = report.unchanged,
+        fulfilled = report.wishlist_fulfilled.len(),
+        ms = report.duration_ms,
+        "library scan finished"
+    );
+    Ok(report)
+}
+
+async fn store_game(
+    pool: &SqlitePool,
+    slug: &str,
+    title: &str,
+    meta_json: &str,
+    i: &Inspected,
+) -> anyhow::Result<()> {
+    let now = chrono::Utc::now().timestamp();
+    let manifest_json = serde_json::to_string(&i.manifest)?;
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO games (id, title, version, meta_json, manifest_json, manifest_hash, total_size, \
+         file_count, cover_file, igdb_id, steam_appid, added_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(id) DO UPDATE SET title = excluded.title, version = excluded.version, \
+         meta_json = excluded.meta_json, manifest_json = excluded.manifest_json, \
+         manifest_hash = excluded.manifest_hash, total_size = excluded.total_size, \
+         file_count = excluded.file_count, cover_file = excluded.cover_file, \
+         igdb_id = excluded.igdb_id, steam_appid = excluded.steam_appid, \
+         updated_at = excluded.updated_at",
+    )
+    .bind(slug)
+    .bind(title)
+    .bind(&i.manifest.version)
+    .bind(meta_json)
+    .bind(manifest_json)
+    .bind(&i.manifest.manifest_hash)
+    .bind(i.manifest.total_size as i64)
+    .bind(i.manifest.files.len() as i64)
+    .bind(&i.cover)
+    .bind(i.meta.igdb_id.map(|v| v as i64))
+    .bind(i.meta.steam_appid.map(|v| v as i64))
+    .bind(now)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM game_files WHERE game_id = ?")
+        .bind(slug)
+        .execute(&mut *tx)
+        .await?;
+    let mtimes: HashMap<&str, i64> = i
+        .scanned
+        .iter()
+        .map(|f| (f.path.as_str(), f.mtime_ns))
+        .collect();
+    for f in &i.manifest.files {
+        sqlx::query(
+            "INSERT INTO game_files (game_id, path, size, mtime_ns, sha256, executable) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(slug)
+        .bind(&f.path)
+        .bind(f.size as i64)
+        .bind(mtimes.get(f.path.as_str()).copied().unwrap_or(0))
+        .bind(&f.sha256)
+        .bind(f.executable)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+#[derive(FromRow)]
+struct MatchGame {
+    id: String,
+    title: String,
+    igdb_id: Option<i64>,
+    steam_appid: Option<i64>,
+}
+
+/// Flip `wanted`/`downloading` wishlist items to `available` when a library game matches by
+/// igdb id, steam appid, slug or normalised title. Returns the updated items.
+async fn fulfil_wishlist(pool: &SqlitePool) -> anyhow::Result<Vec<WishlistItem>> {
+    let pending: Vec<_> = db::list_wishlist(pool)
+        .await?
+        .into_iter()
+        .filter(|r| r.status != WishlistStatus::Available.as_str())
+        .collect();
+    if pending.is_empty() {
+        return Ok(Vec::new());
+    }
+    let games: Vec<MatchGame> = sqlx::query_as("SELECT id, title, igdb_id, steam_appid FROM games")
+        .fetch_all(pool)
+        .await?;
+    let mut out = Vec::new();
+    for mut row in pending {
+        let norm = normalize_title(&row.title);
+        let hit = games.iter().find(|g| {
+            (row.igdb_id.is_some() && row.igdb_id == g.igdb_id)
+                || (row.steam_appid.is_some() && row.steam_appid == g.steam_appid)
+                || (!norm.is_empty()
+                    && (norm == normalize_title(&g.title) || norm == normalize_title(&g.id)))
+        });
+        if let Some(g) = hit {
+            row.status = WishlistStatus::Available.as_str().to_string();
+            row.game_id = Some(g.id.clone());
+            row.updated_at = chrono::Utc::now().timestamp();
+            db::update_wishlist(pool, &row).await?;
+            tracing::info!(item = row.id, game = %g.id, "wishlist item fulfilled");
+            out.push(row.into());
+        }
+    }
+    Ok(out)
+}

@@ -1,0 +1,60 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use clap::Parser;
+use plume_server::Config;
+use tracing_subscriber::EnvFilter;
+
+/// Plume: self-hosted DRM-free game distribution server.
+#[derive(Debug, Parser)]
+#[command(name = "plume-server", version, about)]
+struct Cli {
+    /// TOML config file.
+    #[arg(long, env = "PLUME_CONFIG")]
+    config: Option<PathBuf>,
+    /// Address to listen on [default: 0.0.0.0:7878].
+    #[arg(long, env = "PLUME_BIND")]
+    bind: Option<SocketAddr>,
+    /// Game library directory [default: ./games].
+    #[arg(long, env = "PLUME_LIBRARY")]
+    library: Option<PathBuf>,
+    /// Data directory (database and saves) [default: ./data].
+    #[arg(long, env = "PLUME_DATA_DIR")]
+    data_dir: Option<PathBuf>,
+    /// API token (repeatable; env var is comma separated). None = auth disabled.
+    #[arg(long = "token", env = "PLUME_TOKENS", value_delimiter = ',')]
+    tokens: Vec<String>,
+}
+
+fn load_config(cli: Cli) -> anyhow::Result<Config> {
+    let mut config = match &cli.config {
+        Some(path) => Config::load(path)?,
+        None => Config::default(),
+    };
+    if let Some(v) = cli.bind {
+        config.bind = v;
+    }
+    if let Some(v) = cli.library {
+        config.library_dir = v;
+    }
+    if let Some(v) = cli.data_dir {
+        config.data_dir = v;
+    }
+    let tokens: Vec<String> = cli.tokens.into_iter().filter(|t| !t.is_empty()).collect();
+    if !tokens.is_empty() {
+        config.tokens = tokens;
+    }
+    Ok(config)
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn,tower_http=info")),
+        )
+        .init();
+    let config = load_config(Cli::parse())?;
+    plume_server::serve(config).await
+}

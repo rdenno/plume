@@ -1,0 +1,62 @@
+//! HTTP routing.
+
+mod dashboard;
+mod games;
+mod saves;
+mod wishlist;
+
+use axum::extract::State;
+use axum::http::header;
+use axum::middleware;
+use axum::routing::{get, patch, post};
+use axum::{Json, Router};
+use plume_core::api::ServerInfo;
+use tower_http::cors::CorsLayer;
+use tower_http::trace::TraceLayer;
+
+use crate::{auth, AppState};
+
+async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
+    Json(ServerInfo {
+        name: "Plume".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        api_version: plume_core::API_VERSION.to_string(),
+        auth_required: state.config().auth_required(),
+    })
+}
+
+pub fn router(state: AppState) -> Router {
+    let protected = Router::new()
+        .route("/games", get(games::list))
+        .route("/games/{id}", get(games::get_one))
+        .route("/games/{id}/manifest", get(games::manifest))
+        .route("/games/{id}/files/{*path}", get(games::file))
+        .route("/games/{id}/cover", get(games::cover))
+        .route("/games/{id}/saves", get(saves::history).put(saves::upload))
+        .route("/games/{id}/saves/latest", get(saves::latest))
+        .route("/games/{id}/saves/{rev}", get(saves::download))
+        .route("/wishlist", get(wishlist::list).post(wishlist::create))
+        .route(
+            "/wishlist/{id}",
+            patch(wishlist::update).delete(wishlist::remove),
+        )
+        .route("/library/scan", post(games::scan))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ));
+
+    Router::new()
+        .route("/", get(dashboard::index))
+        .route("/assets/plume-icon.svg", get(dashboard::icon))
+        .route("/api/v1/info", get(info))
+        .nest("/api/v1", protected)
+        .fallback(|| async { crate::AppError::not_found("no such route") })
+        .layer(CorsLayer::permissive().expose_headers([
+            header::CONTENT_RANGE,
+            header::ACCEPT_RANGES,
+            header::CONTENT_LENGTH,
+        ]))
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}

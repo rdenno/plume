@@ -1,0 +1,564 @@
+//! End-to-end test: real `plume-server` in-process, two simulated devices, a tiny shell-script
+//! game. Covers install (with resume), play + upload, pull on a second device, conflicts
+//! (KeepLocal / UseCloud / Cancel), updates, verify, offline play and pending uploads.
+#![cfg(unix)]
+
+use std::collections::VecDeque;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use plume_client::{
+    Config, ConflictChoice, ConflictInfo, Error, InstallPhase, InstallProgress, NullProgress,
+    PlayOptions, Plume, ProgressSink, SyncOutcome, SyncUi,
+};
+
+const GAME: &str = "testgame";
+const TOKEN: &str = "tok";
+
+// ---------------------------------------------------------------------------------------
+// Server harness: runs on its own runtime/thread so "stopping" it kills open connections.
+// ---------------------------------------------------------------------------------------
+
+struct TestServer {
+    port: u16,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl TestServer {
+    fn start(library: &Path, data: &Path, port: u16) -> TestServer {
+        let mut cfg = plume_server::Config::for_dirs(library, data);
+        cfg.tokens = vec![TOKEN.to_string()];
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let (port_tx, port_rx) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async move {
+                let (app, _state) = plume_server::build_app(cfg).await.unwrap();
+                let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+                    .await
+                    .unwrap();
+                port_tx.send(listener.local_addr().unwrap().port()).unwrap();
+                tokio::spawn(async move {
+                    axum::serve(listener, app).await.unwrap();
+                });
+                let _ = stop_rx.await;
+            });
+            // Dropping the runtime aborts every task and closes every connection.
+            rt.shutdown_background();
+        });
+        let port = port_rx.recv().unwrap();
+        TestServer {
+            port,
+            stop: Some(stop_tx),
+            thread: Some(thread),
+        }
+    }
+
+    fn url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    fn stop(&mut self) {
+        if let Some(tx) = self.stop.take() {
+            let _ = tx.send(());
+        }
+        if let Some(t) = self.thread.take() {
+            t.join().unwrap();
+        }
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Scripted UI / progress
+// ---------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct ScriptedUi {
+    conflicts: Mutex<VecDeque<ConflictChoice>>,
+    seen_conflicts: Mutex<Vec<ConflictInfo>>,
+    launch_offline: Mutex<bool>,
+    offline_asked: AtomicUsize,
+}
+
+impl ScriptedUi {
+    fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+    fn answer_conflict(&self, c: ConflictChoice) {
+        self.conflicts.lock().unwrap().push_back(c);
+    }
+    fn set_launch_offline(&self, v: bool) {
+        *self.launch_offline.lock().unwrap() = v;
+    }
+}
+
+#[async_trait]
+impl SyncUi for ScriptedUi {
+    async fn confirm_offline(&self, game_id: &str, _title: &str) -> bool {
+        assert_eq!(game_id, GAME);
+        self.offline_asked.fetch_add(1, Ordering::SeqCst);
+        *self.launch_offline.lock().unwrap()
+    }
+    async fn resolve_conflict(&self, conflict: &ConflictInfo) -> ConflictChoice {
+        self.seen_conflicts.lock().unwrap().push(conflict.clone());
+        self.conflicts
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("unexpected conflict dialog")
+    }
+}
+
+/// A UI that must never be consulted.
+struct NoDialogs;
+
+#[async_trait]
+impl SyncUi for NoDialogs {
+    async fn confirm_offline(&self, _: &str, _: &str) -> bool {
+        panic!("offline dialog not expected")
+    }
+    async fn resolve_conflict(&self, _: &ConflictInfo) -> ConflictChoice {
+        panic!("conflict dialog not expected")
+    }
+}
+
+#[derive(Default)]
+struct Recorder(Mutex<Vec<InstallProgress>>);
+
+impl ProgressSink for Recorder {
+    fn on_progress(&self, p: &InstallProgress) {
+        self.0.lock().unwrap().push(p.clone());
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------------------
+
+fn big_bytes() -> Vec<u8> {
+    // Deterministic pseudo-random 600 KiB so a partial download is non-trivial.
+    let mut x: u32 = 0x1234_5678;
+    (0..600 * 1024)
+        .map(|_| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 24) as u8
+        })
+        .collect()
+}
+
+const RUN_SH: &str = r#"#!/bin/sh
+here=$(cd "$(dirname "$0")" && pwd)
+saves="$here/../../home/saves"
+mkdir -p "$saves"
+if [ -f "$here/next-save.txt" ]; then
+  cp "$here/next-save.txt" "$saves/slot1.sav"
+  rm "$here/next-save.txt"
+fi
+exit 0
+"#;
+
+fn write(path: &Path, bytes: impl AsRef<[u8]>) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
+
+fn make_library(root: &Path) -> PathBuf {
+    let lib = root.join("server-library");
+    let g = lib.join(GAME);
+    write(
+        &g.join("plume.toml"),
+        r#"
+title = "Test Game"
+version = "1.0"
+[launch.linux]
+exe = "run.sh"
+[launch.macos]
+exe = "run.sh"
+[saves]
+linux = ["<home>/saves"]
+macos = ["<home>/saves"]
+"#,
+    );
+    write(&g.join("run.sh"), RUN_SH);
+    std::fs::set_permissions(g.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    write(&g.join("data/big.bin"), big_bytes());
+    write(&g.join("data/small.txt"), "hello");
+    write(&g.join("data/extra.txt"), "to be removed later");
+    lib
+}
+
+struct Device {
+    name: &'static str,
+    plume: Plume,
+    root: PathBuf,
+}
+
+impl Device {
+    fn new(root: &Path, name: &'static str, url: &str) -> Device {
+        let droot = root.join(name);
+        let cfg = Config {
+            server_url: url.to_string(),
+            token: Some(TOKEN.into()),
+            device_id: format!("device-{name}"),
+            device_name: format!("Device {name}"),
+            library_dir: droot.join("games"),
+            prefixes_dir: droot.join("prefixes"),
+            data_dir: droot.join("data"),
+            home_override: Some(droot.join("home")),
+            ..Config::default()
+        };
+        Device {
+            name,
+            plume: Plume::new(cfg).unwrap(),
+            root: droot,
+        }
+    }
+    fn install_dir(&self) -> PathBuf {
+        self.root.join("games").join(GAME)
+    }
+    fn save_file(&self) -> PathBuf {
+        self.root.join("home/saves/slot1.sav")
+    }
+    fn read_save(&self) -> String {
+        std::fs::read_to_string(self.save_file()).unwrap_or_default()
+    }
+    /// Make the next game run write `content` into the save slot.
+    fn script_next_save(&self, content: &str) {
+        write(&self.install_dir().join("next-save.txt"), content);
+    }
+    fn backups(&self) -> usize {
+        std::fs::read_dir(self.plume.backup_dir(GAME))
+            .map(|d| d.count())
+            .unwrap_or(0)
+    }
+    fn record(&self) -> plume_client::InstallRecord {
+        self.plume
+            .installed()
+            .into_iter()
+            .find(|r| r.game_id == GAME)
+            .unwrap_or_else(|| panic!("{} has no install record", self.name))
+    }
+    async fn play(&self, ui: Arc<dyn SyncUi>, skip_sync: bool) -> plume_client::PlayReport {
+        self.plume
+            .play(
+                GAME,
+                ui,
+                PlayOptions {
+                    skip_sync,
+                    dry_run: false,
+                },
+            )
+            .await
+            .unwrap()
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The scenario
+// ---------------------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn full_scenario() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("plume_client=debug")
+        .with_test_writer()
+        .try_init();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let library = make_library(root);
+    let server_data = root.join("server-data");
+    let mut server = TestServer::start(&library, &server_data, 0);
+    let url = server.url();
+
+    let a = Device::new(root, "a", &url);
+    let b = Device::new(root, "b", &url);
+
+    // --- server info / library listing ----------------------------------------------
+    let info = a.plume.server_info().await.unwrap();
+    assert!(info.auth_required);
+    let games = a.plume.list_games().await.unwrap();
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].info.title, "Test Game");
+    assert!(games[0].install.is_none());
+    assert!(!games[0].update_available);
+
+    // A wrong token is reported as Unauthorized.
+    let mut bad = a.plume.config();
+    bad.token = Some("nope".into());
+    let bad_client = Plume::new(Config {
+        data_dir: root.join("bad"),
+        ..bad
+    })
+    .unwrap();
+    assert!(matches!(
+        bad_client.list_games().await,
+        Err(Error::Unauthorized)
+    ));
+
+    // --- install on A, resuming an interrupted download ------------------------------
+    let big = big_bytes();
+    let part = a.install_dir().join("data/big.bin.plume-part");
+    write(&part, &big[..200_000]);
+    let rec = Arc::new(Recorder::default());
+    let report = a.plume.install(GAME, rec.clone()).await.unwrap();
+    assert_eq!(report.downloaded_files, 4, "{report:?}"); // run.sh + 3 data files
+    assert_eq!(report.up_to_date_files, 0);
+    assert!(!part.exists(), "partial file must be renamed away");
+    assert_eq!(
+        std::fs::read(a.install_dir().join("data/big.bin")).unwrap(),
+        big
+    );
+    let mode = std::fs::metadata(a.install_dir().join("run.sh"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_ne!(mode & 0o111, 0, "run.sh must be executable");
+    {
+        let events = rec.0.lock().unwrap();
+        assert_eq!(events.last().unwrap().phase, InstallPhase::Done);
+        assert!(events.iter().any(|e| e.phase == InstallPhase::Downloading));
+        let mut last = 0;
+        for e in events
+            .iter()
+            .filter(|e| e.phase == InstallPhase::Downloading)
+        {
+            assert!(e.bytes_done <= e.bytes_total);
+            assert!(e.bytes_done + 1_000_000 >= last); // roughly monotone (retries may dip)
+            last = e.bytes_done;
+        }
+    }
+    // Re-install is a cheap no-op.
+    let again = a.plume.install(GAME, NullProgress::arc()).await.unwrap();
+    assert_eq!(again.downloaded_files, 0);
+    assert_eq!(again.up_to_date_files, 4);
+    let view = a.plume.game(GAME).await.unwrap();
+    assert!(view.install.is_some());
+    assert!(!view.update_available);
+
+    // --- play on A: first run uploads the save ---------------------------------------
+    a.script_next_save("A1");
+    let r = a.play(Arc::new(NoDialogs), false).await;
+    assert_eq!(r.pre_sync, SyncOutcome::UpToDate);
+    assert_eq!(r.exit_code, Some(0));
+    let rev_a1 = match &r.post_sync {
+        Some(SyncOutcome::Pushed { revision }) => revision.clone(),
+        other => panic!("expected Pushed, got {other:?}"),
+    };
+    assert_eq!(a.record().last_synced_rev.as_deref(), Some(rev_a1.as_str()));
+    assert!(a.record().last_played_at.is_some());
+    assert_eq!(a.plume.save_history(GAME).await.unwrap().len(), 1);
+
+    // --- device B: install, first launch pulls A's save ------------------------------
+    b.plume.install(GAME, NullProgress::arc()).await.unwrap();
+    let r = b.play(Arc::new(NoDialogs), false).await;
+    assert_eq!(
+        r.pre_sync,
+        SyncOutcome::Pulled {
+            revision: rev_a1.clone()
+        }
+    );
+    assert_eq!(b.read_save(), "A1");
+    assert_eq!(r.post_sync, Some(SyncOutcome::UpToDate));
+
+    // dry run reports the command without launching
+    let dry = b
+        .plume
+        .play(
+            GAME,
+            Arc::new(NoDialogs),
+            PlayOptions {
+                skip_sync: true,
+                dry_run: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(dry.exit_code, None);
+    assert!(dry.command[0].ends_with("run.sh"));
+
+    // --- conflict #1: KeepLocal ------------------------------------------------------
+    // B changes its save without syncing; A changes and uploads meanwhile.
+    b.script_next_save("B2");
+    b.play(Arc::new(NoDialogs), true).await;
+    assert_eq!(b.read_save(), "B2");
+    a.script_next_save("A2");
+    let r = a.play(Arc::new(NoDialogs), false).await;
+    assert!(matches!(r.post_sync, Some(SyncOutcome::Pushed { .. })));
+
+    let ui = ScriptedUi::new();
+    ui.answer_conflict(ConflictChoice::KeepLocal);
+    let out = b.plume.sync_saves(GAME, ui.clone()).await.unwrap();
+    let kept_rev = match out {
+        SyncOutcome::KeptLocal { revision } => revision,
+        other => panic!("expected KeptLocal, got {other:?}"),
+    };
+    {
+        let seen = ui.seen_conflicts.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].title, "Test Game");
+        assert_eq!(seen[0].local.device_name.as_deref(), Some("Device b"));
+        assert_eq!(seen[0].cloud.device_name.as_deref(), Some("Device a"));
+        assert_eq!(seen[0].local.file_count, 1);
+        assert_eq!(seen[0].cloud.file_count, 1);
+        assert!(seen[0].local.modified_at.is_some());
+        assert_ne!(seen[0].local.revision, seen[0].cloud.revision);
+    }
+    assert_eq!(
+        b.backups(),
+        1,
+        "cloud save must be backed up before overwrite"
+    );
+    assert_eq!(b.read_save(), "B2");
+    let head = a.plume.save_history(GAME).await.unwrap();
+    assert_eq!(head[0].revision_id, kept_rev);
+    assert_eq!(head[0].device_name.as_deref(), Some("Device b"));
+
+    // --- conflict #2: UseCloud -------------------------------------------------------
+    a.script_next_save("A3");
+    a.play(Arc::new(NoDialogs), true).await; // local change, not synced
+    b.script_next_save("B3");
+    let r = b.play(Arc::new(NoDialogs), false).await;
+    assert_eq!(r.pre_sync, SyncOutcome::UpToDate);
+    assert!(matches!(r.post_sync, Some(SyncOutcome::Pushed { .. })));
+    let ui = ScriptedUi::new();
+    ui.answer_conflict(ConflictChoice::UseCloud);
+    let out = a.plume.sync_saves(GAME, ui).await.unwrap();
+    assert!(matches!(out, SyncOutcome::UsedCloud { .. }), "{out:?}");
+    assert_eq!(a.read_save(), "B3");
+    assert_eq!(
+        a.backups(),
+        1,
+        "local save must be backed up before overwrite"
+    );
+
+    // --- conflict #3: Cancel aborts the launch ---------------------------------------
+    b.script_next_save("B4");
+    b.play(Arc::new(NoDialogs), true).await;
+    a.script_next_save("A4");
+    let r = a.play(Arc::new(NoDialogs), false).await;
+    assert_eq!(r.pre_sync, SyncOutcome::UpToDate); // B's B4 was never uploaded
+    assert!(matches!(r.post_sync, Some(SyncOutcome::Pushed { .. })));
+    let ui = ScriptedUi::new();
+    ui.answer_conflict(ConflictChoice::Cancel);
+    let r = b.play(ui, false).await;
+    assert_eq!(r.pre_sync, SyncOutcome::Cancelled);
+    assert!(r.command.is_empty());
+    assert_eq!(r.post_sync, None);
+    assert_eq!(b.read_save(), "B4", "cancel must not touch local saves");
+
+    // --- server update: changed + removed files, verify ------------------------------
+    write(
+        &library.join(GAME).join("data/small.txt"),
+        "hello, updated world",
+    );
+    std::fs::remove_file(library.join(GAME).join("data/extra.txt")).unwrap();
+    let scan = b.plume.scan_library().await.unwrap();
+    assert_eq!(scan.updated, vec![GAME.to_string()]);
+    let view = b.plume.game(GAME).await.unwrap();
+    assert!(view.update_available);
+    let upd = b.plume.install(GAME, NullProgress::arc()).await.unwrap();
+    assert_eq!(upd.downloaded_files, 1);
+    assert_eq!(upd.removed_files, 1);
+    assert!(!b.install_dir().join("data/extra.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(b.install_dir().join("data/small.txt")).unwrap(),
+        "hello, updated world"
+    );
+    assert!(!b.plume.game(GAME).await.unwrap().update_available);
+    // corrupt a file (same size, new mtime): verify detects and repairs it
+    std::fs::write(
+        b.install_dir().join("data/small.txt"),
+        "HELLO, UPDATED WORLD",
+    )
+    .unwrap();
+    let v = b.plume.verify(GAME, NullProgress::arc()).await.unwrap();
+    assert_eq!(v.downloaded_files, 1);
+    assert_eq!(
+        std::fs::read_to_string(b.install_dir().join("data/small.txt")).unwrap(),
+        "hello, updated world"
+    );
+
+    // --- offline: dialog, play offline, pending upload, later push --------------------
+    // Bring A's install up to date too, and make sure it is in sync.
+    a.plume.install(GAME, NullProgress::arc()).await.unwrap();
+    let r = a.play(Arc::new(NoDialogs), false).await;
+    assert_eq!(r.pre_sync, SyncOutcome::UpToDate);
+    let port = server.port;
+    server.stop();
+
+    let ui = ScriptedUi::new();
+    ui.set_launch_offline(false);
+    a.script_next_save("A-offline");
+    let r = a.play(ui.clone(), false).await;
+    assert_eq!(r.pre_sync, SyncOutcome::Cancelled);
+    assert!(r.command.is_empty());
+    assert_eq!(ui.offline_asked.load(Ordering::SeqCst), 1);
+    assert!(
+        a.install_dir().join("next-save.txt").exists(),
+        "game must not have run"
+    );
+
+    ui.set_launch_offline(true);
+    let r = a.play(ui.clone(), false).await;
+    assert_eq!(r.pre_sync, SyncOutcome::Offline);
+    assert_eq!(r.exit_code, Some(0));
+    assert_eq!(r.post_sync, Some(SyncOutcome::PendingUpload));
+    assert_eq!(a.read_save(), "A-offline");
+    assert!(a.record().pending_upload);
+    assert!(a.plume.list_games().await.unwrap_err().is_unreachable());
+    assert_eq!(a.plume.installed().len(), 1, "installed() works offline");
+
+    // Server comes back (same port, same data): pending upload is pushed on next launch.
+    let _server = TestServer::start(&library, &server_data, port);
+    let r = a.play(Arc::new(NoDialogs), false).await;
+    let pushed = match r.pre_sync {
+        SyncOutcome::Pushed { revision } => revision,
+        other => panic!("expected Pushed, got {other:?}"),
+    };
+    assert!(!a.record().pending_upload);
+    assert_eq!(a.record().last_synced_rev.as_deref(), Some(pushed.as_str()));
+    let hist = a.plume.save_history(GAME).await.unwrap();
+    assert_eq!(hist[0].revision_id, pushed);
+
+    // --- uninstall -------------------------------------------------------------------
+    b.plume.uninstall(GAME, true).await.unwrap();
+    assert!(b.plume.installed().is_empty());
+    assert!(!b.install_dir().exists());
+    assert!(matches!(
+        b.plume
+            .play(GAME, Arc::new(NoDialogs), PlayOptions::default())
+            .await,
+        Err(Error::NotInstalled(_))
+    ));
+}
+
+#[tokio::test]
+async fn busy_guard_prevents_concurrent_operations() {
+    let tmp = tempfile::tempdir().unwrap();
+    let library = make_library(tmp.path());
+    let server = TestServer::start(&library, &tmp.path().join("sd"), 0);
+    let a = Device::new(tmp.path(), "a", &server.url());
+    let p1 = a.plume.clone();
+    let p2 = a.plume.clone();
+    let (r1, r2) = tokio::join!(
+        p1.install(GAME, NullProgress::arc()),
+        p2.install(GAME, NullProgress::arc())
+    );
+    let busy = [&r1, &r2]
+        .iter()
+        .filter(|r| matches!(r, Err(Error::Busy(_))))
+        .count();
+    let ok = [&r1, &r2].iter().filter(|r| r.is_ok()).count();
+    // Either they truly overlapped (one Busy) or the first finished before the second began.
+    assert!(ok >= 1 && busy + ok == 2, "{r1:?} {r2:?}");
+}

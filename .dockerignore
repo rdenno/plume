@@ -1,0 +1,13 @@
+target
+**/target
+.git
+.github
+node_modules
+**/node_modules
+data
+games
+docs
+examples
+*.md
+!README.md
+apps

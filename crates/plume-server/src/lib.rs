@@ -1,1 +1,152 @@
+//! `plume-server` — self-hosted, DRM-free game distribution and save-sync server.
+//!
+//! Embed it with [`build_app`] (returns an `axum::Router` plus [`AppState`]) or run it with
+//! [`serve`].
 
+pub mod auth;
+pub mod config;
+pub mod db;
+pub mod error;
+pub mod routes;
+pub mod scan;
+pub mod webhooks;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Context;
+use plume_core::api::ScanReport;
+use sqlx::SqlitePool;
+use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
+
+pub use config::{Config, WebhookConfig};
+pub use error::{AppError, AppResult};
+
+struct Inner {
+    config: Config,
+    db: SqlitePool,
+    scan_lock: Mutex<()>,
+    save_lock: Mutex<()>,
+    webhooks: webhooks::Webhooks,
+}
+
+/// Shared, cheaply clonable server state.
+#[derive(Clone)]
+pub struct AppState {
+    inner: Arc<Inner>,
+}
+
+impl AppState {
+    pub fn config(&self) -> &Config {
+        &self.inner.config
+    }
+    pub fn db(&self) -> &SqlitePool {
+        &self.inner.db
+    }
+    pub fn webhooks(&self) -> &webhooks::Webhooks {
+        &self.inner.webhooks
+    }
+    pub(crate) fn scan_lock(&self) -> &Mutex<()> {
+        &self.inner.scan_lock
+    }
+    pub(crate) fn save_lock(&self) -> &Mutex<()> {
+        &self.inner.save_lock
+    }
+    /// Absolute path of a stored save blob (`blob_path` is relative to the data dir).
+    pub(crate) fn blob_path(&self, rel: &str) -> PathBuf {
+        self.inner.config.data_dir.join(rel)
+    }
+
+    /// Scan the library now (serialized with other scans).
+    pub async fn scan(&self) -> anyhow::Result<ScanReport> {
+        scan::run_scan(self).await
+    }
+
+    /// Spawn the periodic rescan loop (no-op handle if the interval is 0).
+    pub fn spawn_periodic_scan(&self) -> Option<JoinHandle<()>> {
+        let secs = self.config().scan_interval_secs;
+        if secs == 0 {
+            return None;
+        }
+        let state = self.clone();
+        Some(tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(secs));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            tick.tick().await; // first tick fires immediately; the initial scan already ran
+            loop {
+                tick.tick().await;
+                if let Err(e) = state.scan().await {
+                    tracing::error!(error = %format!("{e:#}"), "periodic scan failed");
+                }
+            }
+        }))
+    }
+}
+
+/// Open the database, run migrations, run an initial scan and build the HTTP router.
+pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState)> {
+    tokio::fs::create_dir_all(&config.library_dir)
+        .await
+        .with_context(|| format!("creating library dir {}", config.library_dir.display()))?;
+    tokio::fs::create_dir_all(config.saves_dir())
+        .await
+        .context("creating saves dir")?;
+    if config.tokens.is_empty() {
+        tracing::warn!("no API tokens configured: authentication is DISABLED");
+    }
+    let pool = db::open(&config).await?;
+    let state = AppState {
+        inner: Arc::new(Inner {
+            webhooks: webhooks::Webhooks::new(config.webhooks.clone()),
+            config,
+            db: pool,
+            scan_lock: Mutex::new(()),
+            save_lock: Mutex::new(()),
+        }),
+    };
+    state.scan().await.context("initial library scan")?;
+    let router = routes::router(state.clone());
+    Ok((router, state))
+}
+
+/// Run the server until ctrl-c / SIGTERM.
+pub async fn serve(config: Config) -> anyhow::Result<()> {
+    let bind = config.bind;
+    let (app, state) = build_app(config).await?;
+    let listener = tokio::net::TcpListener::bind(bind)
+        .await
+        .with_context(|| format!("binding {bind}"))?;
+    tracing::info!(addr = %listener.local_addr()?, library = %state.config().library_dir.display(), "plume-server listening");
+    let background = state.spawn_periodic_scan();
+    let result = axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await;
+    if let Some(h) = background {
+        h.abort();
+    }
+    result.context("server error")
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = term => {},
+    }
+    tracing::info!("shutting down");
+}
