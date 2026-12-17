@@ -49,27 +49,50 @@ fn find_cover(dir: &Path) -> Option<String> {
         .find(|name| dir.join(META_DIR).join(name).is_file())
 }
 
+/// Where a game's files and its `plume.toml` / `.plume/` live. They differ for games that
+/// came from an archive or installer: files are in the unpacked tree, while metadata stays
+/// next to the source in the library.
+struct GameDirs {
+    /// `None` while the game is still being unpacked (placeholder with an empty manifest).
+    root: Option<PathBuf>,
+    meta_dir: PathBuf,
+}
+
+fn read_meta(dir: &Path) -> Result<Option<GameMeta>, String> {
+    match std::fs::read_to_string(dir.join(META_FILE)) {
+        Ok(text) => GameMeta::parse(&text).map(Some).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("reading {META_FILE}: {e}")),
+    }
+}
+
 fn inspect_dir(
     slug: &str,
-    dir: &Path,
+    dirs: &GameDirs,
     cache: &HashMap<String, (u64, i64, String)>,
 ) -> anyhow::Result<Inspected> {
-    let (meta, meta_error) = match std::fs::read_to_string(dir.join(META_FILE)) {
-        Ok(text) => match GameMeta::parse(&text) {
-            Ok(m) => (m, None),
-            Err(e) => (GameMeta::default(), Some(e.to_string())),
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (GameMeta::default(), None),
-        Err(e) => (
-            GameMeta::default(),
-            Some(format!("reading {META_FILE}: {e}")),
+    let mut found = read_meta(&dirs.meta_dir);
+    if matches!(found, Ok(None)) {
+        if let Some(root) = dirs.root.as_ref().filter(|r| **r != dirs.meta_dir) {
+            found = read_meta(root);
+        }
+    }
+    let (meta, meta_error) = match found {
+        Ok(m) => (m.unwrap_or_default(), None),
+        Err(e) => (GameMeta::default(), Some(e)),
+    };
+    let (manifest, scanned) = match &dirs.root {
+        Some(root) => build_manifest(slug, meta.version.clone(), root, cache)?,
+        None => (
+            GameManifest::new(slug, meta.version.clone(), Vec::new()),
+            Vec::new(),
         ),
     };
-    let (manifest, scanned) = build_manifest(slug, meta.version.clone(), dir, cache)?;
+    let cover = find_cover(&dirs.meta_dir).or_else(|| dirs.root.as_deref().and_then(find_cover));
     Ok(Inspected {
         meta,
         meta_error,
-        cover: find_cover(dir),
+        cover,
         manifest,
         scanned,
     })
@@ -114,12 +137,46 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
     let mut report = ScanReport::default();
 
     let library = state.config().library_dir.clone();
-    let (found, mut discover_errors) = tokio::task::spawn_blocking(move || {
+    let (mut found, mut discover_errors) = tokio::task::spawn_blocking(move || {
         let mut errs = Vec::new();
         discover(&library, &mut errs).map(|f| (f, errs))
     })
     .await??;
     report.errors.append(&mut discover_errors);
+
+    // Archives / installers become games too: unpack sources decide which directories are
+    // plain games and which are inputs for the unpack worker.
+    let mut items: Vec<(String, GameDirs)> = Vec::new();
+    if state.config().unpack.enabled {
+        let library = state.config().library_dir.clone();
+        let plan = tokio::task::spawn_blocking(move || crate::unpack::plan(&library)).await??;
+        for w in &plan.warnings {
+            tracing::warn!("{w}");
+            report.errors.push(w.clone());
+        }
+        found.retain(|(slug, _)| !plan.skip_dirs.contains(slug));
+        let unpack_dir = state.config().unpack_dir();
+        for src in state.sync_unpack_sources(&plan).await? {
+            let ready = src.status == plume_core::api::UnpackStatus::Ready;
+            items.push((
+                src.slug.clone(),
+                GameDirs {
+                    root: ready.then(|| unpack_dir.join(&src.slug)),
+                    meta_dir: state.config().library_dir.join(&src.slug),
+                },
+            ));
+        }
+    }
+    items.extend(found.into_iter().map(|(slug, dir)| {
+        (
+            slug,
+            GameDirs {
+                root: Some(dir.clone()),
+                meta_dir: dir,
+            },
+        )
+    }));
+    items.sort_by(|a, b| a.0.cmp(&b.0));
 
     let existing: HashMap<String, ExistingGame> = sqlx::query_as::<_, ExistingGame>(
         "SELECT id, manifest_hash, meta_json, cover_file FROM games",
@@ -133,8 +190,14 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
     let mut present = HashSet::new();
     let mut events_out: Vec<(&'static str, serde_json::Value)> = Vec::new();
 
-    for (slug, dir) in found {
+    let mut changed_ids: Vec<String> = Vec::new();
+    for (slug, dirs) in items {
         present.insert(slug.clone());
+        if dirs.root.is_none() && existing.contains_key(&slug) {
+            // Still (re)unpacking: keep what we have until the new tree is ready.
+            report.unchanged += 1;
+            continue;
+        }
         let cache: HashMap<String, (u64, i64, String)> = sqlx::query_as::<_, CachedFile>(
             "SELECT path, size, mtime_ns, sha256 FROM game_files WHERE game_id = ?",
         )
@@ -147,7 +210,7 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
 
         let inspected = {
             let slug = slug.clone();
-            tokio::task::spawn_blocking(move || inspect_dir(&slug, &dir, &cache)).await?
+            tokio::task::spawn_blocking(move || inspect_dir(&slug, &dirs, &cache)).await?
         };
         let inspected = match inspected {
             Ok(i) => i,
@@ -182,6 +245,7 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| title_from_slug(&slug));
         store_game(pool, &slug, &title, &meta_json, &inspected).await?;
+        changed_ids.push(slug.clone());
         let data = json!({
             "game_id": slug,
             "title": title,
@@ -209,7 +273,13 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        for table in ["game_metadata", "game_save_paths", "detected_save_paths"] {
+        for table in [
+            "game_metadata",
+            "game_save_paths",
+            "detected_save_paths",
+            "game_launch",
+            "launch_pins",
+        ] {
             sqlx::query(&format!("DELETE FROM {table} WHERE game_id = ?"))
                 .bind(id)
                 .execute(&mut *tx)
@@ -222,6 +292,12 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         events_out.push((events::LIBRARY_GAME_REMOVED, json!({ "game_id": id })));
     }
     report.removed.sort();
+
+    // Launch detection reads a few small files per changed game (and every game never
+    // analysed before); it runs before wishlist fulfilment and save-path matching so learned ids can feed them.
+    if let Err(e) = state.detect_launch_for(Some(&changed_ids)).await {
+        tracing::warn!(error = %format!("{e:#}"), "launch detection failed");
+    }
 
     let fulfilled = fulfil_wishlist(pool).await?;
     for item in &fulfilled {
@@ -336,11 +412,26 @@ async fn fulfil_wishlist(pool: &SqlitePool) -> anyhow::Result<Vec<WishlistItem>>
     let games: Vec<MatchGame> = sqlx::query_as("SELECT id, title, igdb_id, steam_appid FROM games")
         .fetch_all(pool)
         .await?;
+    // GOG product ids learned from `goggame-<id>.info` files.
+    let learned_gog: HashMap<String, u64> = sqlx::query_as::<_, (String, i64)>(
+        "SELECT game_id, gog_id FROM game_launch WHERE gog_id IS NOT NULL",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|(g, v)| (g, v as u64))
+    .collect();
     let mut out = Vec::new();
     for mut row in pending {
         let norm = normalize_title(&row.title);
         let hit = games.iter().find(|g| {
-            (row.igdb_id.is_some() && row.igdb_id == g.igdb_id)
+            (row.gog_id.is_some()
+                && row.gog_id.map(|v| v as u64)
+                    == learned_gog
+                        .get(&g.id)
+                        .copied()
+                        .or_else(|| crate::discover::annotate::game_gog_id(&g.id)))
+                || (row.igdb_id.is_some() && row.igdb_id == g.igdb_id)
                 || (row.steam_appid.is_some() && row.steam_appid == g.steam_appid)
                 || (!norm.is_empty()
                     && (norm == normalize_title(&g.title) || norm == normalize_title(&g.id)))

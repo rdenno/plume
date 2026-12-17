@@ -10,6 +10,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use anyhow::Context;
+use plume_core::launch_detect::LudusaviLaunch;
 use plume_core::meta::normalize_title;
 use plume_core::savepath::{LudusaviFile, LudusaviGame, LudusaviSteam};
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
@@ -26,6 +27,11 @@ pub struct LudusaviEntry {
     pub steam_ids: Vec<u64>,
     pub game: LudusaviGame,
     install_dirs: Vec<String>,
+    /// Whether the entry has `save`-tagged files (entries kept only for their `launch`
+    /// list do not take part in save-path matching).
+    pub has_save: bool,
+    /// `launch` templates (`<base>/Game.exe`) with the `os` / `bit` they apply to.
+    pub launch: Vec<LudusaviLaunch>,
 }
 
 impl LudusaviEntry {
@@ -64,6 +70,59 @@ struct RawGame {
     install_dir: Option<BTreeMap<String, IgnoredAny>>,
     steam: Option<LudusaviSteam>,
     id: Option<RawIds>,
+    launch: Option<BTreeMap<String, Option<Vec<RawLaunch>>>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RawLaunch {
+    when: Vec<RawWhen>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RawWhen {
+    os: Option<String>,
+    bit: Option<u8>,
+}
+
+/// Most launch templates kept per entry (some entries list hundreds of scripts).
+const MAX_LAUNCH_PER_ENTRY: usize = 32;
+
+fn convert_launch(raw: Option<BTreeMap<String, Option<Vec<RawLaunch>>>>) -> Vec<LudusaviLaunch> {
+    let mut out: Vec<LudusaviLaunch> = Vec::new();
+    for (template, entries) in raw.unwrap_or_default() {
+        if !template.starts_with("<base>/") {
+            continue;
+        }
+        // Store conditions are irrelevant here; only distinct (os, bit) pairs matter.
+        let mut combos: Vec<(Option<String>, Option<u8>)> = Vec::new();
+        for e in entries.unwrap_or_default() {
+            if e.when.is_empty() {
+                combos.push((None, None));
+            }
+            for w in e.when {
+                combos.push((w.os, w.bit));
+            }
+        }
+        if combos.is_empty() {
+            combos.push((None, None));
+        }
+        combos.sort();
+        combos.dedup();
+        for (os, bit) in combos {
+            out.push(LudusaviLaunch {
+                template: template.clone(),
+                os,
+                bit,
+            });
+        }
+        if out.len() >= MAX_LAUNCH_PER_ENTRY {
+            out.truncate(MAX_LAUNCH_PER_ENTRY);
+            break;
+        }
+    }
+    out
 }
 
 #[derive(Deserialize, Default)]
@@ -74,7 +133,7 @@ struct RawIds {
 }
 
 impl RawGame {
-    /// `None` when the entry has no `save`-tagged files (nothing to sync).
+    /// `None` when the entry has neither `save`-tagged files nor launch entries.
     fn into_entry(self, name: String) -> Option<LudusaviEntry> {
         let mut files = BTreeMap::new();
         let mut has_save = false;
@@ -87,7 +146,8 @@ impl RawGame {
             has_save |= f.tags.iter().any(|t| t == "save");
             files.insert(path, f);
         }
-        if !has_save {
+        let launch = convert_launch(self.launch);
+        if !has_save && launch.is_empty() {
             return None;
         }
         let steam_id = self.steam.as_ref().and_then(|s| s.id);
@@ -113,6 +173,8 @@ impl RawGame {
                 steam: steam_id.map(|id| LudusaviSteam { id: Some(id) }),
             },
             install_dirs,
+            has_save,
+            launch,
         })
     }
 }
@@ -182,7 +244,12 @@ impl LudusaviIndex {
 
     fn from_entries(entries: Vec<LudusaviEntry>) -> Self {
         let mut idx = LudusaviIndex::default();
-        for (i, e) in entries.iter().enumerate() {
+        // Entries with saves are indexed first so launch-only entries never shadow them.
+        let order = (0..entries.len())
+            .filter(|&i| entries[i].has_save)
+            .chain((0..entries.len()).filter(|&i| !entries[i].has_save));
+        for i in order {
+            let e = &entries[i];
             idx.by_name.insert(e.name.clone(), i);
             for id in &e.steam_ids {
                 idx.by_steam.entry(*id).or_insert(i);
@@ -215,29 +282,51 @@ impl LudusaviIndex {
     /// normalized slug against `installDir` names (and entry titles). Returns the entry and a
     /// short description of how it matched.
     pub fn find(&self, q: &MatchQuery<'_>) -> Option<(&LudusaviEntry, &'static str)> {
+        self.find_where(q, |e| e.has_save)
+    }
+
+    /// Like [`find`](Self::find) but also considers entries that only carry `launch` data.
+    pub fn find_any(&self, q: &MatchQuery<'_>) -> Option<(&LudusaviEntry, &'static str)> {
+        self.find_where(q, |_| true)
+    }
+
+    fn find_where(
+        &self,
+        q: &MatchQuery<'_>,
+        ok: impl Fn(&LudusaviEntry) -> bool,
+    ) -> Option<(&LudusaviEntry, &'static str)> {
+        let get = |i: usize| Some(&self.entries[i]).filter(|e| ok(e));
         if let Some(name) = q.ludusavi_name.map(str::trim).filter(|n| !n.is_empty()) {
-            if let Some(e) = self.by_name(name) {
+            if let Some(e) = self.by_name.get(name).and_then(|&i| get(i)) {
                 return Some((e, "name"));
             }
-            if let Some(&i) = self.by_title.get(&normalize_title(name)) {
-                return Some((&self.entries[i], "name"));
+            if let Some(e) = self
+                .by_title
+                .get(&normalize_title(name))
+                .and_then(|&i| get(i))
+            {
+                return Some((e, "name"));
             }
         }
-        if let Some(&i) = q.steam_appid.and_then(|id| self.by_steam.get(&id)) {
-            return Some((&self.entries[i], "steam"));
+        if let Some(e) = q
+            .steam_appid
+            .and_then(|id| self.by_steam.get(&id))
+            .and_then(|&i| get(i))
+        {
+            return Some((e, "steam"));
         }
         for t in &q.titles {
-            if let Some(&i) = self.by_title.get(&normalize_title(t)) {
-                return Some((&self.entries[i], "title"));
+            if let Some(e) = self.by_title.get(&normalize_title(t)).and_then(|&i| get(i)) {
+                return Some((e, "title"));
             }
         }
         let slug = normalize_title(q.slug);
         if !slug.is_empty() {
-            if let Some(&i) = self.by_install.get(&slug) {
-                return Some((&self.entries[i], "install_dir"));
+            if let Some(e) = self.by_install.get(&slug).and_then(|&i| get(i)) {
+                return Some((e, "install_dir"));
             }
-            if let Some(&i) = self.by_title.get(&slug) {
-                return Some((&self.entries[i], "slug"));
+            if let Some(e) = self.by_title.get(&slug).and_then(|&i| get(i)) {
+                return Some((e, "slug"));
             }
         }
         None
@@ -365,6 +454,7 @@ impl AppState {
                 tracing::info!(entries = idx.len(), "Ludusavi manifest updated");
                 self.ludusavi().set(idx);
                 self.rematch_save_paths().await?;
+                self.detect_launch_for(None).await?;
                 Ok(true)
             }
             None => {
@@ -389,7 +479,8 @@ impl AppState {
             "Ludusavi manifest loaded"
         );
         self.ludusavi().set(idx);
-        self.rematch_save_paths().await
+        self.rematch_save_paths().await?;
+        self.detect_launch_for(None).await
     }
 
     /// Background task: cached copy first (instant matches), then download/refresh loop.

@@ -232,6 +232,9 @@ pub struct WishlistRow {
     pub status: String,
     pub game_id: Option<String>,
     pub notes: Option<String>,
+    pub gog_id: Option<i64>,
+    pub cover_url: Option<String>,
+    pub store_url: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -247,17 +250,17 @@ impl From<WishlistRow> for WishlistItem {
             status: WishlistStatus::parse(&r.status).unwrap_or(WishlistStatus::Wanted),
             game_id: r.game_id,
             notes: r.notes,
-            gog_id: None,
-            cover_url: None,
-            store_url: None,
+            gog_id: r.gog_id.map(|v| v as u64),
+            cover_url: r.cover_url,
+            store_url: r.store_url,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
     }
 }
 
-const WISH_COLS: &str =
-    "id, title, igdb_id, steam_appid, platform, status, game_id, notes, created_at, updated_at";
+const WISH_COLS: &str = "id, title, igdb_id, steam_appid, platform, status, game_id, notes, \
+                         gog_id, cover_url, store_url, created_at, updated_at";
 
 pub async fn list_wishlist(pool: &SqlitePool) -> sqlx::Result<Vec<WishlistRow>> {
     sqlx::query_as(&format!("SELECT {WISH_COLS} FROM wishlist ORDER BY id"))
@@ -278,14 +281,18 @@ pub async fn insert_wishlist(
     now: i64,
 ) -> sqlx::Result<i64> {
     let res = sqlx::query(
-        "INSERT INTO wishlist (title, igdb_id, steam_appid, platform, status, notes, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, 'wanted', ?, ?, ?)",
+        "INSERT INTO wishlist (title, igdb_id, steam_appid, platform, status, notes, gog_id, \
+         cover_url, store_url, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, 'wanted', ?, ?, ?, ?, ?, ?)",
     )
     .bind(item.title.trim())
     .bind(item.igdb_id.map(|v| v as i64))
     .bind(item.steam_appid.map(|v| v as i64))
     .bind(&item.platform)
     .bind(&item.notes)
+    .bind(item.gog_id.map(|v| v as i64))
+    .bind(&item.cover_url)
+    .bind(&item.store_url)
     .bind(now)
     .bind(now)
     .execute(pool)

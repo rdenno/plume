@@ -1,0 +1,425 @@
+{
+ "pages": 562,
+ "currentlyShownProductCount": 1685,
+ "productCount": 1685,
+ "products": [
+  {
+   "id": "1456460669",
+   "slug": "baldurs_gate_iii",
+   "features": [
+    {
+     "name": "Achievements",
+     "slug": "achievements"
+    },
+    {
+     "name": "Controller support",
+     "slug": "controller_support"
+    },
+    {
+     "name": "Co-op",
+     "slug": "coop"
+    },
+    {
+     "name": "Multi-player",
+     "slug": "galaxy_multiplayer"
+    },
+    {
+     "name": "Multi-player",
+     "slug": "multi"
+    },
+    {
+     "name": "Overlay",
+     "slug": "overlay"
+    },
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/12eb24fb7b04b4dacab55fdfc1c58f4c3539dc17955282317e50c621a12fa436_{formatter}.jpg",
+    "https://images.gog-statics.com/48327bab9f9d3b910cb476a59f9123fdb523fafe408cf3f72059073bf3360619_{formatter}.jpg"
+   ],
+   "releaseDate": "2023.08.03",
+   "storeReleaseDate": "2020.10.06",
+   "productType": "game",
+   "title": "Baldur's Gate 3",
+   "coverHorizontal": "https://images.gog-statics.com/0a805be8cf3d0848483595fb492b2f99d6def432e2fb9ed42c029cb38f9ccfdd.png",
+   "coverVertical": "https://images.gog-statics.com/6f504c7fd4dcfb1bf964624f44b590390c88111d9fac6c0d0365f2c57b700a06.jpg",
+   "logo": "https://images.gog-statics.com/ac40b40a610a5564fb1a2fdba8fc8156f7673ad7b71d102ca6882ada0df728da.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/6142569dc721f23b35277e83ac93173e472e36215f8c7b71dc005b132bda3319.jpg",
+   "developers": [
+    "Larian Studios"
+   ],
+   "publishers": [
+    "Larian Studios"
+   ],
+   "operatingSystems": [
+    "windows",
+    "osx"
+   ],
+   "price": {
+    "final": "$38.99",
+    "base": "$59.99",
+    "discount": "-35%",
+    "finalMoney": {
+     "amount": "38.99",
+     "currency": "USD",
+     "discount": "21.00"
+    },
+    "baseMoney": {
+     "amount": "59.99",
+     "currency": "USD"
+    }
+   },
+   "productState": "default",
+   "genres": [
+    {
+     "name": "Role-playing",
+     "slug": "rpg"
+    },
+    {
+     "name": "Turn-based",
+     "slug": "turnbased"
+    },
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    },
+    {
+     "name": "Story Rich",
+     "slug": "story-rich"
+    },
+    {
+     "name": "Atmospheric",
+     "slug": "atmospheric"
+    },
+    {
+     "name": "Role-playing",
+     "slug": "role-playing"
+    },
+    {
+     "name": "Exploration",
+     "slug": "exploration"
+    }
+   ],
+   "reviewsRating": 46,
+   "reviewsCount": 9356,
+   "editions": [],
+   "storeLink": "https://www.gog.com/en/game/baldurs_gate_iii"
+  },
+  {
+   "id": "1274966284",
+   "slug": "cyberpunk_2077_ultimate_edition",
+   "features": [
+    {
+     "name": "Achievements",
+     "slug": "achievements"
+    },
+    {
+     "name": "Cloud saves",
+     "slug": "cloud_saves"
+    },
+    {
+     "name": "Controller support",
+     "slug": "controller_support"
+    },
+    {
+     "name": "Overlay",
+     "slug": "overlay"
+    },
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/459b8cac440be3b3f8cb5a19af7f11d03cca6de40cc2cafb017e9d186f85ca6c_{formatter}.jpg",
+    "https://images.gog-statics.com/5dbab7de0eedc99eb56bf6b8955d1210e02f9cb8185536ca8c4c89027ed89a1c_{formatter}.jpg"
+   ],
+   "releaseDate": "2023.09.26",
+   "storeReleaseDate": "2023.09.26",
+   "productType": "pack",
+   "title": "Cyberpunk 2077: Ultimate Edition",
+   "coverHorizontal": "https://images.gog-statics.com/257b1513b1de9146a3e003b3766f14b0073f0152c4eddc01223dc3585ba50320.png",
+   "coverVertical": "https://images.gog-statics.com/499f5ff7f05b67c5d0cdcf94ac60915b4ac7c4bd8b5ad3b94585c5f4945cbf38.jpg",
+   "logo": "https://images.gog-statics.com/3e9fd0728cf8903162b52842f55f9ed01aef9ea0de6f7dadf48d92e61bd5d67a.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/262d408c0d0a5edc2bf69ca026e00261c574ac250d5c3cb19d4c21beee420e54.jpg",
+   "developers": [
+    "CD PROJEKT RED"
+   ],
+   "publishers": [
+    "CD PROJEKT RED"
+   ],
+   "operatingSystems": [
+    "windows",
+    "osx"
+   ],
+   "price": {
+    "final": "$31.99",
+    "base": "$79.99",
+    "discount": "-60%",
+    "finalMoney": {
+     "amount": "31.99",
+     "currency": "USD",
+     "discount": "48.00"
+    },
+    "baseMoney": {
+     "amount": "79.99",
+     "currency": "USD"
+    }
+   },
+   "productState": "default",
+   "genres": [
+    {
+     "name": "Role-playing",
+     "slug": "rpg"
+    },
+    {
+     "name": "Action",
+     "slug": "action"
+    },
+    {
+     "name": "Sci-fi",
+     "slug": "scifi"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Action",
+     "slug": "action"
+    },
+    {
+     "name": "Story Rich",
+     "slug": "story-rich"
+    },
+    {
+     "name": "Atmospheric",
+     "slug": "atmospheric"
+    },
+    {
+     "name": "Role-playing",
+     "slug": "role-playing"
+    },
+    {
+     "name": "Sci-fi",
+     "slug": "sci-fi"
+    }
+   ],
+   "reviewsRating": 43,
+   "reviewsCount": 830,
+   "editions": [
+    {
+     "id": 2093619782,
+     "name": "Base Edition",
+     "isRootEdition": true
+    },
+    {
+     "id": 1274966284,
+     "name": "Ultimate Edition",
+     "isRootEdition": false
+    }
+   ],
+   "storeLink": "https://www.gog.com/en/game/cyberpunk_2077_ultimate_edition"
+  },
+  {
+   "id": "1207658924",
+   "slug": "the_witcher",
+   "features": [
+    {
+     "name": "Cloud saves",
+     "slug": "cloud_saves"
+    },
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/84aa9ca13d2dbbaaf9208d54690b015ec15643c021ada3f3d66f080ab2430047_{formatter}.jpg",
+    "https://images.gog-statics.com/92186f55b3af6298f62a9b6f99c44f1aabbfcaea578862b1e73da0c10845cb03_{formatter}.jpg"
+   ],
+   "releaseDate": "2007.10.26",
+   "storeReleaseDate": "2011.05.09",
+   "productType": "game",
+   "title": "The Witcher: Enhanced Edition",
+   "coverHorizontal": "https://images.gog-statics.com/37d4a208d1f5bb0e163da540ac894ba46a7d566ede31aaaefc74bbcd46ebd190.png",
+   "coverVertical": "https://images.gog-statics.com/32385c2c39b8715a9ccfb159ed481b55503b96526b00866f75a4af48461615a5.jpg",
+   "logo": "https://images.gog-statics.com/def9381ff2a8047fc343f023e3f976a65818f81381e616ac04094595cb1893a0.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/46d5f76e789d0f335558b4ea79487ef7f1b2864ca67e77e127494882a3571751.jpg",
+   "developers": [
+    "CD PROJEKT RED"
+   ],
+   "publishers": [
+    "CD PROJEKT RED"
+   ],
+   "operatingSystems": [
+    "windows",
+    "osx"
+   ],
+   "price": {
+    "final": "$1.49",
+    "base": "$9.99",
+    "discount": "-85%",
+    "finalMoney": {
+     "amount": "1.49",
+     "currency": "USD",
+     "discount": "8.50"
+    },
+    "baseMoney": {
+     "amount": "9.99",
+     "currency": "USD"
+    }
+   },
+   "productState": "default",
+   "genres": [
+    {
+     "name": "Role-playing",
+     "slug": "rpg"
+    },
+    {
+     "name": "Action",
+     "slug": "action"
+    },
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Action",
+     "slug": "action"
+    },
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    },
+    {
+     "name": "Story Rich",
+     "slug": "story-rich"
+    },
+    {
+     "name": "Atmospheric",
+     "slug": "atmospheric"
+    },
+    {
+     "name": "Role-playing",
+     "slug": "role-playing"
+    }
+   ],
+   "reviewsRating": 46,
+   "reviewsCount": 14173,
+   "editions": [],
+   "storeLink": "https://www.gog.com/en/game/the_witcher"
+  }
+ ],
+ "dreamlistGames": [],
+ "filters": {
+  "genres": [
+   {
+    "name": "Action",
+    "slug": "action"
+   },
+   {
+    "name": "Adventure",
+    "slug": "adventure"
+   },
+   {
+    "name": "Racing",
+    "slug": "racing"
+   },
+   {
+    "name": "Role-playing",
+    "slug": "rpg"
+   },
+   {
+    "name": "Shooter",
+    "slug": "shooter"
+   },
+   {
+    "name": "Simulation",
+    "slug": "simulation"
+   },
+   {
+    "name": "Sports",
+    "slug": "sports"
+   },
+   {
+    "name": "Strategy",
+    "slug": "strategy"
+   }
+  ],
+  "tags": [
+   {
+    "name": "Adventure",
+    "slug": "adventure"
+   },
+   {
+    "name": "Indie",
+    "slug": "indie"
+   },
+   {
+    "name": "Action",
+    "slug": "action"
+   },
+   {
+    "name": "Story Rich",
+    "slug": "story-rich"
+   },
+   {
+    "name": "Atmospheric",
+    "slug": "atmospheric"
+   },
+   {
+    "name": "Fantasy",
+    "slug": "fantasy"
+   },
+   {
+    "name": "2D",
+    "slug": "two-dimensional"
+   },
+   {
+    "name": "Strategy",
+    "slug": "strategy"
+   },
+   {
+    "name": "Role-playing",
+    "slug": "role-playing"
+   },
+   {
+    "name": "Exploration",
+    "slug": "exploration"
+   }
+  ],
+  "releaseStatuses": [
+   {
+    "slug": "new-arrival",
+    "name": "New Arrivals"
+   },
+   {
+    "slug": "upcoming",
+    "name": "Upcoming"
+   },
+   {
+    "slug": "early-access",
+    "name": "Early Access"
+   }
+  ],
+  "types": [
+   "game",
+   "dlc",
+   "extras",
+   "pack"
+  ],
+  "fullGenresList": [],
+  "fullTagsList": []
+ },
+ "searchAlgo": "default"
+}

@@ -9,11 +9,14 @@ use async_trait::async_trait;
 use clap::{Parser, Subcommand};
 use dialoguer::{Confirm, Select};
 use indicatif::{ProgressBar, ProgressStyle};
-use plume_client::fmt::{format_timestamp, human_bytes, human_duration, relative_time};
+use plume_client::fmt::{
+    format_timestamp, human_bytes, human_duration, item_marks, price_label, relative_time,
+};
 use plume_client::{
-    default_launcher, Config, ConflictChoice, ConflictInfo, Error, FixedUi, GameInfo, GameView,
-    InstallPhase, InstallProgress, MetadataMatchRequest, MetadataSource, NewWishlistItem,
-    PlayOptions, Plume, ProgressSink, SavePathSource, SaveSide, SteamLauncher, SyncOutcome, SyncUi,
+    default_launcher, BrowseQuery, Config, ConflictChoice, ConflictInfo, DiscoverItem, Error,
+    FixedUi, GameInfo, GameView, InstallPhase, InstallProgress, LaunchPin, LaunchSource,
+    MetadataMatchRequest, MetadataSource, NewWishlistItem, Platform, PlayOptions, Plume,
+    ProgressSink, SavePathSource, SaveSide, SteamLauncher, SyncOutcome, SyncUi, UnpackStatus,
 };
 
 #[derive(Parser)]
@@ -98,6 +101,58 @@ enum Cmd {
     },
     /// Ask the server to rescan its library.
     Scan,
+    /// Browse the store: games you don't own, deals, new releases; add to the wishlist.
+    Discover {
+        /// Show only this section of the front page (e.g. `trending`, `deals`).
+        #[arg(long)]
+        section: Option<String>,
+        #[command(subcommand)]
+        action: Option<DiscoverCmd>,
+    },
+    /// Show, pin or unpin the launch executable of a game.
+    Launch {
+        id: String,
+        /// Pin this executable (path relative to the game root).
+        #[arg(long, conflicts_with = "unpin")]
+        pin: Option<String>,
+        /// Remove the pinned executable.
+        #[arg(long)]
+        unpin: bool,
+        /// windows, linux or macos (default: this platform).
+        #[arg(long)]
+        platform: Option<String>,
+        /// Arguments for the pinned executable (after `--`).
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum DiscoverCmd {
+    /// Search or list a category.
+    Browse {
+        #[arg(long)]
+        category: Option<String>,
+        /// trending, new, upcoming, rating, discount, price or title.
+        #[arg(long)]
+        sort: Option<String>,
+        /// Only discounted games.
+        #[arg(long)]
+        sale: bool,
+        /// Only DRM-free games.
+        #[arg(long)]
+        drm_free: bool,
+        #[arg(long)]
+        page: Option<u32>,
+        /// Search words.
+        query: Vec<String>,
+    },
+    /// Show the store page of an item (key such as `gog:1207658924`).
+    Show { key: String },
+    /// Add an item to the wishlist.
+    Want { key: String },
+    /// List categories.
+    Categories,
 }
 
 #[derive(Subcommand)]
@@ -286,6 +341,14 @@ async fn run(cli: Cli) -> Result<(), Error> {
         Cmd::Steam { action } => steam(&plume, action).await,
         Cmd::Status => status(&plume).await,
         Cmd::Wishlist { action } => wishlist(&plume, action.unwrap_or(WishlistCmd::List)).await,
+        Cmd::Discover { section, action } => discover(&plume, section, action).await,
+        Cmd::Launch {
+            id,
+            pin,
+            unpin,
+            platform,
+            args,
+        } => launch_cmd(&plume, &id, pin, unpin, platform, args).await,
         Cmd::Scan => {
             let r = plume.scan_library().await?;
             println!(
@@ -395,6 +458,14 @@ fn now() -> i64 {
 }
 
 fn game_state(g: &GameView) -> String {
+    let src = &g.info.source;
+    if src.status != UnpackStatus::Ready {
+        let label = format!("{:?}", src.status).to_lowercase();
+        return match &src.message {
+            Some(m) if !m.is_empty() => format!("{label}: {m}"),
+            _ => label,
+        };
+    }
     match &g.install {
         None => "-".into(),
         Some(_) if g.update_available => "update available".into(),
@@ -837,6 +908,221 @@ async fn wishlist(plume: &Plume, cmd: WishlistCmd) -> Result<(), Error> {
             plume.wishlist_remove(id).await?;
             println!("Removed wishlist item #{id}.");
         }
+    }
+    Ok(())
+}
+
+fn item_rows(items: &[DiscoverItem]) -> Vec<Vec<String>> {
+    items
+        .iter()
+        .map(|i| {
+            vec![
+                i.key.clone(),
+                i.title.clone(),
+                i.release_year.map(|y| y.to_string()).unwrap_or_else(|| {
+                    if i.coming_soon {
+                        "soon".into()
+                    } else {
+                        "-".into()
+                    }
+                }),
+                price_label(i.price.as_ref()),
+                item_marks(i),
+            ]
+        })
+        .collect()
+}
+
+const ITEM_HEADERS: [&str; 5] = ["KEY", "TITLE", "YEAR", "PRICE", "MARKS"];
+
+async fn discover(
+    plume: &Plume,
+    section: Option<String>,
+    action: Option<DiscoverCmd>,
+) -> Result<(), Error> {
+    match action {
+        None => {
+            let home = plume.discover_home().await?;
+            let mut shown = false;
+            for s in home
+                .sections
+                .iter()
+                .filter(|s| section.as_deref().is_none_or(|w| w == s.id))
+            {
+                shown = true;
+                println!("== {} ({}) ==", s.title, s.id);
+                print_table(&ITEM_HEADERS, &item_rows(&s.items));
+                println!();
+            }
+            if !shown {
+                match section {
+                    Some(w) => {
+                        let ids: Vec<&str> = home.sections.iter().map(|s| s.id.as_str()).collect();
+                        println!("No section '{w}'. Available: {}", ids.join(", "));
+                    }
+                    None => println!("Nothing to show (is Discover enabled on the server?)."),
+                }
+            }
+        }
+        Some(DiscoverCmd::Browse {
+            category,
+            sort,
+            sale,
+            drm_free,
+            page,
+            query,
+        }) => {
+            let q = (!query.is_empty()).then(|| query.join(" "));
+            let page = plume
+                .discover_browse(BrowseQuery {
+                    category,
+                    sort,
+                    q,
+                    page,
+                    drm_free_only: drm_free.then_some(true),
+                    on_sale: sale.then_some(true),
+                })
+                .await?;
+            if page.items.is_empty() {
+                println!("No results.");
+                return Ok(());
+            }
+            print_table(&ITEM_HEADERS, &item_rows(&page.items));
+            println!(
+                "page {}{}{}",
+                page.page,
+                page.total_pages
+                    .map(|t| format!(" of {t}"))
+                    .unwrap_or_default(),
+                page.total_results
+                    .map(|t| format!(" ({t} results)"))
+                    .unwrap_or_default()
+            );
+        }
+        Some(DiscoverCmd::Show { key }) => {
+            let d = plume.discover_item(&key).await?;
+            let i = &d.item;
+            println!("{} ({})", i.title, i.key);
+            println!(
+                "  price:      {}   marks: {}",
+                price_label(i.price.as_ref()),
+                item_marks(i)
+            );
+            if let Some(date) = &i.release_date {
+                println!("  released:   {date}");
+            }
+            if !i.genres.is_empty() {
+                println!("  genres:     {}", i.genres.join(", "));
+            }
+            if !i.platforms.is_empty() {
+                println!("  platforms:  {}", i.platforms.join(", "));
+            }
+            if !d.developers.is_empty() {
+                println!("  developer:  {}", d.developers.join(", "));
+            }
+            if let Some(r) = i.rating {
+                println!("  rating:     {r:.0}/100");
+            }
+            for l in &i.stores {
+                println!("  {}: {}", l.store, l.url);
+            }
+            if let Some(desc) = &d.description {
+                println!("\n{desc}");
+            }
+            if !d.similar.is_empty() {
+                println!("\nSimilar:");
+                print_table(&ITEM_HEADERS, &item_rows(&d.similar));
+            }
+        }
+        Some(DiscoverCmd::Want { key }) => {
+            let w = plume.discover_wishlist(&key).await?;
+            println!("'{}' is on the wishlist (#{}).", w.title, w.id);
+        }
+        Some(DiscoverCmd::Categories) => {
+            let cats = plume.discover_categories().await?;
+            let rows: Vec<Vec<String>> = cats
+                .iter()
+                .map(|c| vec![c.id.clone(), c.name.clone(), c.kind.clone()])
+                .collect();
+            print_table(&["ID", "NAME", "KIND"], &rows);
+        }
+    }
+    Ok(())
+}
+
+fn parse_platform(s: Option<&str>) -> Result<Platform, Error> {
+    match s.map(str::to_lowercase).as_deref() {
+        None => Ok(Platform::current()),
+        Some("windows") | Some("win") => Ok(Platform::Windows),
+        Some("linux") => Ok(Platform::Linux),
+        Some("macos") | Some("mac") => Ok(Platform::Macos),
+        Some(o) => Err(Error::Other(format!(
+            "unknown platform '{o}' (windows, linux or macos)"
+        ))),
+    }
+}
+
+async fn launch_cmd(
+    plume: &Plume,
+    id: &str,
+    pin: Option<String>,
+    unpin: bool,
+    platform: Option<String>,
+    args: Vec<String>,
+) -> Result<(), Error> {
+    if let Some(exe) = pin {
+        let platform = parse_platform(platform.as_deref())?;
+        let g = plume
+            .pin_launch(
+                id,
+                LaunchPin {
+                    platform,
+                    exe: exe.clone(),
+                    args,
+                    working_dir: None,
+                },
+            )
+            .await?;
+        println!("Pinned {exe} for {} ({platform:?}).", g.title);
+        return Ok(());
+    }
+    if unpin {
+        let platform = parse_platform(platform.as_deref())?;
+        let g = plume.unpin_launch(id, platform).await?;
+        println!("Unpinned {} ({platform:?}).", g.title);
+        return Ok(());
+    }
+    let g = plume.game(id).await?;
+    let cands = plume.launch_candidates(id).await?;
+    let ls = &g.info.launch_sources;
+    let cur =
+        |p: Platform, t: &Option<plume_client::plume_core::meta::LaunchTarget>, s: LaunchSource| {
+            match t {
+                Some(t) => println!("  {p:?}: {} [{}]", t.exe, format!("{s:?}").to_lowercase()),
+                None => println!("  {p:?}: -"),
+            }
+        };
+    println!("Current launch target for {}:", g.info.title);
+    cur(Platform::Windows, &g.info.meta.launch.windows, ls.windows);
+    cur(Platform::Linux, &g.info.meta.launch.linux, ls.linux);
+    cur(Platform::Macos, &g.info.meta.launch.macos, ls.macos);
+    if cands.is_empty() {
+        println!("\nNo launch candidates found.");
+    } else {
+        println!();
+        let rows: Vec<Vec<String>> = cands
+            .iter()
+            .map(|c| {
+                vec![
+                    format!("{:?}", c.platform).to_lowercase(),
+                    c.exe.clone(),
+                    format!("{:.0}", c.score),
+                    format!("{:?}", c.source).to_lowercase(),
+                    c.reason.clone(),
+                ]
+            })
+            .collect();
+        print_table(&["PLATFORM", "EXE", "SCORE", "SOURCE", "REASON"], &rows);
     }
     Ok(())
 }

@@ -1,0 +1,116 @@
+//! `/api/v1/discover…`: store browsing.
+
+use std::sync::Arc;
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::Json;
+use plume_core::api::{
+    events, BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome,
+    NewWishlistItem, WishlistItem, WishlistStatus,
+};
+use serde_json::json;
+
+use crate::discover::annotate::Annotator;
+use crate::discover::cache::NotFound;
+use crate::discover::{self, BadRequest, Discover};
+use crate::error::{AppError, AppResult};
+use crate::{db, AppState};
+
+fn service(state: &AppState) -> AppResult<&Arc<Discover>> {
+    state
+        .discover()
+        .ok_or_else(|| AppError::bad_request("discover is disabled"))
+}
+
+fn map_err(e: anyhow::Error) -> AppError {
+    if let Some(n) = e.downcast_ref::<NotFound>() {
+        return AppError::NotFound(n.0.clone());
+    }
+    if let Some(b) = e.downcast_ref::<BadRequest>() {
+        return AppError::BadRequest(b.0.clone());
+    }
+    AppError::Internal(e.context("Discover providers unavailable"))
+}
+
+pub async fn home(State(state): State<AppState>) -> AppResult<Json<DiscoverHome>> {
+    let mut home = service(&state)?.home().await.map_err(map_err)?;
+    let ann = Annotator::load(state.db()).await?;
+    discover::annotate_home(&ann, &mut home);
+    Ok(Json(home))
+}
+
+pub async fn browse(
+    State(state): State<AppState>,
+    Query(q): Query<BrowseQuery>,
+) -> AppResult<Json<BrowsePage>> {
+    let mut page = service(&state)?.browse(&q).await.map_err(map_err)?;
+    let ann = Annotator::load(state.db()).await?;
+    discover::annotate_page(&ann, &mut page);
+    Ok(Json(page))
+}
+
+pub async fn categories(State(state): State<AppState>) -> AppResult<Json<Vec<DiscoverCategory>>> {
+    Ok(Json(service(&state)?.categories().await.map_err(map_err)?))
+}
+
+pub async fn item(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> AppResult<Json<DiscoverDetail>> {
+    let mut d = service(&state)?.detail(&key).await.map_err(map_err)?;
+    let ann = Annotator::load(state.db()).await?;
+    discover::annotate_detail(&ann, &mut d);
+    Ok(Json(d))
+}
+
+/// Serialises the check-then-insert below so concurrent requests stay idempotent.
+static WISHLIST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Add a Discover item to the wishlist. Idempotent: an existing matching row (by GOG id,
+/// Steam appid, IGDB id or title) is returned with 200; a new one with 201.
+pub async fn wishlist(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> AppResult<(StatusCode, Json<WishlistItem>)> {
+    let detail = service(&state)?.detail(&key).await.map_err(map_err)?;
+    let item = detail.item;
+    let _guard = WISHLIST_LOCK.lock().await;
+    let ann = Annotator::load(state.db()).await?;
+    if let Some(id) = ann.wishlisted(&item) {
+        if let Some(row) = db::get_wishlist(state.db(), id).await? {
+            return Ok((StatusCode::OK, Json(row.into())));
+        }
+    }
+    let provider = key.split(':').next().unwrap_or_default();
+    let store_url = item
+        .stores
+        .iter()
+        .find(|s| s.store == provider)
+        .or_else(|| item.stores.first())
+        .map(|s| s.url.clone());
+    let new = NewWishlistItem {
+        title: item.title.clone(),
+        igdb_id: item.igdb_id,
+        steam_appid: item.steam_appid,
+        platform: None,
+        notes: None,
+        gog_id: item.gog_id,
+        cover_url: item.cover_url.clone(),
+        store_url,
+    };
+    let now = chrono::Utc::now().timestamp();
+    let id = db::insert_wishlist(state.db(), &new, now).await?;
+    let mut row = db::get_wishlist(state.db(), id)
+        .await?
+        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("inserted wishlist row vanished")))?;
+    if let Some(game) = ann.owned(&item) {
+        // Already in the library: the item is immediately available.
+        row.status = WishlistStatus::Available.as_str().to_string();
+        row.game_id = Some(game);
+        db::update_wishlist(state.db(), &row).await?;
+    }
+    let out: WishlistItem = row.into();
+    state.webhooks().fire(events::WISHLIST_ADDED, json!(out));
+    Ok((StatusCode::CREATED, Json(out)))
+}

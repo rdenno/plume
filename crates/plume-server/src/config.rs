@@ -44,6 +44,10 @@ pub struct Config {
     pub metadata: MetadataConfig,
     /// Ludusavi save-path manifest.
     pub ludusavi: LudusaviConfig,
+    /// Store browsing (GOG / Steam).
+    pub discover: DiscoverConfig,
+    /// Archive / installer unpacking.
+    pub unpack: UnpackConfig,
 }
 
 /// `[metadata]`: online metadata and artwork providers.
@@ -92,6 +96,37 @@ impl MetadataConfig {
     }
 }
 
+/// `[discover]`: store browsing for games you do not own (keyless GOG and Steam endpoints).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiscoverConfig {
+    pub enabled: bool,
+    pub country: String,
+    pub currency: String,
+    pub locale: String,
+    pub gog: bool,
+    pub steam: bool,
+    /// Overrides for tests / mirrors. `None` = the public endpoints. Steam endpoints reuse
+    /// `[metadata] steam_store_base_url` / `steam_cdn_base_url`.
+    pub gog_catalog_base_url: Option<String>,
+    pub gog_api_base_url: Option<String>,
+}
+
+impl Default for DiscoverConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            country: "US".to_string(),
+            currency: "USD".to_string(),
+            locale: "en-US".to_string(),
+            gog: true,
+            steam: true,
+            gog_catalog_base_url: None,
+            gog_api_base_url: None,
+        }
+    }
+}
+
 pub const LUDUSAVI_MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/master/data/manifest.yaml";
 
@@ -130,6 +165,40 @@ impl Default for Config {
             webhooks: Vec::new(),
             metadata: MetadataConfig::default(),
             ludusavi: LudusaviConfig::default(),
+            discover: DiscoverConfig::default(),
+            unpack: UnpackConfig::default(),
+        }
+    }
+}
+
+/// `[unpack]`: turn archives and installers dropped in the library into games.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UnpackConfig {
+    pub enabled: bool,
+    /// Where unpacked games live. Default `<data_dir>/unpacked`.
+    pub dir: Option<PathBuf>,
+    /// Delete the archive/installer files once a game unpacked successfully.
+    pub delete_source_after: bool,
+    /// Cap on the total extracted size of one game.
+    #[serde(alias = "max_bytes")]
+    pub max_unpack_bytes: u64,
+    /// External tools: program names (looked up on `PATH`) or absolute paths.
+    pub innoextract: String,
+    pub sevenzip: String,
+    pub unrar: String,
+}
+
+impl Default for UnpackConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            dir: None,
+            delete_source_after: false,
+            max_unpack_bytes: 512 * 1024 * 1024 * 1024,
+            innoextract: "innoextract".into(),
+            sevenzip: "7z".into(),
+            unrar: "unrar".into(),
         }
     }
 }
@@ -152,6 +221,10 @@ impl Config {
             ludusavi: LudusaviConfig {
                 enabled: false,
                 ..LudusaviConfig::default()
+            },
+            discover: DiscoverConfig {
+                enabled: false,
+                ..DiscoverConfig::default()
             },
             ..Self::default()
         }
@@ -182,6 +255,14 @@ impl Config {
 
     pub fn art_dir(&self) -> PathBuf {
         self.data_dir.join("art")
+    }
+
+    /// Root of unpacked games (`<unpack dir>/<slug>`).
+    pub fn unpack_dir(&self) -> PathBuf {
+        self.unpack
+            .dir
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("unpacked"))
     }
 
     pub fn ludusavi_dir(&self) -> PathBuf {

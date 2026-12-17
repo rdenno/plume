@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use plume_core::api::*;
 use plume_core::manifest::GameManifest;
+use plume_core::meta::Platform;
 use reqwest::{Method, RequestBuilder, Response, StatusCode, Url};
 use serde::de::DeserializeOwned;
 
@@ -14,6 +15,8 @@ const JSON_TIMEOUT: Duration = Duration::from_secs(20);
 const BUNDLE_TIMEOUT: Duration = Duration::from_secs(300);
 /// Metadata match/refresh fetch from external providers synchronously.
 const METADATA_TIMEOUT: Duration = Duration::from_secs(90);
+/// Discover fans out to store providers on a cold cache.
+const DISCOVER_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Thin wrapper around `reqwest` that maps API errors to [`Error`] variants.
 #[derive(Clone)]
@@ -278,6 +281,70 @@ impl ApiClient {
         Ok(())
     }
 
+    pub async fn discover_home(&self) -> Result<DiscoverHome> {
+        self.get_json_long(&["api", "v1", "discover"]).await
+    }
+
+    pub async fn discover_browse(&self, q: &BrowseQuery) -> Result<BrowsePage> {
+        let url = self.url(&["api", "v1", "discover", "browse"])?;
+        let resp = self
+            .send(
+                self.req(Method::GET, url)
+                    .query(&browse_params(q))
+                    .timeout(DISCOVER_TIMEOUT),
+            )
+            .await?;
+        json_body(resp).await
+    }
+
+    pub async fn discover_categories(&self) -> Result<Vec<DiscoverCategory>> {
+        self.get_json_long(&["api", "v1", "discover", "categories"])
+            .await
+    }
+
+    pub async fn discover_item(&self, key: &str) -> Result<DiscoverDetail> {
+        self.get_json_long(&["api", "v1", "discover", "items", key])
+            .await
+    }
+
+    pub async fn discover_wishlist(&self, key: &str) -> Result<WishlistItem> {
+        let url = self.url(&["api", "v1", "discover", "items", key, "wishlist"])?;
+        let resp = self
+            .send(self.req(Method::POST, url).timeout(DISCOVER_TIMEOUT))
+            .await?;
+        json_body(resp).await
+    }
+
+    pub async fn launch_candidates(&self, id: &str) -> Result<Vec<LaunchCandidate>> {
+        self.get_json(&["api", "v1", "games", id, "launch", "candidates"])
+            .await
+    }
+
+    pub async fn pin_launch(&self, id: &str, pin: &LaunchPin) -> Result<GameInfo> {
+        let url = self.url(&["api", "v1", "games", id, "launch"])?;
+        let resp = self
+            .send(self.req(Method::POST, url).timeout(JSON_TIMEOUT).json(pin))
+            .await?;
+        json_body(resp).await
+    }
+
+    pub async fn unpin_launch(&self, id: &str, platform: Platform) -> Result<GameInfo> {
+        let p = platform_str(platform);
+        let url = self.url(&["api", "v1", "games", id, "launch", p])?;
+        let resp = self
+            .send(self.req(Method::DELETE, url).timeout(JSON_TIMEOUT))
+            .await?;
+        json_body(resp).await
+    }
+
+    async fn get_json_long<T: DeserializeOwned>(&self, segments: &[&str]) -> Result<T> {
+        let url = self.url(segments)?;
+        let resp = self
+            .send(self.req(Method::GET, url).timeout(DISCOVER_TIMEOUT))
+            .await?;
+        json_body(resp).await
+    }
+
     pub async fn scan(&self) -> Result<ScanReport> {
         let url = self.url(&["api", "v1", "library", "scan"])?;
         let resp = self
@@ -288,6 +355,38 @@ impl ApiClient {
             .await?;
         resp.json().await.map_err(map_send_error)
     }
+}
+
+pub(crate) fn platform_str(p: Platform) -> &'static str {
+    match p {
+        Platform::Windows => "windows",
+        Platform::Linux => "linux",
+        Platform::Macos => "macos",
+    }
+}
+
+/// Query-string pairs for `GET /discover/browse`; unset fields are skipped.
+pub(crate) fn browse_params(q: &BrowseQuery) -> Vec<(&'static str, String)> {
+    let mut v = Vec::new();
+    if let Some(c) = &q.category {
+        v.push(("category", c.clone()));
+    }
+    if let Some(s) = &q.sort {
+        v.push(("sort", s.clone()));
+    }
+    if let Some(s) = &q.q {
+        v.push(("q", s.clone()));
+    }
+    if let Some(p) = q.page {
+        v.push(("page", p.to_string()));
+    }
+    if let Some(b) = q.drm_free_only {
+        v.push(("drm_free_only", b.to_string()));
+    }
+    if let Some(b) = q.on_sale {
+        v.push(("on_sale", b.to_string()));
+    }
+    v
 }
 
 async fn json_body<T: DeserializeOwned>(resp: Response) -> Result<T> {
@@ -323,6 +422,15 @@ pub(crate) fn error_from_response(status: StatusCode, body: &str) -> Error {
         StatusCode::UNAUTHORIZED => Error::Unauthorized,
         StatusCode::NOT_FOUND if code == "no_saves" => Error::NoSaves,
         StatusCode::NOT_FOUND => Error::NotFound(message),
+        StatusCode::CONFLICT if code == "not_ready" => {
+            let status = message
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .next()
+                .filter(|w| matches!(*w, "pending" | "unpacking" | "failed" | "unsupported"))
+                .unwrap_or("not_ready")
+                .to_string();
+            Error::NotReady(status, message)
+        }
         StatusCode::CONFLICT => Error::Conflict {
             head: api.and_then(|a| a.head).map(Box::new),
         },
@@ -374,6 +482,70 @@ mod tests {
             error_from_response(StatusCode::BAD_REQUEST, "garbage"),
             Error::Api { status: 400, .. }
         ));
+    }
+
+    #[test]
+    fn not_ready_mapping() {
+        let e = error_from_response(
+            StatusCode::CONFLICT,
+            r#"{"code":"not_ready","message":"unpacking: extracting setup.exe"}"#,
+        );
+        match e {
+            Error::NotReady(s, m) => {
+                assert_eq!(s, "unpacking");
+                assert!(m.contains("setup.exe"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            error_from_response(StatusCode::CONFLICT, r#"{"code":"not_ready","message":"x"}"#),
+            Error::NotReady(s, _) if s == "not_ready"
+        ));
+        assert!(matches!(
+            error_from_response(StatusCode::CONFLICT, r#"{"code":"conflict","message":"x"}"#),
+            Error::Conflict { .. }
+        ));
+    }
+
+    #[test]
+    fn discover_urls_and_query() {
+        let api = ApiClient::new(&Config::default()).unwrap();
+        let u = api
+            .url(&["api", "v1", "discover", "items", "gog:123 x/y", "wishlist"])
+            .unwrap();
+        assert_eq!(u.path(), "/api/v1/discover/items/gog:123%20x%2Fy/wishlist");
+        let u = api
+            .url(&["api", "v1", "games", "g", "launch", "linux"])
+            .unwrap();
+        assert_eq!(u.path(), "/api/v1/games/g/launch/linux");
+
+        assert!(browse_params(&BrowseQuery::default()).is_empty());
+        let q = BrowseQuery {
+            category: Some("rpg".into()),
+            sort: Some("new".into()),
+            q: Some("a&b".into()),
+            page: Some(2),
+            drm_free_only: Some(true),
+            on_sale: None,
+        };
+        let p = browse_params(&q);
+        assert_eq!(
+            p,
+            vec![
+                ("category", "rpg".to_string()),
+                ("sort", "new".into()),
+                ("q", "a&b".into()),
+                ("page", "2".into()),
+                ("drm_free_only", "true".into())
+            ]
+        );
+        let url = api.url(&["api", "v1", "discover", "browse"]).unwrap();
+        let req = api.http.get(url).query(&p).build().unwrap();
+        assert_eq!(
+            req.url().query(),
+            Some("category=rpg&sort=new&q=a%26b&page=2&drm_free_only=true")
+        );
+        assert_eq!(platform_str(Platform::Macos), "macos");
     }
 
     #[test]

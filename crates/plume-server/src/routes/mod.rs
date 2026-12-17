@@ -1,7 +1,9 @@
 //! HTTP routing.
 
 mod dashboard;
+mod discover;
 mod games;
+mod launch;
 mod metadata;
 mod saves;
 mod wishlist;
@@ -9,7 +11,7 @@ mod wishlist;
 use axum::extract::State;
 use axum::http::header;
 use axum::middleware;
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use plume_core::api::ServerInfo;
 use tower_http::cors::CorsLayer;
@@ -38,12 +40,20 @@ pub fn router(state: AppState) -> Router {
             "/games/{id}/save-paths/detected",
             post(games::detected_paths),
         )
+        .route("/games/{id}/launch", post(launch::pin))
+        .route("/games/{id}/launch/candidates", get(launch::candidates))
+        .route("/games/{id}/launch/{platform}", delete(launch::unpin))
         .route("/games/{id}/metadata/match", post(metadata::match_game))
         .route("/games/{id}/metadata/refresh", post(metadata::refresh))
         .route("/metadata/search", get(metadata::search))
         .route("/games/{id}/saves", get(saves::history).put(saves::upload))
         .route("/games/{id}/saves/latest", get(saves::latest))
         .route("/games/{id}/saves/{rev}", get(saves::download))
+        .route("/discover", get(discover::home))
+        .route("/discover/browse", get(discover::browse))
+        .route("/discover/categories", get(discover::categories))
+        .route("/discover/items/{key}", get(discover::item))
+        .route("/discover/items/{key}/wishlist", post(discover::wishlist))
         .route("/wishlist", get(wishlist::list).post(wishlist::create))
         .route(
             "/wishlist/{id}",

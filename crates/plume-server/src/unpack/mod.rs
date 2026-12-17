@@ -1,0 +1,680 @@
+//! Archives and installers in the library become games (`docs/CONTRACTS.md` §5.3).
+//!
+//! * [`plan`] inspects the library root and finds loose archive/installer files and
+//!   installer-only directories, deriving a slug for each.
+//! * [`AppState::sync_unpack_sources`] reconciles that with the `unpack_jobs` table (new
+//!   sources and changed fingerprints become `pending`).
+//! * A single background worker ([`AppState::spawn_unpack_worker`]) unpacks one game at a
+//!   time into `<unpack dir>/<slug>` via a staging directory and rescans when done.
+//!
+//! The scanner then treats the unpacked directory as the game's root.
+
+pub mod extract;
+pub mod slug;
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use plume_core::api::{GameSource, SourceKind, UnpackStatus};
+use plume_core::meta::{is_valid_slug, META_DIR, META_FILE};
+use sha2::{Digest, Sha256};
+use sqlx::{FromRow, SqlitePool};
+use tokio::sync::Notify;
+
+use crate::AppState;
+use extract::{Format, UnpackError};
+
+/// A game whose files come from archives / installers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceGroup {
+    pub slug: String,
+    pub kind: SourceKind,
+    /// Files that are unpacked (overlaid in this order), relative to the library root.
+    pub primaries: Vec<String>,
+    /// Every file belonging to the source (primaries plus multi-part `.bin` files).
+    pub files: Vec<String>,
+    /// Hash over names, sizes and mtimes of `files`.
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Default)]
+pub struct Plan {
+    pub groups: Vec<SourceGroup>,
+    /// Library directories that belong to a source group (not scanned as plain games).
+    pub skip_dirs: HashSet<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Names ignored when deciding whether a directory only holds installers.
+fn ignorable(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    if n.starts_with('.') || n == META_FILE || n == "thumbs.db" {
+        return true;
+    }
+    const EXTS: &[&str] = &[
+        "txt", "nfo", "md", "url", "sfv", "md5", "sha1", "sha256", "jpg", "jpeg", "png", "webp",
+        "pdf", "diz",
+    ];
+    n.rsplit_once('.').is_some_and(|(_, e)| EXTS.contains(&e))
+}
+
+fn is_part_bin(name: &str) -> Option<String> {
+    let n = name.to_ascii_lowercase();
+    let stem = n.strip_suffix(".bin")?;
+    let (base, num) = stem.rsplit_once('-')?;
+    (!num.is_empty() && num.bytes().all(|b| b.is_ascii_digit())).then(|| base.to_string())
+}
+
+/// An archive/installer we would unpack. A bare `game.exe` is a game, not an installer, so
+/// `.exe` files only count when named like one or when they have `-N.bin` parts.
+fn is_primary(name: &str, all: &[String]) -> bool {
+    match Format::from_name(name) {
+        None => false,
+        Some(Format::Exe) => {
+            let lower = name.to_ascii_lowercase();
+            let stem = slug::strip_known_ext(&lower).to_string();
+            lower.contains("setup")
+                || lower.contains("install")
+                || all
+                    .iter()
+                    .any(|n| is_part_bin(n).as_deref() == Some(stem.as_str()))
+        }
+        Some(_) => true,
+    }
+}
+
+/// Primary files + `.bin` parts among `names`. `None` if some name is not recognised and not
+/// ignorable (so the directory is a plain game directory).
+fn classify_names(names: &[String]) -> Option<(Vec<String>, Vec<String>)> {
+    let mut primaries = Vec::new();
+    let mut parts = Vec::new();
+    for n in names {
+        if ignorable(n) {
+            continue;
+        }
+        if is_primary(n, names) {
+            primaries.push(n.clone());
+        } else if is_part_bin(n).is_some() {
+            parts.push(n.clone());
+        } else {
+            return None;
+        }
+    }
+    if primaries.is_empty() {
+        return None;
+    }
+    // Parts must belong to a primary installer.
+    let stems: HashSet<String> = primaries
+        .iter()
+        .map(|p| slug::strip_known_ext(p).to_ascii_lowercase())
+        .collect();
+    if parts
+        .iter()
+        .any(|p| !stems.contains(&is_part_bin(p).unwrap_or_default()))
+    {
+        return None;
+    }
+    Some((primaries, parts))
+}
+
+fn fingerprint(library: &Path, files: &[String]) -> String {
+    let mut h = Sha256::new();
+    for f in files {
+        h.update(f.as_bytes());
+        match std::fs::metadata(library.join(f)) {
+            Ok(md) => {
+                let mtime = md
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                h.update(md.len().to_le_bytes());
+                h.update(mtime.to_le_bytes());
+            }
+            Err(_) => h.update(b"missing"),
+        }
+        h.update([0]);
+    }
+    hex::encode(h.finalize())
+}
+
+fn kind_of(primaries: &[String]) -> SourceKind {
+    let installer = primaries.iter().any(|p| {
+        matches!(
+            Format::from_name(p),
+            Some(Format::Exe | Format::MojoSh | Format::Apple)
+        )
+    });
+    if installer {
+        SourceKind::Installer
+    } else {
+        SourceKind::Archive
+    }
+}
+
+fn list_names(dir: &Path) -> std::io::Result<Vec<(String, bool)>> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let is_dir = std::fs::metadata(e.path())
+            .map(|m| m.is_dir())
+            .unwrap_or(false);
+        out.push((e.file_name().to_string_lossy().into_owned(), is_dir));
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Inspect the library root (blocking).
+pub fn plan(library: &Path) -> std::io::Result<Plan> {
+    let mut plan = Plan::default();
+    let entries = match list_names(library) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(plan),
+        Err(e) => return Err(e),
+    };
+    // slug -> (primaries, parts) with names relative to the library root.
+    let mut groups: BTreeMap<String, (Vec<String>, Vec<String>)> = BTreeMap::new();
+    let mut add = |slug: String, p: Vec<String>, parts: Vec<String>| {
+        let g = groups.entry(slug).or_default();
+        g.0.extend(p);
+        g.1.extend(parts);
+    };
+
+    // Loose files.
+    let loose: Vec<String> = entries
+        .iter()
+        .filter(|(n, d)| !d && !n.starts_with('.'))
+        .map(|(n, _)| n.clone())
+        .collect();
+    let primaries: Vec<&String> = loose.iter().filter(|n| is_primary(n, &loose)).collect();
+    for p in &primaries {
+        let Some(slug) = slug::slug_from_file_name(p) else {
+            plan.warnings.push(format!(
+                "{p}: cannot derive a game slug from this file name, skipped"
+            ));
+            continue;
+        };
+        let stem = slug::strip_known_ext(p).to_ascii_lowercase();
+        let parts: Vec<String> = loose
+            .iter()
+            .filter(|n| is_part_bin(n).as_deref() == Some(stem.as_str()))
+            .cloned()
+            .collect();
+        add(slug, vec![(*p).clone()], parts);
+    }
+
+    // Installer-only directories and directories that merely carry plume.toml/.plume.
+    let mut dir_groups: BTreeMap<String, ()> = BTreeMap::new();
+    let mut overlay_dirs: HashSet<String> = HashSet::new();
+    let mut real_dirs: HashSet<String> = HashSet::new();
+    for (name, is_dir) in &entries {
+        if !is_dir || name.starts_with('.') {
+            continue;
+        }
+        let inner = match list_names(&library.join(name)) {
+            Ok(i) => i,
+            Err(_) => continue,
+        };
+        let has_subdir = inner
+            .iter()
+            .any(|(n, d)| *d && n != META_DIR && !n.starts_with('.'));
+        let names: Vec<String> = inner
+            .iter()
+            .filter(|(_, d)| !d)
+            .map(|(n, _)| n.clone())
+            .collect();
+        let has_content = inner.iter().any(|(n, d)| {
+            if *d {
+                !n.starts_with('.')
+            } else {
+                !ignorable(n)
+            }
+        });
+        match (!has_subdir).then(|| classify_names(&names)).flatten() {
+            Some((p, parts)) if is_valid_slug(name) => {
+                let rel = |v: Vec<String>| v.into_iter().map(|f| format!("{name}/{f}")).collect();
+                add(name.clone(), rel(p), rel(parts));
+                dir_groups.insert(name.clone(), ());
+            }
+            Some(_) => plan
+                .warnings
+                .push(format!("{name}: invalid slug, installer directory skipped")),
+            None if !has_content => {
+                overlay_dirs.insert(name.clone());
+            }
+            None => {
+                real_dirs.insert(name.clone());
+            }
+        }
+    }
+
+    for (slug, (mut p, mut parts)) in groups {
+        if real_dirs.contains(&slug) {
+            plan.warnings.push(format!(
+                "{slug}: a game directory with this name already exists; {} ignored",
+                p.join(", ")
+            ));
+            continue;
+        }
+        p.sort();
+        parts.sort();
+        let mut files: Vec<String> = p.iter().chain(parts.iter()).cloned().collect();
+        files.sort();
+        files.dedup();
+        let kind = kind_of(&p);
+        let fp = fingerprint(library, &files);
+        if dir_groups.contains_key(&slug) || overlay_dirs.contains(&slug) {
+            plan.skip_dirs.insert(slug.clone());
+        }
+        plan.groups.push(SourceGroup {
+            slug,
+            kind,
+            primaries: p,
+            files,
+            fingerprint: fp,
+        });
+    }
+    Ok(plan)
+}
+
+// ---- persistence ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, FromRow)]
+pub struct JobRow {
+    pub slug: String,
+    pub kind: String,
+    pub files_json: String,
+    pub primaries_json: String,
+    pub fingerprint: String,
+    pub status: String,
+    pub message: Option<String>,
+    pub unpacked_fingerprint: Option<String>,
+    pub source_deleted: i64,
+    pub updated_at: i64,
+}
+
+const JOB_COLS: &str = "slug, kind, files_json, primaries_json, fingerprint, status, message, \
+                        unpacked_fingerprint, source_deleted, updated_at";
+
+fn status_str(s: UnpackStatus) -> &'static str {
+    match s {
+        UnpackStatus::Ready => "ready",
+        UnpackStatus::Pending => "pending",
+        UnpackStatus::Unpacking => "unpacking",
+        UnpackStatus::Failed => "failed",
+        UnpackStatus::Unsupported => "unsupported",
+    }
+}
+
+fn parse_status(s: &str) -> UnpackStatus {
+    match s {
+        "ready" => UnpackStatus::Ready,
+        "unpacking" => UnpackStatus::Unpacking,
+        "failed" => UnpackStatus::Failed,
+        "unsupported" => UnpackStatus::Unsupported,
+        _ => UnpackStatus::Pending,
+    }
+}
+
+impl JobRow {
+    pub fn status(&self) -> UnpackStatus {
+        parse_status(&self.status)
+    }
+
+    pub fn to_source(&self) -> GameSource {
+        GameSource {
+            kind: if self.kind == "installer" {
+                SourceKind::Installer
+            } else {
+                SourceKind::Archive
+            },
+            files: serde_json::from_str(&self.files_json).unwrap_or_default(),
+            status: self.status(),
+            message: self.message.clone(),
+        }
+    }
+}
+
+pub async fn all_jobs(pool: &SqlitePool) -> sqlx::Result<Vec<JobRow>> {
+    sqlx::query_as(&format!("SELECT {JOB_COLS} FROM unpack_jobs ORDER BY slug"))
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn get_job(pool: &SqlitePool, slug: &str) -> sqlx::Result<Option<JobRow>> {
+    sqlx::query_as(&format!(
+        "SELECT {JOB_COLS} FROM unpack_jobs WHERE slug = ?"
+    ))
+    .bind(slug)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Worker wake-up handle; lives in `AppState`.
+#[derive(Default)]
+pub struct Shared {
+    notify: Notify,
+    busy: std::sync::atomic::AtomicBool,
+}
+
+impl Shared {
+    pub fn wake(&self) {
+        self.notify.notify_one();
+    }
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+/// A game produced by an unpack source, as seen by the scanner.
+#[derive(Debug, Clone)]
+pub struct SourceEntry {
+    pub slug: String,
+    pub status: UnpackStatus,
+}
+
+impl AppState {
+    /// Directory holding a game's files: the unpacked tree for archive/installer games, else
+    /// `<library>/<id>`.
+    pub async fn game_root(&self, id: &str) -> sqlx::Result<PathBuf> {
+        if self.config().unpack.enabled && get_job(self.db(), id).await?.is_some() {
+            return Ok(self.config().unpack_dir().join(id));
+        }
+        Ok(self.config().library_dir.join(id))
+    }
+
+    /// `Err(NotReady)` unless the game is a plain directory or fully unpacked.
+    pub async fn ensure_ready(&self, id: &str) -> crate::AppResult<()> {
+        if let Some(job) = get_job(self.db(), id).await? {
+            if job.status() != UnpackStatus::Ready {
+                let msg = job
+                    .message
+                    .clone()
+                    .map(|m| format!(": {m}"))
+                    .unwrap_or_default();
+                return Err(crate::AppError::NotReady(format!(
+                    "game {id} is not ready ({}){msg}",
+                    job.status
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Reconcile the plan with the job table; returns the games sourced from archives.
+    pub(crate) async fn sync_unpack_sources(
+        &self,
+        plan: &Plan,
+    ) -> anyhow::Result<Vec<SourceEntry>> {
+        let pool = self.db();
+        let unpack_dir = self.config().unpack_dir();
+        let existing: BTreeMap<String, JobRow> = all_jobs(pool)
+            .await?
+            .into_iter()
+            .map(|j| (j.slug.clone(), j))
+            .collect();
+        let mut out = Vec::new();
+        let mut wake = false;
+        let seen: HashSet<&str> = plan.groups.iter().map(|g| g.slug.as_str()).collect();
+        for g in &plan.groups {
+            let files_json = serde_json::to_string(&g.files)?;
+            let prim_json = serde_json::to_string(&g.primaries)?;
+            let kind = if g.kind == SourceKind::Installer {
+                "installer"
+            } else {
+                "archive"
+            };
+            let status = match existing.get(&g.slug) {
+                None => {
+                    sqlx::query(
+                        "INSERT INTO unpack_jobs (slug, kind, files_json, primaries_json, \
+                         fingerprint, status, updated_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+                    )
+                    .bind(&g.slug)
+                    .bind(kind)
+                    .bind(&files_json)
+                    .bind(&prim_json)
+                    .bind(&g.fingerprint)
+                    .bind(now())
+                    .execute(pool)
+                    .await?;
+                    wake = true;
+                    UnpackStatus::Pending
+                }
+                Some(row) => {
+                    let changed = row.fingerprint != g.fingerprint;
+                    let dir_missing =
+                        row.status() == UnpackStatus::Ready && !unpack_dir.join(&g.slug).is_dir();
+                    if changed || dir_missing {
+                        sqlx::query(
+                            "UPDATE unpack_jobs SET kind = ?, files_json = ?, primaries_json = ?, \
+                             fingerprint = ?, status = 'pending', message = NULL, \
+                             source_deleted = 0, updated_at = ? WHERE slug = ?",
+                        )
+                        .bind(kind)
+                        .bind(&files_json)
+                        .bind(&prim_json)
+                        .bind(&g.fingerprint)
+                        .bind(now())
+                        .bind(&g.slug)
+                        .execute(pool)
+                        .await?;
+                        wake = true;
+                        UnpackStatus::Pending
+                    } else {
+                        if row.files_json != files_json || row.kind != kind {
+                            sqlx::query(
+                                "UPDATE unpack_jobs SET kind = ?, files_json = ?, \
+                                 primaries_json = ? WHERE slug = ?",
+                            )
+                            .bind(kind)
+                            .bind(&files_json)
+                            .bind(&prim_json)
+                            .bind(&g.slug)
+                            .execute(pool)
+                            .await?;
+                        }
+                        if row.status() == UnpackStatus::Pending {
+                            wake = true;
+                        }
+                        row.status()
+                    }
+                }
+            };
+            out.push(SourceEntry {
+                slug: g.slug.clone(),
+                status,
+            });
+        }
+        for (slug, row) in &existing {
+            if seen.contains(slug.as_str()) {
+                continue;
+            }
+            let kept = row.source_deleted != 0
+                && row.status() == UnpackStatus::Ready
+                && unpack_dir.join(slug).is_dir();
+            if kept {
+                out.push(SourceEntry {
+                    slug: slug.clone(),
+                    status: UnpackStatus::Ready,
+                });
+            } else {
+                sqlx::query("DELETE FROM unpack_jobs WHERE slug = ?")
+                    .bind(slug)
+                    .execute(pool)
+                    .await?;
+                let dir = unpack_dir.join(slug);
+                let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(dir)).await;
+            }
+        }
+        if wake {
+            self.unpack().wake();
+        }
+        Ok(out)
+    }
+
+    /// Resolves once no unpack job is pending or running. Meant for tests and embedders.
+    pub async fn wait_for_unpack_idle(&self) {
+        loop {
+            let pending: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM unpack_jobs WHERE status IN ('pending', 'unpacking')",
+            )
+            .fetch_one(self.db())
+            .await
+            .unwrap_or(0);
+            let busy = self.unpack().busy.load(std::sync::atomic::Ordering::SeqCst);
+            if pending == 0 && !busy {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
+
+    /// Start the single background unpack worker.
+    pub(crate) fn spawn_unpack_worker(&self) {
+        let state = self.clone();
+        tokio::spawn(async move {
+            // Crash recovery: interrupted jobs, and failed/unsupported ones (tools may have
+            // been installed since), run again after a restart.
+            let _ = sqlx::query(
+                "UPDATE unpack_jobs SET status = 'pending', message = NULL \
+                 WHERE status IN ('unpacking', 'failed', 'unsupported')",
+            )
+            .execute(state.db())
+            .await;
+            let _ = tokio::fs::remove_dir_all(state.config().unpack_dir().join(".staging")).await;
+            state.unpack().wake();
+            loop {
+                state.unpack().notify.notified().await;
+                loop {
+                    state
+                        .unpack()
+                        .busy
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    let next: Option<JobRow> = sqlx::query_as(&format!(
+                        "SELECT {JOB_COLS} FROM unpack_jobs WHERE status = 'pending' \
+                         ORDER BY updated_at, slug LIMIT 1"
+                    ))
+                    .fetch_optional(state.db())
+                    .await
+                    .ok()
+                    .flatten();
+                    let Some(job) = next else {
+                        state
+                            .unpack()
+                            .busy
+                            .store(false, std::sync::atomic::Ordering::SeqCst);
+                        break;
+                    };
+                    state.run_unpack_job(job).await;
+                }
+            }
+        });
+    }
+
+    async fn set_job(
+        &self,
+        slug: &str,
+        fingerprint: &str,
+        status: UnpackStatus,
+        message: Option<String>,
+        done: bool,
+    ) -> sqlx::Result<bool> {
+        let r = sqlx::query(
+            "UPDATE unpack_jobs SET status = ?, message = ?, updated_at = ?, \
+             unpacked_fingerprint = CASE WHEN ? THEN fingerprint ELSE unpacked_fingerprint END \
+             WHERE slug = ? AND fingerprint = ?",
+        )
+        .bind(status_str(status))
+        .bind(message)
+        .bind(now())
+        .bind(done)
+        .bind(slug)
+        .bind(fingerprint)
+        .execute(self.db())
+        .await?;
+        Ok(r.rows_affected() > 0)
+    }
+
+    async fn run_unpack_job(&self, job: JobRow) {
+        let slug = job.slug.clone();
+        let fp = job.fingerprint.clone();
+        let started = std::time::Instant::now();
+        let _ = self
+            .set_job(
+                &slug,
+                &fp,
+                UnpackStatus::Unpacking,
+                Some("unpacking".into()),
+                false,
+            )
+            .await;
+        let primaries: Vec<String> = serde_json::from_str(&job.primaries_json).unwrap_or_default();
+        let library = self.config().library_dir.clone();
+        let sources: Vec<PathBuf> = primaries.iter().map(|p| library.join(p)).collect();
+        let cfg = Arc::new(self.config().unpack.clone());
+        let unpack_dir = self.config().unpack_dir();
+        let slug2 = slug.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            if let Some(missing) = sources.iter().find(|s| !s.is_file()) {
+                return Err(UnpackError::failed(format!(
+                    "source file {} is gone",
+                    missing.display()
+                )));
+            }
+            extract::unpack_game(&cfg, &slug2, &sources, &unpack_dir)
+        })
+        .await
+        .unwrap_or_else(|e| Err(UnpackError::failed(format!("unpack task crashed: {e}"))));
+        let (status, message) = match &result {
+            Ok(u) => {
+                tracing::info!(game = %slug, files = u.files, ms = started.elapsed().as_millis() as u64, "unpacked");
+                let note = (u.skipped_links > 0)
+                    .then(|| format!("{} symlinks/hard links skipped", u.skipped_links));
+                (UnpackStatus::Ready, note)
+            }
+            Err(UnpackError::Unsupported(m)) => {
+                tracing::warn!(game = %slug, "unpacking unsupported: {m}");
+                (UnpackStatus::Unsupported, Some(m.clone()))
+            }
+            Err(UnpackError::Failed(m)) => {
+                tracing::warn!(game = %slug, "unpacking failed: {m}");
+                (UnpackStatus::Failed, Some(m.clone()))
+            }
+        };
+        let applied = self
+            .set_job(&slug, &fp, status, message, status == UnpackStatus::Ready)
+            .await
+            .unwrap_or(false);
+        if applied && status == UnpackStatus::Ready && self.config().unpack.delete_source_after {
+            let files: Vec<PathBuf> = serde_json::from_str::<Vec<String>>(&job.files_json)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|f| library.join(f))
+                .collect();
+            let mut all_ok = true;
+            for f in files {
+                if let Err(e) = tokio::fs::remove_file(&f).await {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        all_ok = false;
+                        tracing::warn!(file = %f.display(), error = %e, "deleting unpacked source failed");
+                    }
+                }
+            }
+            if all_ok {
+                let _ = sqlx::query("UPDATE unpack_jobs SET source_deleted = 1 WHERE slug = ?")
+                    .bind(&slug)
+                    .execute(self.db())
+                    .await;
+            }
+        }
+        // (Re)scan so the game's manifest / launch info appear (or the status change shows).
+        if let Err(e) = self.scan().await {
+            tracing::error!(error = %format!("{e:#}"), "rescan after unpack failed");
+        }
+    }
+}

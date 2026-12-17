@@ -1,0 +1,324 @@
+{
+ "pages": 105,
+ "currentlyShownProductCount": 313,
+ "productCount": 313,
+ "products": [
+  {
+   "id": "1897263287",
+   "slug": "mr_records",
+   "features": [
+    {
+     "name": "Achievements",
+     "slug": "achievements"
+    },
+    {
+     "name": "Overlay",
+     "slug": "overlay"
+    },
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/accef54285304dba4f574a0a72961b404433b521be8d71cac484257d3093000d_{formatter}.jpg",
+    "https://images.gog-statics.com/1a1aa84667d463bca13d26e54f784c6d723f25b1ceb9706174bdf5e9b088feae_{formatter}.jpg"
+   ],
+   "releaseDate": "2027.03.25",
+   "storeReleaseDate": null,
+   "productType": "game",
+   "title": "MR. RECORDS",
+   "coverHorizontal": "https://images.gog-statics.com/4632161b521d691da3b989838be5d4aa4b428e530c13a49798d3572108fe879d.png",
+   "coverVertical": "https://images.gog-statics.com/97a0867c90b1e1ad9a40eb4f68d147f76c681ccd9053c6b4f55314b20b76841f.jpg",
+   "logo": "https://images.gog-statics.com/bd3f4e5a0ac0cd942dff47009a86cc89b1ec405a769eb6d0d6fc77df0dec808b.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/35732221e70a1535181b793b4aa55eac1aaa25c6a9e97e79dff9a2e9373ec593.jpg",
+   "developers": [
+    "Glee-Cheese Studio"
+   ],
+   "publishers": [
+    "Wired Productions"
+   ],
+   "operatingSystems": [
+    "windows"
+   ],
+   "price": null,
+   "productState": "coming-soon",
+   "genres": [
+    {
+     "name": "Arcade",
+     "slug": "arcade"
+    },
+    {
+     "name": "Platformer",
+     "slug": "platformer"
+    },
+    {
+     "name": "Adventure",
+     "slug": "adventure"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Story Rich",
+     "slug": "story-rich"
+    },
+    {
+     "name": "Rhythm",
+     "slug": "rhythm"
+    }
+   ],
+   "reviewsRating": 0,
+   "reviewsCount": 0,
+   "editions": [],
+   "storeLink": "https://www.gog.com/en/game/mr_records"
+  },
+  {
+   "id": "1293804420",
+   "slug": "shadow_of_the_road",
+   "features": [
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/03309feeccdcbe90790bb52389d96d3eaba1a53130abf8df34a2529cccfe8096_{formatter}.jpg",
+    "https://images.gog-statics.com/82629ecdb4be915507fe258d7d66ff3d6c7e36aaf4f34f82b34b26067e26a0c3_{formatter}.jpg"
+   ],
+   "releaseDate": "2027.03.10",
+   "storeReleaseDate": null,
+   "productType": "game",
+   "title": "Shadow of the Road",
+   "coverHorizontal": "https://images.gog-statics.com/da41531d0610eefe4f9ec512f9955875fd373c835a1d6f9931fac93bb8560e00.png",
+   "coverVertical": "https://images.gog-statics.com/f8ed50c8e3ff8b44c5be38887b89f12abb576c9d48bf54d2424e8f55d83861be.jpg",
+   "logo": "https://images.gog-statics.com/e3a7b94c8ca583ac059767d9ab29192645e9658e75234d0131c7b4a0d3d8ac87.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/68fb154bde53205feb6a88c83adffd9c6171d83426ab0fa957366f66d42a8c2e.jpg",
+   "developers": [
+    "Another Angle Games"
+   ],
+   "publishers": [
+    "Owlcat Games"
+   ],
+   "operatingSystems": [
+    "windows"
+   ],
+   "price": null,
+   "productState": "coming-soon",
+   "genres": [
+    {
+     "name": "Role-playing",
+     "slug": "rpg"
+    },
+    {
+     "name": "Turn-based",
+     "slug": "turnbased"
+    },
+    {
+     "name": "Tactical",
+     "slug": "tactical"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    },
+    {
+     "name": "Story Rich",
+     "slug": "story-rich"
+    },
+    {
+     "name": "Role-playing",
+     "slug": "role-playing"
+    },
+    {
+     "name": "Exploration",
+     "slug": "exploration"
+    },
+    {
+     "name": "Turn-Based",
+     "slug": "turn-based"
+    }
+   ],
+   "reviewsRating": 0,
+   "reviewsCount": 0,
+   "editions": [],
+   "storeLink": "https://www.gog.com/en/game/shadow_of_the_road"
+  },
+  {
+   "id": "1953477878",
+   "slug": "trainwatch",
+   "features": [
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/01c111304a116601f0a611b03fab203a73e7f6744904e44c5ae02d5414fee16f_{formatter}.jpg",
+    "https://images.gog-statics.com/9a6ae93b5526cd55c885df6c75b3d65f50b35c18f6b33d1a119f736f82cc6696_{formatter}.jpg"
+   ],
+   "releaseDate": "2027.03.10",
+   "storeReleaseDate": null,
+   "productType": "game",
+   "title": "Trainwatch",
+   "coverHorizontal": "https://images.gog-statics.com/1eb804cd8e9dbf5e64e34613bc1dc878c1e99a894406f910be0b634b282ca5f0.png",
+   "coverVertical": "https://images.gog-statics.com/21eaf9688b8882827cd99fd771fa239a85ad796225034cf00bac9c6e672560ee.jpg",
+   "logo": "https://images.gog-statics.com/02f6b604f1f42a703c3ae5db5ac05dfd164656b7d81f9e37d3fb85dc5da99160.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/2b9baca6bb391bf33acb006391ad3704c2aa59f0bbbfb39447bdc03b8ea2e637.jpg",
+   "developers": [
+    "Harvester Games"
+   ],
+   "publishers": [
+    "11 bit studios"
+   ],
+   "operatingSystems": [
+    "windows"
+   ],
+   "price": null,
+   "productState": "coming-soon",
+   "genres": [
+    {
+     "name": "Simulation",
+     "slug": "simulation"
+    },
+    {
+     "name": "Horror",
+     "slug": "horror"
+    },
+    {
+     "name": "Adventure",
+     "slug": "adventure"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Adventure",
+     "slug": "adventure"
+    },
+    {
+     "name": "Atmospheric",
+     "slug": "atmospheric"
+    },
+    {
+     "name": "Exploration",
+     "slug": "exploration"
+    },
+    {
+     "name": "Simulation",
+     "slug": "simulation"
+    },
+    {
+     "name": "Dark",
+     "slug": "dark"
+    }
+   ],
+   "reviewsRating": 0,
+   "reviewsCount": 0,
+   "editions": [],
+   "storeLink": "https://www.gog.com/en/game/trainwatch"
+  }
+ ],
+ "dreamlistGames": [],
+ "filters": {
+  "genres": [
+   {
+    "name": "Action",
+    "slug": "action"
+   },
+   {
+    "name": "Adventure",
+    "slug": "adventure"
+   },
+   {
+    "name": "Racing",
+    "slug": "racing"
+   },
+   {
+    "name": "Role-playing",
+    "slug": "rpg"
+   },
+   {
+    "name": "Shooter",
+    "slug": "shooter"
+   },
+   {
+    "name": "Simulation",
+    "slug": "simulation"
+   },
+   {
+    "name": "Sports",
+    "slug": "sports"
+   },
+   {
+    "name": "Strategy",
+    "slug": "strategy"
+   }
+  ],
+  "tags": [
+   {
+    "name": "Adventure",
+    "slug": "adventure"
+   },
+   {
+    "name": "Indie",
+    "slug": "indie"
+   },
+   {
+    "name": "Action",
+    "slug": "action"
+   },
+   {
+    "name": "Story Rich",
+    "slug": "story-rich"
+   },
+   {
+    "name": "Atmospheric",
+    "slug": "atmospheric"
+   },
+   {
+    "name": "Fantasy",
+    "slug": "fantasy"
+   },
+   {
+    "name": "2D",
+    "slug": "two-dimensional"
+   },
+   {
+    "name": "Strategy",
+    "slug": "strategy"
+   },
+   {
+    "name": "Role-playing",
+    "slug": "role-playing"
+   },
+   {
+    "name": "Exploration",
+    "slug": "exploration"
+   }
+  ],
+  "releaseStatuses": [
+   {
+    "slug": "new-arrival",
+    "name": "New Arrivals"
+   },
+   {
+    "slug": "upcoming",
+    "name": "Upcoming"
+   },
+   {
+    "slug": "early-access",
+    "name": "Early Access"
+   }
+  ],
+  "types": [
+   "game",
+   "dlc",
+   "extras",
+   "pack"
+  ],
+  "fullGenresList": [],
+  "fullTagsList": []
+ },
+ "searchAlgo": "default"
+}

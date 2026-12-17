@@ -1,0 +1,987 @@
+{
+ "pages": 2875,
+ "currentlyShownProductCount": 8623,
+ "productCount": 8623,
+ "products": [
+  {
+   "id": "1456460669",
+   "slug": "baldurs_gate_iii",
+   "features": [
+    {
+     "name": "Achievements",
+     "slug": "achievements"
+    },
+    {
+     "name": "Controller support",
+     "slug": "controller_support"
+    },
+    {
+     "name": "Co-op",
+     "slug": "coop"
+    },
+    {
+     "name": "Multi-player",
+     "slug": "galaxy_multiplayer"
+    },
+    {
+     "name": "Multi-player",
+     "slug": "multi"
+    },
+    {
+     "name": "Overlay",
+     "slug": "overlay"
+    },
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/12eb24fb7b04b4dacab55fdfc1c58f4c3539dc17955282317e50c621a12fa436_{formatter}.jpg",
+    "https://images.gog-statics.com/48327bab9f9d3b910cb476a59f9123fdb523fafe408cf3f72059073bf3360619_{formatter}.jpg"
+   ],
+   "releaseDate": "2023.08.03",
+   "storeReleaseDate": "2020.10.06",
+   "productType": "game",
+   "title": "Baldur's Gate 3",
+   "coverHorizontal": "https://images.gog-statics.com/0a805be8cf3d0848483595fb492b2f99d6def432e2fb9ed42c029cb38f9ccfdd.png",
+   "coverVertical": "https://images.gog-statics.com/6f504c7fd4dcfb1bf964624f44b590390c88111d9fac6c0d0365f2c57b700a06.jpg",
+   "logo": "https://images.gog-statics.com/ac40b40a610a5564fb1a2fdba8fc8156f7673ad7b71d102ca6882ada0df728da.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/6142569dc721f23b35277e83ac93173e472e36215f8c7b71dc005b132bda3319.jpg",
+   "developers": [
+    "Larian Studios"
+   ],
+   "publishers": [
+    "Larian Studios"
+   ],
+   "operatingSystems": [
+    "windows",
+    "osx"
+   ],
+   "price": {
+    "final": "$38.99",
+    "base": "$59.99",
+    "discount": "-35%",
+    "finalMoney": {
+     "amount": "38.99",
+     "currency": "USD",
+     "discount": "21.00"
+    },
+    "baseMoney": {
+     "amount": "59.99",
+     "currency": "USD"
+    }
+   },
+   "productState": "default",
+   "genres": [
+    {
+     "name": "Role-playing",
+     "slug": "rpg"
+    },
+    {
+     "name": "Turn-based",
+     "slug": "turnbased"
+    },
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    },
+    {
+     "name": "Story Rich",
+     "slug": "story-rich"
+    },
+    {
+     "name": "Atmospheric",
+     "slug": "atmospheric"
+    },
+    {
+     "name": "Role-playing",
+     "slug": "role-playing"
+    },
+    {
+     "name": "Exploration",
+     "slug": "exploration"
+    }
+   ],
+   "reviewsRating": 46,
+   "reviewsCount": 9356,
+   "editions": [],
+   "storeLink": "https://www.gog.com/en/game/baldurs_gate_iii"
+  },
+  {
+   "id": "1274966284",
+   "slug": "cyberpunk_2077_ultimate_edition",
+   "features": [
+    {
+     "name": "Achievements",
+     "slug": "achievements"
+    },
+    {
+     "name": "Cloud saves",
+     "slug": "cloud_saves"
+    },
+    {
+     "name": "Controller support",
+     "slug": "controller_support"
+    },
+    {
+     "name": "Overlay",
+     "slug": "overlay"
+    },
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/459b8cac440be3b3f8cb5a19af7f11d03cca6de40cc2cafb017e9d186f85ca6c_{formatter}.jpg",
+    "https://images.gog-statics.com/5dbab7de0eedc99eb56bf6b8955d1210e02f9cb8185536ca8c4c89027ed89a1c_{formatter}.jpg"
+   ],
+   "releaseDate": "2023.09.26",
+   "storeReleaseDate": "2023.09.26",
+   "productType": "pack",
+   "title": "Cyberpunk 2077: Ultimate Edition",
+   "coverHorizontal": "https://images.gog-statics.com/257b1513b1de9146a3e003b3766f14b0073f0152c4eddc01223dc3585ba50320.png",
+   "coverVertical": "https://images.gog-statics.com/499f5ff7f05b67c5d0cdcf94ac60915b4ac7c4bd8b5ad3b94585c5f4945cbf38.jpg",
+   "logo": "https://images.gog-statics.com/3e9fd0728cf8903162b52842f55f9ed01aef9ea0de6f7dadf48d92e61bd5d67a.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/262d408c0d0a5edc2bf69ca026e00261c574ac250d5c3cb19d4c21beee420e54.jpg",
+   "developers": [
+    "CD PROJEKT RED"
+   ],
+   "publishers": [
+    "CD PROJEKT RED"
+   ],
+   "operatingSystems": [
+    "windows",
+    "osx"
+   ],
+   "price": {
+    "final": "$31.99",
+    "base": "$79.99",
+    "discount": "-60%",
+    "finalMoney": {
+     "amount": "31.99",
+     "currency": "USD",
+     "discount": "48.00"
+    },
+    "baseMoney": {
+     "amount": "79.99",
+     "currency": "USD"
+    }
+   },
+   "productState": "default",
+   "genres": [
+    {
+     "name": "Role-playing",
+     "slug": "rpg"
+    },
+    {
+     "name": "Action",
+     "slug": "action"
+    },
+    {
+     "name": "Sci-fi",
+     "slug": "scifi"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Action",
+     "slug": "action"
+    },
+    {
+     "name": "Story Rich",
+     "slug": "story-rich"
+    },
+    {
+     "name": "Atmospheric",
+     "slug": "atmospheric"
+    },
+    {
+     "name": "Role-playing",
+     "slug": "role-playing"
+    },
+    {
+     "name": "Sci-fi",
+     "slug": "sci-fi"
+    }
+   ],
+   "reviewsRating": 43,
+   "reviewsCount": 830,
+   "editions": [
+    {
+     "id": 2093619782,
+     "name": "Base Edition",
+     "isRootEdition": true
+    },
+    {
+     "id": 1274966284,
+     "name": "Ultimate Edition",
+     "isRootEdition": false
+    }
+   ],
+   "storeLink": "https://www.gog.com/en/game/cyberpunk_2077_ultimate_edition"
+  },
+  {
+   "id": "1207658787",
+   "slug": "heroes_of_might_and_magic_3_complete_edition",
+   "features": [
+    {
+     "name": "Cloud saves",
+     "slug": "cloud_saves"
+    },
+    {
+     "name": "Co-op",
+     "slug": "coop"
+    },
+    {
+     "name": "Multi-player",
+     "slug": "multi"
+    },
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/585207428de200a4e827011f98bc9ebd2403b9a2f0a69d4017a580f754737edf_{formatter}.jpg",
+    "https://images.gog-statics.com/d4607cd152c961cd0d3276c98189a8c0d5847aa4ccda138fd48f4155b0783fbb_{formatter}.jpg"
+   ],
+   "releaseDate": "1999.06.01",
+   "storeReleaseDate": null,
+   "productType": "game",
+   "title": "Heroes of Might and Magic® 3: Complete",
+   "coverHorizontal": "https://images.gog-statics.com/a18a7017bdca7bdd14fb003a46522e320051d3e9c1fb939559a4517d90f86170.png",
+   "coverVertical": "https://images.gog-statics.com/869b56a1048405d97f48358ea537af2c08c9d8cd508f8e4a82883bf8eafad361.jpg",
+   "logo": "https://images.gog-statics.com/6d04ac88628e9622eb4859e0cabfdc891d41de7922d3422edf0d75356f04fe90.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/f3094325cda8f48dfce92557b3f105e7b6df6d359478ab976fce10e71a55600f.jpg",
+   "developers": [
+    "New World Computing, Inc."
+   ],
+   "publishers": [
+    "Ubisoft"
+   ],
+   "operatingSystems": [
+    "windows"
+   ],
+   "price": {
+    "final": "$4.99",
+    "base": "$9.99",
+    "discount": "-50%",
+    "finalMoney": {
+     "amount": "4.99",
+     "currency": "USD",
+     "discount": "5.00"
+    },
+    "baseMoney": {
+     "amount": "9.99",
+     "currency": "USD"
+    }
+   },
+   "productState": "default",
+   "genres": [
+    {
+     "name": "Strategy",
+     "slug": "strategy"
+    },
+    {
+     "name": "Turn-based",
+     "slug": "turnbased"
+    },
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    },
+    {
+     "name": "Atmospheric",
+     "slug": "atmospheric"
+    },
+    {
+     "name": "Strategy",
+     "slug": "strategy"
+    },
+    {
+     "name": "Turn-Based",
+     "slug": "turn-based"
+    },
+    {
+     "name": "Classic",
+     "slug": "classic"
+    }
+   ],
+   "reviewsRating": 48,
+   "reviewsCount": 16165,
+   "editions": [],
+   "storeLink": "https://www.gog.com/en/game/heroes_of_might_and_magic_3_complete_edition"
+  }
+ ],
+ "dreamlistGames": [],
+ "filters": {
+  "releaseDateRange": {
+   "min": 1980,
+   "max": 2027
+  },
+  "priceRange": {
+   "min": 0,
+   "max": 253.79,
+   "currency": "USD",
+   "decimalPlaces": 2
+  },
+  "genres": [
+   {
+    "name": "Action",
+    "slug": "action"
+   },
+   {
+    "name": "Adventure",
+    "slug": "adventure"
+   },
+   {
+    "name": "Racing",
+    "slug": "racing"
+   },
+   {
+    "name": "Role-playing",
+    "slug": "rpg"
+   },
+   {
+    "name": "Shooter",
+    "slug": "shooter"
+   },
+   {
+    "name": "Simulation",
+    "slug": "simulation"
+   },
+   {
+    "name": "Sports",
+    "slug": "sports"
+   },
+   {
+    "name": "Strategy",
+    "slug": "strategy"
+   }
+  ],
+  "languages": [
+   {
+    "slug": "ar",
+    "name": "العربية"
+   },
+   {
+    "slug": "br",
+    "name": "Português do Brasil"
+   },
+   {
+    "slug": "cn",
+    "name": "中文(简体)"
+   },
+   {
+    "slug": "cz",
+    "name": "český"
+   },
+   {
+    "slug": "da",
+    "name": "Dansk"
+   },
+   {
+    "slug": "de",
+    "name": "Deutsch"
+   },
+   {
+    "slug": "en",
+    "name": "English"
+   },
+   {
+    "slug": "es",
+    "name": "español"
+   },
+   {
+    "slug": "es_mx",
+    "name": "Español (AL)"
+   },
+   {
+    "slug": "fi",
+    "name": "Suomi"
+   },
+   {
+    "slug": "fr",
+    "name": "français"
+   },
+   {
+    "slug": "gk",
+    "name": "Ελληνικά"
+   },
+   {
+    "slug": "hu",
+    "name": "magyar"
+   },
+   {
+    "slug": "hr",
+    "name": "hrvatski"
+   },
+   {
+    "slug": "id",
+    "name": "bahasa Indonesia"
+   },
+   {
+    "slug": "it",
+    "name": "italiano"
+   },
+   {
+    "slug": "jp",
+    "name": "日本語"
+   },
+   {
+    "slug": "ko",
+    "name": "한국어"
+   },
+   {
+    "slug": "nl",
+    "name": "nederlands"
+   },
+   {
+    "slug": "no",
+    "name": "norsk"
+   },
+   {
+    "slug": "pl",
+    "name": "polski"
+   },
+   {
+    "slug": "pt",
+    "name": "português"
+   },
+   {
+    "slug": "ro",
+    "name": "română"
+   },
+   {
+    "slug": "ru",
+    "name": "русский"
+   },
+   {
+    "slug": "sv",
+    "name": "svenska"
+   },
+   {
+    "slug": "th",
+    "name": "ไทย"
+   },
+   {
+    "slug": "tr",
+    "name": "Türkçe"
+   },
+   {
+    "slug": "uk",
+    "name": "Українська"
+   },
+   {
+    "slug": "vi",
+    "name": "Tiếng Việt"
+   },
+   {
+    "slug": "zh",
+    "name": "中文(繁體)"
+   }
+  ],
+  "systems": [
+   {
+    "slug": "windows",
+    "name": "Windows"
+   },
+   {
+    "slug": "osx",
+    "name": "macOS"
+   },
+   {
+    "slug": "linux",
+    "name": "Linux"
+   }
+  ],
+  "tags": [
+   {
+    "name": "Adventure",
+    "slug": "adventure"
+   },
+   {
+    "name": "Indie",
+    "slug": "indie"
+   },
+   {
+    "name": "Action",
+    "slug": "action"
+   },
+   {
+    "name": "Story Rich",
+    "slug": "story-rich"
+   },
+   {
+    "name": "Atmospheric",
+    "slug": "atmospheric"
+   },
+   {
+    "name": "Fantasy",
+    "slug": "fantasy"
+   },
+   {
+    "name": "2D",
+    "slug": "two-dimensional"
+   },
+   {
+    "name": "Strategy",
+    "slug": "strategy"
+   },
+   {
+    "name": "Role-playing",
+    "slug": "role-playing"
+   },
+   {
+    "name": "Exploration",
+    "slug": "exploration"
+   }
+  ],
+  "discounted": false,
+  "features": [
+   {
+    "slug": "single",
+    "name": "Single-player"
+   },
+   {
+    "slug": "multi",
+    "name": "Multi-player"
+   },
+   {
+    "slug": "coop",
+    "name": "Co-op"
+   },
+   {
+    "slug": "achievements",
+    "name": "Achievements"
+   },
+   {
+    "slug": "leaderboards",
+    "name": "Leaderboards"
+   },
+   {
+    "slug": "controller_support",
+    "name": "Controller support"
+   },
+   {
+    "slug": "cloud_saves",
+    "name": "Cloud saves"
+   },
+   {
+    "slug": "overlay",
+    "name": "Overlay"
+   },
+   {
+    "slug": "galaxy_multiplayer",
+    "name": "Multi-player"
+   }
+  ],
+  "releaseStatuses": [
+   {
+    "slug": "new-arrival",
+    "name": "New Arrivals"
+   },
+   {
+    "slug": "upcoming",
+    "name": "Upcoming"
+   },
+   {
+    "slug": "early-access",
+    "name": "Early Access"
+   }
+  ],
+  "types": [
+   "game",
+   "dlc",
+   "extras",
+   "pack"
+  ],
+  "fullGenresList": [
+   {
+    "name": "Action",
+    "slug": "action",
+    "level": 1
+   },
+   {
+    "name": "Adventure",
+    "slug": "adventure",
+    "level": 1
+   },
+   {
+    "name": "Racing",
+    "slug": "racing",
+    "level": 1
+   },
+   {
+    "name": "Role-playing",
+    "slug": "rpg",
+    "level": 1
+   },
+   {
+    "name": "Shooter",
+    "slug": "shooter",
+    "level": 1
+   },
+   {
+    "name": "Simulation",
+    "slug": "simulation",
+    "level": 1
+   },
+   {
+    "name": "Sports",
+    "slug": "sports",
+    "level": 1
+   },
+   {
+    "name": "Strategy",
+    "slug": "strategy",
+    "level": 1
+   },
+   {
+    "name": "Action",
+    "slug": "action",
+    "level": 2
+   },
+   {
+    "name": "Adventure",
+    "slug": "adventure",
+    "level": 2
+   },
+   {
+    "name": "Arcade",
+    "slug": "arcade",
+    "level": 2
+   },
+   {
+    "name": "Building",
+    "slug": "building",
+    "level": 2
+   },
+   {
+    "name": "Card Game",
+    "slug": "card-game",
+    "level": 2
+   },
+   {
+    "name": "Combat",
+    "slug": "combat",
+    "level": 2
+   },
+   {
+    "name": "Economic",
+    "slug": "economic",
+    "level": 2
+   },
+   {
+    "name": "Educational",
+    "slug": "educational",
+    "level": 2
+   },
+   {
+    "name": "FPP",
+    "slug": "fpp",
+    "level": 2
+   },
+   {
+    "name": "Metroidvania",
+    "slug": "metroidvania",
+    "level": 2
+   },
+   {
+    "name": "Point-and-click",
+    "slug": "pointandclick",
+    "level": 2
+   },
+   {
+    "name": "Puzzle",
+    "slug": "puzzle",
+    "level": 2
+   },
+   {
+    "name": "Real-time",
+    "slug": "realtime",
+    "level": 2
+   },
+   {
+    "name": "Role-playing",
+    "slug": "rpg",
+    "level": 2
+   },
+   {
+    "name": "Simulation",
+    "slug": "simulation",
+    "level": 2
+   },
+   {
+    "name": "Strategy",
+    "slug": "strategy",
+    "level": 2
+   },
+   {
+    "name": "Survival",
+    "slug": "survival",
+    "level": 2
+   },
+   {
+    "name": "TPP",
+    "slug": "tpp",
+    "level": 2
+   },
+   {
+    "name": "Team sport",
+    "slug": "teamsport",
+    "level": 2
+   },
+   {
+    "name": "Turn-based",
+    "slug": "turnbased",
+    "level": 2
+   },
+   {
+    "name": "Visual Novel",
+    "slug": "visual-novel",
+    "level": 2
+   },
+   {
+    "name": "Chess",
+    "slug": "chess",
+    "level": 3
+   },
+   {
+    "name": "Comedy",
+    "slug": "comedy",
+    "level": 3
+   },
+   {
+    "name": "Detective-mystery",
+    "slug": "detective",
+    "level": 3
+   },
+   {
+    "name": "Espionage",
+    "slug": "espionage",
+    "level": 3
+   },
+   {
+    "name": "Exploration",
+    "slug": "exploration",
+    "level": 3
+   },
+   {
+    "name": "FPP",
+    "slug": "fpp",
+    "level": 3
+   },
+   {
+    "name": "Fantasy",
+    "slug": "fantasy",
+    "level": 3
+   },
+   {
+    "name": "Fighting",
+    "slug": "fighting",
+    "level": 3
+   },
+   {
+    "name": "Hidden Object",
+    "slug": "hidden-object",
+    "level": 3
+   },
+   {
+    "name": "Historical",
+    "slug": "historical",
+    "level": 3
+   },
+   {
+    "name": "Horror",
+    "slug": "horror",
+    "level": 3
+   },
+   {
+    "name": "JRPG",
+    "slug": "jrpg",
+    "level": 3
+   },
+   {
+    "name": "Managerial",
+    "slug": "managerial",
+    "level": 3
+   },
+   {
+    "name": "Metroidvania",
+    "slug": "metroidvania",
+    "level": 3
+   },
+   {
+    "name": "Modern",
+    "slug": "modern",
+    "level": 3
+   },
+   {
+    "name": "Mystery",
+    "slug": "mystery",
+    "level": 3
+   },
+   {
+    "name": "Narrative",
+    "slug": "narrative",
+    "level": 3
+   },
+   {
+    "name": "Naval",
+    "slug": "naval",
+    "level": 3
+   },
+   {
+    "name": "Off-road",
+    "slug": "offroad",
+    "level": 3
+   },
+   {
+    "name": "Open World",
+    "slug": "open-world",
+    "level": 3
+   },
+   {
+    "name": "Pinball",
+    "slug": "pinball",
+    "level": 3
+   },
+   {
+    "name": "Platformer",
+    "slug": "platformer",
+    "level": 3
+   },
+   {
+    "name": "Programming",
+    "slug": "programming",
+    "level": 3
+   },
+   {
+    "name": "Puzzle",
+    "slug": "puzzle",
+    "level": 3
+   },
+   {
+    "name": "Rally",
+    "slug": "rally",
+    "level": 3
+   },
+   {
+    "name": "Roguelike",
+    "slug": "rougelike",
+    "level": 3
+   },
+   {
+    "name": "Sandbox",
+    "slug": "sandbox",
+    "level": 3
+   },
+   {
+    "name": "Sci-fi",
+    "slug": "scifi",
+    "level": 3
+   },
+   {
+    "name": "Shoot 'em Up",
+    "slug": "shoot-em-up",
+    "level": 3
+   },
+   {
+    "name": "Soccer",
+    "slug": "soccer",
+    "level": 3
+   },
+   {
+    "name": "Stealth",
+    "slug": "stealth",
+    "level": 3
+   },
+   {
+    "name": "Survival",
+    "slug": "survival",
+    "level": 3
+   },
+   {
+    "name": "Tactical",
+    "slug": "tactical",
+    "level": 3
+   },
+   {
+    "name": "Touring",
+    "slug": "touring",
+    "level": 3
+   },
+   {
+    "name": "Virtual life",
+    "slug": "virtuallife",
+    "level": 3
+   }
+  ],
+  "fullTagsList": [
+   {
+    "name": "Adventure",
+    "slug": "adventure"
+   },
+   {
+    "name": "Indie",
+    "slug": "indie"
+   },
+   {
+    "name": "Action",
+    "slug": "action"
+   },
+   {
+    "name": "Story Rich",
+    "slug": "story-rich"
+   },
+   {
+    "name": "Atmospheric",
+    "slug": "atmospheric"
+   },
+   {
+    "name": "Fantasy",
+    "slug": "fantasy"
+   },
+   {
+    "name": "2D",
+    "slug": "two-dimensional"
+   },
+   {
+    "name": "Strategy",
+    "slug": "strategy"
+   },
+   {
+    "name": "Role-playing",
+    "slug": "role-playing"
+   },
+   {
+    "name": "Exploration",
+    "slug": "exploration"
+   },
+   {
+    "name": "Sci-fi",
+    "slug": "sci-fi"
+   },
+   {
+    "name": "Puzzle",
+    "slug": "puzzle"
+   }
+  ]
+ },
+ "searchAlgo": "default"
+}

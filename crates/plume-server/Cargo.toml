@@ -36,6 +36,13 @@ tower-http.workspace = true
 sqlx.workspace = true
 reqwest.workspace = true
 serde_yaml.workspace = true
+tar.workspace = true
+zstd.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate", "bzip2", "deflate64", "zstd"] }
+sevenz-rust = "0.6"
+flate2 = "1"
+bzip2 = "0.5"
+lzma-rs = "0.3"
 
 [dev-dependencies]
 tempfile.workspace = true

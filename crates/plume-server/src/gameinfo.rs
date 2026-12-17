@@ -9,19 +9,27 @@ use plume_core::meta::{GameMeta, META_DIR};
 
 use crate::db::{self, GameRow, MetaRow, SavePathRow};
 use crate::enrich::ArtRecord;
+use crate::launch::{self, LaunchRow, PinRow};
 use crate::metadata::{effective_title, merge_meta};
 use crate::savepaths::{decode, detected_map, effective_set};
+use crate::unpack::{self, JobRow};
 use crate::AppState;
 
 const IMG_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
 /// A `.plume/<kind>.<ext>` file shipped with the game; always wins over downloaded art.
 fn local_art(state: &AppState, id: &str, kind: &str) -> Option<PathBuf> {
-    let dir = state.config().library_dir.join(id).join(META_DIR);
-    IMG_EXTS
-        .iter()
-        .map(|e| dir.join(format!("{kind}.{e}")))
-        .find(|p| p.is_file())
+    // `.plume/` next to the source in the library wins over one inside an unpacked tree.
+    let dirs = [
+        state.config().library_dir.join(id).join(META_DIR),
+        state.config().unpack_dir().join(id).join(META_DIR),
+    ];
+    dirs.iter().find_map(|dir| {
+        IMG_EXTS
+            .iter()
+            .map(|e| dir.join(format!("{kind}.{e}")))
+            .find(|p| p.is_file())
+    })
 }
 
 fn downloaded_art(state: &AppState, id: &str, rec: &ArtRecord, kind: &str) -> Option<PathBuf> {
@@ -49,6 +57,17 @@ struct Ctx {
     metadata: HashMap<String, MetaRow>,
     save_rows: HashMap<String, SavePathRow>,
     detected: HashMap<String, HashMap<String, Vec<String>>>,
+    launch: HashMap<String, LaunchRow>,
+    pins: HashMap<String, Vec<PinRow>>,
+    jobs: HashMap<String, JobRow>,
+}
+
+/// Per-game extras beyond metadata / save paths (launch detection, pins, unpack source).
+#[derive(Default)]
+struct Extra<'a> {
+    launch: Option<&'a LaunchRow>,
+    pins: &'a [PinRow],
+    job: Option<&'a JobRow>,
 }
 
 async fn load_ctx(state: &AppState) -> anyhow::Result<Ctx> {
@@ -67,10 +86,27 @@ async fn load_ctx(state: &AppState) -> anyhow::Result<Ctx> {
     for (g, p, j) in db::all_detected(pool).await? {
         detected.entry(g).or_default().insert(p, decode(&j));
     }
+    let launch = launch::all_launch_rows(pool)
+        .await?
+        .into_iter()
+        .map(|r| (r.game_id.clone(), r))
+        .collect();
+    let mut pins: HashMap<String, Vec<PinRow>> = HashMap::new();
+    for p in launch::all_pins(pool).await? {
+        pins.entry(p.game_id.clone()).or_default().push(p);
+    }
+    let jobs = unpack::all_jobs(pool)
+        .await?
+        .into_iter()
+        .map(|j| (j.slug.clone(), j))
+        .collect();
     Ok(Ctx {
         metadata,
         save_rows,
         detected,
+        launch,
+        pins,
+        jobs,
     })
 }
 
@@ -81,6 +117,7 @@ fn build(
     mrow: Option<&MetaRow>,
     srow: Option<&SavePathRow>,
     detected: &HashMap<String, Vec<String>>,
+    extra: Extra<'_>,
 ) -> anyhow::Result<GameInfo> {
     let plume_meta: GameMeta =
         serde_json::from_str(&row.meta_json).context("decoding stored game meta")?;
@@ -101,10 +138,18 @@ fn build(
         header: has("header"),
         screenshots: rec.screenshots.clone(),
     };
-    let meta = match &md {
+    let mut meta = match &md {
         Some(m) => merge_meta(&plume_meta, m),
         None => plume_meta.clone(),
     };
+    // Effective launch targets: plume.toml, then pinned, then detected.
+    let (launch_cfg, launch_sources) =
+        launch::effective_launch(&plume_meta, extra.pins, extra.launch);
+    meta.launch = launch_cfg;
+    // Ids learned from the files (steam_appid.txt) fill gaps.
+    if meta.steam_appid.is_none() {
+        meta.steam_appid = extra.launch.and_then(|l| l.steam_appid).map(|v| v as u64);
+    }
     let title = effective_title(&row.title, &plume_meta, md.as_ref());
     let save_paths = effective_set(&plume_meta, srow, detected);
     Ok(GameInfo {
@@ -115,7 +160,7 @@ fn build(
         file_count: row.file_count.max(0) as u64,
         manifest_hash: row.manifest_hash,
         has_cover: art.cover,
-        platforms: plume_meta
+        platforms: meta
             .platforms()
             .into_iter()
             .map(|p| p.as_str().to_string())
@@ -125,8 +170,8 @@ fn build(
         art,
         metadata: md,
         save_paths,
-        launch_sources: Default::default(),
-        source: Default::default(),
+        launch_sources,
+        source: extra.job.map(JobRow::to_source).unwrap_or_default(),
         updated_at: row.updated_at,
     })
 }
@@ -147,7 +192,12 @@ pub async fn list(state: &AppState) -> anyhow::Result<Vec<GameInfo>> {
             let head = heads.remove(&row.id);
             let (m, s) = (ctx.metadata.get(&row.id), ctx.save_rows.get(&row.id));
             let d = ctx.detected.get(&row.id).unwrap_or(&empty);
-            build(state, row, head, m, s, d)
+            let extra = Extra {
+                launch: ctx.launch.get(&row.id),
+                pins: ctx.pins.get(&row.id).map(Vec::as_slice).unwrap_or(&[]),
+                job: ctx.jobs.get(&row.id),
+            };
+            build(state, row, head, m, s, d, extra)
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     out.sort_by_cached_key(|g| (g.title.to_lowercase(), g.id.clone()));
@@ -167,5 +217,13 @@ pub async fn get(state: &AppState, id: &str) -> anyhow::Result<Option<GameInfo>>
             .into_iter()
             .map(|(_, p, j)| (p, j)),
     );
-    build(state, row, head, m.as_ref(), s.as_ref(), &d).map(Some)
+    let lrow = launch::get_launch_row(state.db(), id).await?;
+    let pins = launch::pins_for(state.db(), id).await?;
+    let job = unpack::get_job(state.db(), id).await?;
+    let extra = Extra {
+        launch: lrow.as_ref(),
+        pins: &pins,
+        job: job.as_ref(),
+    };
+    build(state, row, head, m.as_ref(), s.as_ref(), &d, extra).map(Some)
 }

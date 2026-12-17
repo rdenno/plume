@@ -85,6 +85,8 @@ struct MatchInput {
     id: String,
     meta_json: String,
     metadata_json: Option<String>,
+    /// Steam id read from `steam_appid.txt` in the game files.
+    learned_steam: Option<i64>,
 }
 
 /// Compute the Ludusavi row for one game (`None` = no match / saves disabled).
@@ -93,6 +95,7 @@ fn match_game(
     id: &str,
     meta: &GameMeta,
     md: Option<&GameMetadata>,
+    learned_steam: Option<u64>,
 ) -> Option<SavePathRow> {
     if meta.saves.disabled {
         return None;
@@ -106,7 +109,10 @@ fn match_game(
     }
     let q = MatchQuery {
         ludusavi_name: meta.saves.ludusavi.as_deref(),
-        steam_appid: meta.steam_appid.or(md.and_then(|m| m.steam_appid)),
+        steam_appid: meta
+            .steam_appid
+            .or(md.and_then(|m| m.steam_appid))
+            .or(learned_steam),
         titles,
         slug: id,
     };
@@ -141,8 +147,9 @@ impl AppState {
             return Ok(());
         };
         let inputs: Vec<MatchInput> = sqlx::query_as(
-            "SELECT g.id, g.meta_json, m.metadata_json FROM games g \
-             LEFT JOIN game_metadata m ON m.game_id = g.id",
+            "SELECT g.id, g.meta_json, m.metadata_json, l.steam_appid AS learned_steam \
+             FROM games g LEFT JOIN game_metadata m ON m.game_id = g.id \
+             LEFT JOIN game_launch l ON l.game_id = g.id",
         )
         .fetch_all(self.db())
         .await?;
@@ -162,7 +169,13 @@ impl AppState {
                 .as_deref()
                 .and_then(|j| serde_json::from_str(j).ok());
             let old = existing.remove(&inp.id);
-            match match_game(&idx, &inp.id, &meta, md.as_ref()) {
+            match match_game(
+                &idx,
+                &inp.id,
+                &meta,
+                md.as_ref(),
+                inp.learned_steam.map(|v| v as u64),
+            ) {
                 Some(mut row) => {
                     let same = old.as_ref().is_some_and(|o| {
                         o.ludusavi_name == row.ludusavi_name

@@ -1,0 +1,384 @@
+{
+ "pages": 1,
+ "currentlyShownProductCount": 3,
+ "productCount": 3,
+ "products": [
+  {
+   "id": "1640424747",
+   "slug": "the_witcher_3_wild_hunt_game_of_the_year_edition",
+   "features": [
+    {
+     "name": "Achievements",
+     "slug": "achievements"
+    },
+    {
+     "name": "Cloud saves",
+     "slug": "cloud_saves"
+    },
+    {
+     "name": "Controller support",
+     "slug": "controller_support"
+    },
+    {
+     "name": "Overlay",
+     "slug": "overlay"
+    },
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/7f90d3ceac2d240ff069544bd11ea2f5c3bab17c39a812dc2d37479e8958e243_{formatter}.jpg",
+    "https://images.gog-statics.com/cace52b541391f95311bb24c2cb029f540fde9bef5172424ca67c28dcc7da9ce_{formatter}.jpg"
+   ],
+   "releaseDate": "2016.08.30",
+   "storeReleaseDate": "2016.08.29",
+   "productType": "pack",
+   "title": "The Witcher 3: Wild Hunt — Remastered",
+   "coverHorizontal": "https://images.gog-statics.com/536b00d90b91d9248d08aff37920d9706995337cb708cb69fa45e7900edf80b7.png",
+   "coverVertical": "https://images.gog-statics.com/79ac87014addb87a16fb636a404ff8b667865f7059b9bc0a8438b69d17ddd88b.jpg",
+   "logo": "https://images.gog-statics.com/b9be38f099a07136a703675087d153e358a3c17e3b90824c2608b3fb999fa18b.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/445643f95f77b7c7e65bcede9be2330080a58bf25bfd7870a026bd8524b0b6a4.jpg",
+   "developers": [
+    "CD PROJEKT RED"
+   ],
+   "publishers": [
+    "CD PROJEKT RED"
+   ],
+   "operatingSystems": [
+    "windows"
+   ],
+   "price": {
+    "final": "$19.99",
+    "base": "$49.99",
+    "discount": "-60%",
+    "finalMoney": {
+     "amount": "19.99",
+     "currency": "USD",
+     "discount": "30.00"
+    },
+    "baseMoney": {
+     "amount": "49.99",
+     "currency": "USD"
+    }
+   },
+   "productState": "default",
+   "genres": [
+    {
+     "name": "Role-playing",
+     "slug": "rpg"
+    },
+    {
+     "name": "Adventure",
+     "slug": "adventure"
+    },
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Adventure",
+     "slug": "adventure"
+    },
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    },
+    {
+     "name": "Story Rich",
+     "slug": "story-rich"
+    },
+    {
+     "name": "Atmospheric",
+     "slug": "atmospheric"
+    },
+    {
+     "name": "Role-playing",
+     "slug": "role-playing"
+    }
+   ],
+   "reviewsRating": 48,
+   "reviewsCount": 14399,
+   "editions": [],
+   "storeLink": "https://www.gog.com/en/game/the_witcher_3_wild_hunt_game_of_the_year_edition"
+  },
+  {
+   "id": "1441199941",
+   "slug": "the_witcher_3_redkit",
+   "features": [],
+   "screenshots": [
+    "https://images.gog-statics.com/b353bdd58401e71f0f5db7c40f14d50df964b2971cfdba8082cc4f8b6ca39560_{formatter}.jpg",
+    "https://images.gog-statics.com/6df78235b5cb3e6fdace6046862b3ab694c6b435596944226a8eb754ebca702c_{formatter}.jpg"
+   ],
+   "releaseDate": "2024.05.21",
+   "storeReleaseDate": "2024.05.21",
+   "productType": "game",
+   "title": "The Witcher 3 REDkit",
+   "coverHorizontal": "https://images.gog-statics.com/6808c0f7f179257a0eb94000b5062b87ae4afc2037119e67f30b7d68d148b59b.png",
+   "coverVertical": "https://images.gog-statics.com/1da93b20a0389c37d3da140a7b320489030f8d3df31cf9ae11869ebdcabc5e94.jpg",
+   "logo": "https://images.gog-statics.com/b5e57d8aaf25f8bf73d445839e54373f7bd17c04cf45f3cb1f3faf64201467a1.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/f0b4b9b6a1a187e8d190bc915fd16f144cf263a706e199001ecff44ab334199c.jpg",
+   "developers": [
+    "CD PROJEKT RED",
+    "Yigsoft"
+   ],
+   "publishers": [
+    "CD PROJEKT RED"
+   ],
+   "operatingSystems": [
+    "windows"
+   ],
+   "price": {
+    "final": "$0.00",
+    "base": "$0.00",
+    "discount": null,
+    "finalMoney": {
+     "amount": "0.00",
+     "currency": "USD",
+     "discount": "0.00"
+    },
+    "baseMoney": {
+     "amount": "0.00",
+     "currency": "USD"
+    }
+   },
+   "productState": "default",
+   "genres": [
+    {
+     "name": "Role-playing",
+     "slug": "rpg"
+    },
+    {
+     "name": "Action",
+     "slug": "action"
+    },
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Adventure",
+     "slug": "adventure"
+    },
+    {
+     "name": "Action",
+     "slug": "action"
+    },
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    },
+    {
+     "name": "Role-playing",
+     "slug": "role-playing"
+    },
+    {
+     "name": "Exploration",
+     "slug": "exploration"
+    }
+   ],
+   "reviewsRating": 38,
+   "reviewsCount": 116,
+   "editions": [],
+   "storeLink": "https://www.gog.com/en/game/the_witcher_3_redkit"
+  },
+  {
+   "id": "1179418179",
+   "slug": "the_witcher_3_wild_hunt_songs_of_the_past",
+   "features": [
+    {
+     "name": "Achievements",
+     "slug": "achievements"
+    },
+    {
+     "name": "Cloud saves",
+     "slug": "cloud_saves"
+    },
+    {
+     "name": "Controller support",
+     "slug": "controller_support"
+    },
+    {
+     "name": "Overlay",
+     "slug": "overlay"
+    },
+    {
+     "name": "Single-player",
+     "slug": "single"
+    }
+   ],
+   "screenshots": [
+    "https://images.gog-statics.com/9f91646397c40a2669969ec07ed6f0236697a2617e907733dec96f006eefcfdf_{formatter}.jpg",
+    "https://images.gog-statics.com/c10d2363db804b5c82e5d24f022ebacfcc28abf582589bb81dacd4caecfed0ef_{formatter}.jpg"
+   ],
+   "releaseDate": null,
+   "storeReleaseDate": null,
+   "productType": "pack",
+   "title": "The Witcher 3: Wild Hunt — Songs of the Past",
+   "coverHorizontal": "https://images.gog-statics.com/b68944f8b141323f0cc9e08bb54695b672b738abc751e9c5f58111846e896ed0.png",
+   "coverVertical": "https://images.gog-statics.com/35f56400e4b4c997ed92c0f9eec28f4e8f06b3d59eed79bddfc410472ac2c365.jpg",
+   "logo": "https://images.gog-statics.com/e38b0f632949b1b3bef00f27f41bf4059826401ee961e25fc75578c81f18007d.png",
+   "galaxyBackgroundImage": "https://images.gog-statics.com/23b53d85523f50f975bd368e4c7bbc7cbe544c819b449e9bb88d96dbd8b0b7a0.jpg",
+   "developers": [
+    "CD PROJEKT RED",
+    "Fool's Theory",
+    "Yigsoft"
+   ],
+   "publishers": [
+    "CD PROJEKT RED"
+   ],
+   "operatingSystems": [
+    "windows"
+   ],
+   "price": null,
+   "productState": "coming-soon",
+   "genres": [
+    {
+     "name": "Role-playing",
+     "slug": "rpg"
+    },
+    {
+     "name": "Adventure",
+     "slug": "adventure"
+    },
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    }
+   ],
+   "tags": [
+    {
+     "name": "Adventure",
+     "slug": "adventure"
+    },
+    {
+     "name": "Fantasy",
+     "slug": "fantasy"
+    },
+    {
+     "name": "Story Rich",
+     "slug": "story-rich"
+    },
+    {
+     "name": "Atmospheric",
+     "slug": "atmospheric"
+    },
+    {
+     "name": "Role-playing",
+     "slug": "role-playing"
+    }
+   ],
+   "reviewsRating": 0,
+   "reviewsCount": 0,
+   "editions": [],
+   "storeLink": "https://www.gog.com/en/game/the_witcher_3_wild_hunt_songs_of_the_past"
+  }
+ ],
+ "dreamlistGames": [],
+ "filters": {
+  "genres": [
+   {
+    "name": "Action",
+    "slug": "action"
+   },
+   {
+    "name": "Adventure",
+    "slug": "adventure"
+   },
+   {
+    "name": "Racing",
+    "slug": "racing"
+   },
+   {
+    "name": "Role-playing",
+    "slug": "rpg"
+   },
+   {
+    "name": "Shooter",
+    "slug": "shooter"
+   },
+   {
+    "name": "Simulation",
+    "slug": "simulation"
+   },
+   {
+    "name": "Sports",
+    "slug": "sports"
+   },
+   {
+    "name": "Strategy",
+    "slug": "strategy"
+   }
+  ],
+  "tags": [
+   {
+    "name": "Adventure",
+    "slug": "adventure"
+   },
+   {
+    "name": "Indie",
+    "slug": "indie"
+   },
+   {
+    "name": "Action",
+    "slug": "action"
+   },
+   {
+    "name": "Story Rich",
+    "slug": "story-rich"
+   },
+   {
+    "name": "Atmospheric",
+    "slug": "atmospheric"
+   },
+   {
+    "name": "Fantasy",
+    "slug": "fantasy"
+   },
+   {
+    "name": "2D",
+    "slug": "two-dimensional"
+   },
+   {
+    "name": "Strategy",
+    "slug": "strategy"
+   },
+   {
+    "name": "Role-playing",
+    "slug": "role-playing"
+   },
+   {
+    "name": "Exploration",
+    "slug": "exploration"
+   }
+  ],
+  "releaseStatuses": [
+   {
+    "slug": "new-arrival",
+    "name": "New Arrivals"
+   },
+   {
+    "slug": "upcoming",
+    "name": "Upcoming"
+   },
+   {
+    "slug": "early-access",
+    "name": "Early Access"
+   }
+  ],
+  "types": [
+   "game",
+   "dlc",
+   "extras",
+   "pack"
+  ],
+  "fullGenresList": [],
+  "fullTagsList": []
+ },
+ "searchAlgo": "default"
+}

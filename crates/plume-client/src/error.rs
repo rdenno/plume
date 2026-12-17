@@ -44,6 +44,10 @@ pub enum Error {
         code: String,
         message: String,
     },
+    /// 409 `not_ready`: the server has not finished unpacking this game (`status` is
+    /// `pending`, `unpacking`, `failed` or `unsupported`).
+    #[error("game is not ready ({0}): {1}")]
+    NotReady(String, String),
     /// The game is not installed on this device.
     #[error("game '{0}' is not installed (run `plume install {0}`)")]
     NotInstalled(String),

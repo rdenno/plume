@@ -11,6 +11,7 @@ pub mod api;
 pub mod bundle;
 pub mod error;
 pub mod hash;
+pub mod launch_detect;
 pub mod manifest;
 pub mod meta;
 pub mod savepath;

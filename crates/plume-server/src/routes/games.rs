@@ -30,6 +30,10 @@ pub async fn manifest(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<GameManifest>> {
+    if !db::game_exists(state.db(), &id).await? {
+        return Err(AppError::not_found(format!("game {id} not found")));
+    }
+    state.ensure_ready(&id).await?;
     let json = db::get_manifest_json(state.db(), &id)
         .await?
         .ok_or_else(|| AppError::not_found(format!("game {id} not found")))?;
@@ -48,10 +52,13 @@ pub async fn file(
 ) -> AppResult<Response> {
     let rel = normalize_rel_path(&path)
         .map_err(|_| AppError::bad_request(format!("invalid file path {path:?}")))?;
+    if db::game_exists(state.db(), &id).await? {
+        state.ensure_ready(&id).await?;
+    }
     if !db::manifest_has_path(state.db(), &id, &rel).await? {
         return Err(AppError::not_found(format!("{rel} not found in game {id}")));
     }
-    let root = state.config().library_dir.join(&id);
+    let root = state.game_root(&id).await?;
     let abs = safe_join(&root, &rel)?;
     serve_file(abs, req).await
 }

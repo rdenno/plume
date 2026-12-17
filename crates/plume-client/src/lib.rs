@@ -32,9 +32,12 @@ use std::sync::{Arc, Mutex, RwLock};
 
 pub use plume_core;
 pub use plume_core::api::{
-    DetectedSavePaths, GameArt, GameInfo, GameMetadata, MetadataCandidate, MetadataMatchRequest,
-    MetadataSource, NewWishlistItem, SavePathSet, SavePathSource, SaveRevision, ScanReport,
-    ServerInfo, WishlistItem, ART_KINDS,
+    BrowsePage, BrowseQuery, DetectedSavePaths, DiscoverCategory, DiscoverDetail, DiscoverHome,
+    DiscoverItem, DiscoverSection, GameArt, GameInfo, GameMetadata, GameSource, LaunchCandidate,
+    LaunchPin, LaunchSource, LaunchSources, MetadataCandidate, MetadataMatchRequest,
+    MetadataSource, NewWishlistItem, Price, SavePathSet, SavePathSource, SaveRevision, ScanReport,
+    SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus, VideoLink, WishlistItem,
+    ART_KINDS,
 };
 pub use plume_core::meta::Platform;
 pub use plume_core::sync::ConflictChoice;
@@ -408,6 +411,16 @@ impl Plume {
         let cfg = self.inner.cfg();
         let api = self.inner.api();
         let info = api.game(id).await?;
+        if info.source.status != UnpackStatus::Ready {
+            let status = serde_json::to_value(info.source.status)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_else(|| "not_ready".into());
+            return Err(Error::NotReady(
+                status,
+                info.source.message.clone().unwrap_or_default(),
+            ));
+        }
         let manifest = api.manifest(id).await?;
         let install_dir = self
             .inner
@@ -693,6 +706,42 @@ impl Plume {
 
     pub async fn wishlist_remove(&self, id: i64) -> Result<()> {
         self.inner.api().wishlist_remove(id).await
+    }
+
+    /// The store front page (sections + categories).
+    pub async fn discover_home(&self) -> Result<DiscoverHome> {
+        self.inner.api().discover_home().await
+    }
+
+    pub async fn discover_browse(&self, q: BrowseQuery) -> Result<BrowsePage> {
+        self.inner.api().discover_browse(&q).await
+    }
+
+    pub async fn discover_categories(&self) -> Result<Vec<DiscoverCategory>> {
+        self.inner.api().discover_categories().await
+    }
+
+    /// Store page for a Discover key such as `gog:1207658924`.
+    pub async fn discover_item(&self, key: &str) -> Result<DiscoverDetail> {
+        self.inner.api().discover_item(key).await
+    }
+
+    /// Add a Discover item to the wishlist (idempotent).
+    pub async fn discover_wishlist(&self, key: &str) -> Result<WishlistItem> {
+        self.inner.api().discover_wishlist(key).await
+    }
+
+    /// All launch candidates the server found for a game.
+    pub async fn launch_candidates(&self, id: &str) -> Result<Vec<LaunchCandidate>> {
+        self.inner.api().launch_candidates(id).await
+    }
+
+    pub async fn pin_launch(&self, id: &str, pin: LaunchPin) -> Result<GameInfo> {
+        self.inner.api().pin_launch(id, &pin).await
+    }
+
+    pub async fn unpin_launch(&self, id: &str, platform: Platform) -> Result<GameInfo> {
+        self.inner.api().unpin_launch(id, platform).await
     }
 
     /// Ask the server to rescan its library now.

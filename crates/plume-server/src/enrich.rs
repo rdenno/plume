@@ -320,6 +320,7 @@ impl AppState {
             .await?
             .and_then(|r| r.steam_appid)
             .map(|v| v as u64);
+        let learned_steam = crate::launch::learned_steam_appid(pool, id).await?;
         let user_search = pins.pin_search.clone().filter(|s| !s.trim().is_empty());
         let q = Query {
             title: user_search.clone().unwrap_or_else(|| game.title.clone()),
@@ -333,6 +334,7 @@ impl AppState {
                 .map(|v| v as u64)
                 .or(plume_meta.steam_appid)
                 .or(ludusavi_steam)
+                .or(learned_steam)
                 .filter(|_| user_search.is_none()),
             user_search: user_search.is_some(),
         };
@@ -390,6 +392,12 @@ impl AppState {
         .await?;
         if let Err(e) = self.rematch_save_paths_for(id).await {
             tracing::warn!(game = id, error = %format!("{e:#}"), "re-matching save paths failed");
+        }
+        // Better metadata can change which Ludusavi entry (and launch list) applies.
+        if self.ludusavi_index().is_some() {
+            if let Err(e) = self.detect_launch_for(Some(&[id.to_string()])).await {
+                tracing::warn!(game = id, error = %format!("{e:#}"), "launch detection failed");
+            }
         }
         self.webhooks().fire(
             events::METADATA_UPDATED,

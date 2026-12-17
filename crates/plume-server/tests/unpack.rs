@@ -1,0 +1,888 @@
+//! Archives and installers in the library become games (`docs/CONTRACTS.md` §5.3).
+
+mod common;
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use common::TestServer;
+use plume_core::api::*;
+use plume_core::manifest::GameManifest;
+
+// ---- fixtures -------------------------------------------------------------------------
+
+type Entry<'a> = (&'a str, &'a [u8]);
+
+fn zip_bytes(entries: &[Entry]) -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+    for (name, data) in entries {
+        w.start_file(*name, opts).unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+fn tar_bytes(entries: &[Entry]) -> Vec<u8> {
+    let mut b = tar::Builder::new(Vec::new());
+    for (name, data) in entries {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(data.len() as u64);
+        h.set_mode(0o644);
+        h.set_cksum();
+        b.append_data(&mut h, name, *data).unwrap();
+    }
+    b.into_inner().unwrap()
+}
+
+fn gz(data: &[u8]) -> Vec<u8> {
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    e.write_all(data).unwrap();
+    e.finish().unwrap()
+}
+
+fn bz2(data: &[u8]) -> Vec<u8> {
+    let mut e = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+    e.write_all(data).unwrap();
+    e.finish().unwrap()
+}
+
+fn xz(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    lzma_rs::xz_compress(&mut std::io::Cursor::new(data), &mut out).unwrap();
+    out
+}
+
+fn sevenz_bytes(entries: &[Entry]) -> Vec<u8> {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    for (name, data) in entries {
+        let p = src.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, data).unwrap();
+    }
+    let dest = tmp.path().join("a.7z");
+    sevenz_rust::compress_to_path(&src, &dest).unwrap();
+    std::fs::read(dest).unwrap()
+}
+
+/// A GOG MojoSetup `.sh`: shell header, some binary payload, then the game zip.
+fn mojo_sh(entries: &[Entry]) -> Vec<u8> {
+    let mut out = b"#!/bin/sh\n# MojoSetup self-extracting installer\nexec ./mojosetup\n".to_vec();
+    out.extend_from_slice(&[
+        0x1f, 0x8b, 0x08, 0x00, 0x13, 0x37, 0xff, 0x00, b'P', b'K', 0x01,
+    ]);
+    out.extend_from_slice(&vec![0xAB; 2048]);
+    out.extend_from_slice(&zip_bytes(entries));
+    out
+}
+
+fn script(path: &Path, body: &str) {
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// Fake `innoextract`: logs its arguments and writes a GOG-like `app/` tree plus junk dirs.
+fn fake_innoextract(dir: &Path, delay_secs: u32) -> (PathBuf, PathBuf) {
+    let log = dir.join("innoextract.log");
+    let bin = dir.join("innoextract");
+    script(
+        &bin,
+        &format!(
+            r#"echo "$@" >> '{log}'
+sleep {delay_secs}
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-d" ]; then out="$a"; fi
+  prev="$a"
+done
+mkdir -p "$out/app/data" "$out/tmp" "$out/__redist" "$out/commonappdata/GOG.com"
+echo game > "$out/app/game.exe"
+echo level > "$out/app/data/level1.dat"
+echo junk > "$out/tmp/junk.txt"
+echo vc > "$out/__redist/vcredist.exe"
+echo x > "$out/commonappdata/GOG.com/x"
+"#,
+            log = log.display()
+        ),
+    );
+    (bin, log)
+}
+
+fn nonexistent(dir: &Path) -> String {
+    dir.join("no-such-tool").to_string_lossy().into_owned()
+}
+
+fn lib_write(library: &Path, name: &str, data: &[u8]) {
+    let p = library.join(name);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, data).unwrap();
+}
+
+// ---- helpers ------------------------------------------------------------------------------
+
+async fn idle(s: &TestServer) {
+    tokio::time::timeout(Duration::from_secs(30), s.state.wait_for_unpack_idle())
+        .await
+        .expect("unpack did not finish");
+}
+
+async fn info(s: &TestServer, id: &str) -> GameInfo {
+    let r = s.get(&format!("/games/{id}")).send().await.unwrap();
+    assert_eq!(r.status(), 200, "game {id}");
+    r.json().await.unwrap()
+}
+
+async fn manifest_paths(s: &TestServer, id: &str) -> Vec<String> {
+    let r = s
+        .get(&format!("/games/{id}/manifest"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "manifest of {id}: {:?}", r.text().await);
+    let m: GameManifest = s
+        .get(&format!("/games/{id}/manifest"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    m.files.into_iter().map(|f| f.path).collect()
+}
+
+async fn api_error(r: reqwest::Response) -> (u16, ApiError) {
+    (r.status().as_u16(), r.json().await.unwrap())
+}
+
+fn no_tools(c: &mut plume_server::Config) {
+    c.unpack.innoextract = nonexistent(&c.data_dir);
+    c.unpack.sevenzip = nonexistent(&c.data_dir);
+    c.unpack.unrar = nonexistent(&c.data_dir);
+}
+
+// ---- zip ---------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn loose_zip_becomes_a_game_and_single_top_dir_is_unwrapped() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(
+                lib,
+                "Celeste v1.4.zip",
+                &zip_bytes(&[
+                    ("Celeste/Celeste.exe", b"MZ-celeste"),
+                    ("Celeste/Content/map.bin", b"map"),
+                    ("__MACOSX/junk", b"x"),
+                ]),
+            );
+        },
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    let g = info(&s, "celeste").await;
+    assert_eq!(g.source.status, UnpackStatus::Ready);
+    assert_eq!(g.source.kind, SourceKind::Archive);
+    assert_eq!(g.source.files, vec!["Celeste v1.4.zip"]);
+    assert_eq!(g.title, "Celeste");
+    assert_eq!(
+        manifest_paths(&s, "celeste").await,
+        vec!["Celeste.exe", "Content/map.bin"]
+    );
+    // Files are served from the unpacked tree.
+    let body = s
+        .get("/games/celeste/files/Content/map.bin")
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"map");
+    assert!(s.data.join("unpacked/celeste/Celeste.exe").is_file());
+    // The library listing includes it.
+    let all: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    assert!(all.iter().any(|g| g.id == "celeste"));
+}
+
+#[tokio::test]
+async fn zip_without_wrapper_dir_keeps_layout() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(
+                lib,
+                "flat.zip",
+                &zip_bytes(&[
+                    ("run.exe", b"MZ"),
+                    ("data/a.dat", b"a"),
+                    ("data/b/c.dat", b"c"),
+                ]),
+            );
+        },
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    assert_eq!(
+        manifest_paths(&s, "flat").await,
+        vec!["data/a.dat", "data/b/c.dat", "run.exe"]
+    );
+}
+
+// ---- other archive formats -----------------------------------------------------------------
+
+#[tokio::test]
+async fn all_archive_formats_unpack() {
+    let entries: [Entry; 2] = [("Game/game.bin", b"payload"), ("Game/data/x.dat", b"xx")];
+    let tar = tar_bytes(&entries);
+    let files: Vec<(&str, Vec<u8>)> = vec![
+        ("zipgame.zip", zip_bytes(&entries)),
+        ("sevenzgame.7z", sevenz_bytes(&entries)),
+        ("plain.tar", tar.clone()),
+        ("gzgame.tar.gz", gz(&tar)),
+        ("tgzgame.tgz", gz(&tar)),
+        ("xzgame.tar.xz", xz(&tar)),
+        ("zstgame.tar.zst", zstd::encode_all(&tar[..], 3).unwrap()),
+        ("bzgame.tar.bz2", bz2(&tar)),
+    ];
+    let slugs: Vec<&str> = vec![
+        "zipgame",
+        "sevenzgame",
+        "plain",
+        "gzgame",
+        "tgzgame",
+        "xzgame",
+        "zstgame",
+        "bzgame",
+    ];
+    let s = TestServer::start_prepared(
+        |lib| {
+            for (n, d) in &files {
+                lib_write(lib, n, d);
+            }
+        },
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    for slug in slugs {
+        let g = info(&s, slug).await;
+        assert_eq!(
+            g.source.status,
+            UnpackStatus::Ready,
+            "{slug}: {:?}",
+            g.source.message
+        );
+        assert_eq!(
+            manifest_paths(&s, slug).await,
+            vec!["data/x.dat", "game.bin"],
+            "{slug}"
+        );
+    }
+}
+
+// ---- GOG installers ------------------------------------------------------------------------
+
+#[tokio::test]
+async fn gog_linux_sh_extracts_data_noarch() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(
+                lib,
+                "stardew_valley_1_6_9_24310_70161.sh",
+                &mojo_sh(&[
+                    ("meta/title", b"ignored"),
+                    ("scripts/install.sh", b"ignored"),
+                    ("data/noarch/start.sh", b"#!/bin/sh\nexec game/Stardew\n"),
+                    ("data/noarch/game/Stardew", b"\x7fELF-fake"),
+                    ("data/noarch/game/Content/x.xnb", b"xnb"),
+                    ("data/noarch/gameinfo", b"Stardew Valley\n1.6.9\n"),
+                ]),
+            );
+        },
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    let g = info(&s, "stardew-valley").await;
+    assert_eq!(
+        g.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        g.source.message
+    );
+    assert_eq!(g.source.kind, SourceKind::Installer);
+    assert_eq!(
+        manifest_paths(&s, "stardew-valley").await,
+        vec!["game/Content/x.xnb", "game/Stardew", "gameinfo", "start.sh"]
+    );
+}
+
+#[tokio::test]
+async fn gog_exe_uses_innoextract_and_keeps_only_app() {
+    let tools = tempfile::tempdir().unwrap();
+    let (bin, log) = fake_innoextract(tools.path(), 0);
+    let s = TestServer::start_full(
+        |lib| {
+            lib_write(
+                lib,
+                "setup_hollow_knight_1.5.78.11833_(64bit)_(51298).exe",
+                b"MZ pretend installer",
+            );
+        },
+        |_| {},
+        |c| {
+            c.unpack.innoextract = bin.to_string_lossy().into_owned();
+            c.unpack.sevenzip = nonexistent(&c.data_dir);
+        },
+    )
+    .await;
+    idle(&s).await;
+    let g = info(&s, "hollow-knight").await;
+    assert_eq!(
+        g.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        g.source.message
+    );
+    assert_eq!(g.source.kind, SourceKind::Installer);
+    assert_eq!(
+        manifest_paths(&s, "hollow-knight").await,
+        vec!["data/level1.dat", "game.exe"]
+    );
+    let args = std::fs::read_to_string(log).unwrap();
+    assert!(args.contains("--gog"), "{args}");
+    assert!(args.contains("--silent"), "{args}");
+    assert!(args.contains("-d"), "{args}");
+}
+
+#[tokio::test]
+async fn multipart_gog_installer_is_one_game() {
+    let tools = tempfile::tempdir().unwrap();
+    let (bin, log) = fake_innoextract(tools.path(), 0);
+    let s = TestServer::start_full(
+        |lib| {
+            for n in [
+                "setup_baldurs_gate_3_1.0.0.1_(54321).exe",
+                "setup_baldurs_gate_3_1.0.0.1_(54321)-1.bin",
+                "setup_baldurs_gate_3_1.0.0.1_(54321)-2.bin",
+            ] {
+                lib_write(lib, n, b"MZ part");
+            }
+        },
+        |_| {},
+        |c| c.unpack.innoextract = bin.to_string_lossy().into_owned(),
+    )
+    .await;
+    idle(&s).await;
+    let all: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    assert_eq!(
+        all.len(),
+        1,
+        "{:?}",
+        all.iter().map(|g| &g.id).collect::<Vec<_>>()
+    );
+    let g = &all[0];
+    assert_eq!(g.id, "baldurs-gate-3");
+    assert_eq!(g.source.files.len(), 3);
+    assert_eq!(g.source.status, UnpackStatus::Ready);
+    // Only the .exe is handed to innoextract (it finds the .bin parts itself).
+    let log = std::fs::read_to_string(log).unwrap();
+    assert_eq!(log.lines().count(), 1, "{log}");
+    assert!(log.contains(".exe") && !log.contains(".bin"), "{log}");
+}
+
+#[tokio::test]
+async fn installer_only_directory_uses_dir_name_and_plume_toml() {
+    let tools = tempfile::tempdir().unwrap();
+    let (bin, _) = fake_innoextract(tools.path(), 0);
+    let s = TestServer::start_full(
+        |lib| {
+            let d = lib.join("my-game");
+            std::fs::create_dir_all(d.join(".plume")).unwrap();
+            std::fs::write(d.join("setup_whatever_1.0.exe"), b"MZ").unwrap();
+            std::fs::write(d.join("setup_whatever_1.0-1.bin"), b"part").unwrap();
+            std::fs::write(
+                d.join("plume.toml"),
+                "title = \"My Custom Title\"\nversion = \"1.0\"\n",
+            )
+            .unwrap();
+            std::fs::write(d.join(".plume/cover.png"), b"\x89PNG fake").unwrap();
+            std::fs::write(d.join("readme.txt"), b"hello").unwrap();
+        },
+        |_| {},
+        |c| c.unpack.innoextract = bin.to_string_lossy().into_owned(),
+    )
+    .await;
+    idle(&s).await;
+    let all: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    assert_eq!(all.len(), 1);
+    let g = &all[0];
+    assert_eq!(g.id, "my-game");
+    assert_eq!(g.title, "My Custom Title");
+    assert_eq!(g.version.as_deref(), Some("1.0"));
+    assert_eq!(
+        g.source.files,
+        vec![
+            "my-game/setup_whatever_1.0-1.bin",
+            "my-game/setup_whatever_1.0.exe"
+        ]
+    );
+    assert_eq!(
+        g.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        g.source.message
+    );
+    // plume.toml and .plume stay in the original location and are not in the manifest.
+    assert_eq!(
+        manifest_paths(&s, "my-game").await,
+        vec!["data/level1.dat", "game.exe"]
+    );
+    assert!(g.art.cover);
+    let r = s.get("/games/my-game/cover").send().await.unwrap();
+    assert_eq!(r.status(), 200);
+}
+
+#[tokio::test]
+async fn loose_archive_with_metadata_directory() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(lib, "Celeste v1.4.zip", &zip_bytes(&[("run.exe", b"MZ")]));
+            lib_write(lib, "celeste/plume.toml", b"title = \"Celeste (Deluxe)\"\n");
+        },
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    let all: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    assert_eq!(all.len(), 1, "metadata dir must not become a second game");
+    assert_eq!(all[0].id, "celeste");
+    assert_eq!(all[0].title, "Celeste (Deluxe)");
+    assert_eq!(all[0].source.status, UnpackStatus::Ready);
+}
+
+#[tokio::test]
+async fn plain_directory_containing_an_archive_is_not_unpacked() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(lib, "plain-game/game.exe", b"MZ");
+            lib_write(lib, "plain-game/extras.zip", &zip_bytes(&[("a", b"a")]));
+        },
+        |_| {},
+    )
+    .await;
+    let g = info(&s, "plain-game").await;
+    assert_eq!(g.source.kind, SourceKind::Directory);
+    assert_eq!(g.source.status, UnpackStatus::Ready);
+    assert_eq!(
+        manifest_paths(&s, "plain-game").await,
+        vec!["extras.zip", "game.exe"]
+    );
+}
+
+// ---- status / not_ready / re-unpack ---------------------------------------------------------
+
+#[tokio::test]
+async fn not_ready_409_until_unpacked() {
+    let tools = tempfile::tempdir().unwrap();
+    let (bin, _) = fake_innoextract(tools.path(), 2);
+    let s = TestServer::start_full(
+        |lib| lib_write(lib, "setup_slow_game_1.0.exe", b"MZ"),
+        |_| {},
+        |c| c.unpack.innoextract = bin.to_string_lossy().into_owned(),
+    )
+    .await;
+    // Listed immediately, while the worker is busy.
+    let g = info(&s, "slow-game").await;
+    assert!(
+        matches!(
+            g.source.status,
+            UnpackStatus::Pending | UnpackStatus::Unpacking
+        ),
+        "{:?}",
+        g.source.status
+    );
+    for path in [
+        "/games/slow-game/manifest",
+        "/games/slow-game/files/game.exe",
+    ] {
+        let (status, err) = api_error(s.get(path).send().await.unwrap()).await;
+        assert_eq!((status, err.code.as_str()), (409, "not_ready"), "{path}");
+    }
+    idle(&s).await;
+    assert_eq!(
+        info(&s, "slow-game").await.source.status,
+        UnpackStatus::Ready
+    );
+    assert_eq!(
+        manifest_paths(&s, "slow-game").await,
+        vec!["data/level1.dat", "game.exe"]
+    );
+    let r = s
+        .get("/games/slow-game/files/game.exe")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+}
+
+#[tokio::test]
+async fn changed_source_is_unpacked_again() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(
+                lib,
+                "evolving.zip",
+                &zip_bytes(&[("old.txt", b"old"), ("keep.txt", b"k")]),
+            )
+        },
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    let before = info(&s, "evolving").await;
+    assert_eq!(
+        manifest_paths(&s, "evolving").await,
+        vec!["keep.txt", "old.txt"]
+    );
+
+    // Unchanged rescan does not unpack again.
+    let report: ScanReport = s
+        .client
+        .post(s.url("/library/scan"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(report.updated.is_empty(), "{report:?}");
+
+    lib_write(
+        &s.library,
+        "evolving.zip",
+        &zip_bytes(&[
+            ("new.txt", b"newer"),
+            ("keep.txt", b"k"),
+            ("more.txt", b"m"),
+        ]),
+    );
+    s.client.post(s.url("/library/scan")).send().await.unwrap();
+    idle(&s).await;
+    let after = info(&s, "evolving").await;
+    assert_eq!(after.source.status, UnpackStatus::Ready);
+    assert_ne!(after.manifest_hash, before.manifest_hash);
+    assert_eq!(
+        manifest_paths(&s, "evolving").await,
+        vec!["keep.txt", "more.txt", "new.txt"]
+    );
+}
+
+#[tokio::test]
+async fn removing_the_source_removes_the_game_and_unpacked_files() {
+    let s = TestServer::start_prepared(
+        |lib| lib_write(lib, "gone.zip", &zip_bytes(&[("a.txt", b"a")])),
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    assert!(s.data.join("unpacked/gone").is_dir());
+    std::fs::remove_file(s.library.join("gone.zip")).unwrap();
+    let report: ScanReport = s
+        .client
+        .post(s.url("/library/scan"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(report.removed, vec!["gone"]);
+    assert!(!s.data.join("unpacked/gone").exists());
+    assert_eq!(s.get("/games/gone").send().await.unwrap().status(), 404);
+}
+
+#[tokio::test]
+async fn delete_source_after_keeps_the_game() {
+    let s = TestServer::start_full(
+        |lib| lib_write(lib, "consumed.zip", &zip_bytes(&[("a.txt", b"a")])),
+        |_| {},
+        |c| c.unpack.delete_source_after = true,
+    )
+    .await;
+    idle(&s).await;
+    assert!(!s.library.join("consumed.zip").exists());
+    s.client.post(s.url("/library/scan")).send().await.unwrap();
+    let g = info(&s, "consumed").await;
+    assert_eq!(g.source.status, UnpackStatus::Ready);
+    assert_eq!(manifest_paths(&s, "consumed").await, vec!["a.txt"]);
+}
+
+#[tokio::test]
+async fn disabled_unpacking_ignores_loose_archives() {
+    let s = TestServer::start_full(
+        |lib| lib_write(lib, "ignored.zip", &zip_bytes(&[("a.txt", b"a")])),
+        |_| {},
+        |c| c.unpack.enabled = false,
+    )
+    .await;
+    let all: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    assert!(all.is_empty());
+}
+
+// ---- unsupported / external tools ------------------------------------------------------------
+
+#[tokio::test]
+async fn unsupported_without_tools() {
+    let s = TestServer::start_full(
+        |lib| {
+            lib_write(lib, "setup_some_game_2.0.exe", b"MZ");
+            lib_write(lib, "Packed Game.rar", b"Rar!\x1a\x07\x00");
+            lib_write(lib, "cool_game.dmg", b"dmg");
+        },
+        |_| {},
+        no_tools,
+    )
+    .await;
+    idle(&s).await;
+    let exe = info(&s, "some-game").await;
+    assert_eq!(exe.source.status, UnpackStatus::Unsupported);
+    assert!(
+        exe.source
+            .message
+            .as_deref()
+            .unwrap_or("")
+            .contains("innoextract"),
+        "{:?}",
+        exe.source.message
+    );
+    let rar = info(&s, "packed-game").await;
+    assert_eq!(rar.source.status, UnpackStatus::Unsupported);
+    assert!(rar
+        .source
+        .message
+        .as_deref()
+        .unwrap_or("")
+        .contains("unrar"));
+    let dmg = info(&s, "cool-game").await;
+    assert_eq!(dmg.source.status, UnpackStatus::Unsupported);
+    let (status, err) = api_error(s.get("/games/some-game/manifest").send().await.unwrap()).await;
+    assert_eq!((status, err.code.as_str()), (409, "not_ready"));
+    assert!(err.message.contains("unsupported"), "{}", err.message);
+}
+
+#[tokio::test]
+async fn rar_uses_external_unrar() {
+    let tools = tempfile::tempdir().unwrap();
+    let unrar = tools.path().join("unrar");
+    // unrar x -y -idq <file> <dest/>
+    script(
+        &unrar,
+        r#"for a in "$@"; do dest="$a"; done
+mkdir -p "$dest/Wrapped"
+echo hi > "$dest/Wrapped/game.bin"
+ln -s /etc/passwd "$dest/Wrapped/evil-link""#,
+    );
+    let s = TestServer::start_full(
+        |lib| lib_write(lib, "Rarred Game.rar", b"Rar!"),
+        |_| {},
+        |c| {
+            no_tools(c);
+            c.unpack.unrar = unrar.to_string_lossy().into_owned();
+        },
+    )
+    .await;
+    idle(&s).await;
+    let g = info(&s, "rarred-game").await;
+    assert_eq!(
+        g.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        g.source.message
+    );
+    // Wrapper removed, symlink dropped.
+    assert_eq!(manifest_paths(&s, "rarred-game").await, vec!["game.bin"]);
+}
+
+#[tokio::test]
+async fn failing_tool_marks_the_game_failed() {
+    let tools = tempfile::tempdir().unwrap();
+    let bin = tools.path().join("innoextract");
+    script(&bin, "echo 'not an Inno Setup file' >&2\nexit 1");
+    let s = TestServer::start_full(
+        |lib| lib_write(lib, "setup_broken_1.0.exe", b"MZ"),
+        |_| {},
+        |c| {
+            c.unpack.innoextract = bin.to_string_lossy().into_owned();
+            c.unpack.sevenzip = nonexistent(&c.data_dir);
+        },
+    )
+    .await;
+    idle(&s).await;
+    let g = info(&s, "broken").await;
+    assert_eq!(g.source.status, UnpackStatus::Failed);
+    assert!(g.source.message.unwrap().contains("not an Inno Setup file"));
+}
+
+// ---- guards ----------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn zip_slip_is_rejected() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(
+                lib,
+                "evil.zip",
+                &zip_bytes(&[("ok.txt", b"ok"), ("../escaped.txt", b"pwned")]),
+            );
+            lib_write(
+                lib,
+                "abs.zip",
+                &zip_bytes(&[("/tmp/plume-abs-escape.txt", b"pwned")]),
+            );
+            lib_write(
+                lib,
+                "winpath.zip",
+                &zip_bytes(&[("..\\..\\winescape.txt", b"pwned")]),
+            );
+        },
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    for slug in ["evil", "abs", "winpath"] {
+        let g = info(&s, slug).await;
+        assert_eq!(g.source.status, UnpackStatus::Failed, "{slug}");
+        assert!(g.source.message.unwrap().contains("unsafe path"), "{slug}");
+    }
+    assert!(!s.data.join("escaped.txt").exists());
+    assert!(!s.data.join("unpacked/escaped.txt").exists());
+    assert!(!Path::new("/tmp/plume-abs-escape.txt").exists());
+    // A failed unpack leaves no half-written game directory behind.
+    assert!(!s.data.join("unpacked/evil").exists());
+}
+
+#[tokio::test]
+async fn tar_path_traversal_and_symlinks_are_handled() {
+    // Hand-built tar: a `..` entry written into the raw name field (the builder refuses it).
+    fn raw_entry(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(data.len() as u64);
+        h.set_mode(0o644);
+        h.set_entry_type(tar::EntryType::Regular);
+        let raw = h.as_old_mut();
+        raw.name[..name.len()].copy_from_slice(name.as_bytes());
+        h.set_cksum();
+        let mut out = h.as_bytes().to_vec();
+        out.extend_from_slice(data);
+        out.resize(out.len().div_ceil(512) * 512, 0);
+        out
+    }
+    let mut evil = raw_entry("../escape.txt", b"pwned");
+    evil.extend_from_slice(&[0u8; 1024]);
+
+    // Valid tar with a symlink pointing outside: the link is skipped, files unpack.
+    let mut b = tar::Builder::new(Vec::new());
+    let mut h = tar::Header::new_gnu();
+    h.set_size(2);
+    h.set_mode(0o755);
+    b.append_data(&mut h, "game/run.sh", &b"ok"[..]).unwrap();
+    let mut l = tar::Header::new_gnu();
+    l.set_entry_type(tar::EntryType::Symlink);
+    l.set_size(0);
+    l.set_mode(0o777);
+    b.append_link(&mut l, "game/passwd", "/etc/passwd").unwrap();
+    let with_link = b.into_inner().unwrap();
+
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(lib, "evil-tar.tar", &evil);
+            lib_write(lib, "links.tar", &with_link);
+        },
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    let e = info(&s, "evil-tar").await;
+    assert_eq!(
+        e.source.status,
+        UnpackStatus::Failed,
+        "{:?}",
+        e.source.message
+    );
+    assert!(!s.data.join("escape.txt").exists());
+    let l = info(&s, "links").await;
+    assert_eq!(
+        l.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        l.source.message
+    );
+    assert_eq!(manifest_paths(&s, "links").await, vec!["run.sh"]);
+    assert!(l.source.message.unwrap().contains("skipped"));
+}
+
+#[tokio::test]
+async fn size_cap_is_enforced() {
+    let big = vec![0u8; 400_000];
+    let s = TestServer::start_full(
+        |lib| {
+            lib_write(
+                lib,
+                "bomb.zip",
+                &zip_bytes(&[("a.bin", &big), ("b.bin", &big)]),
+            );
+            lib_write(lib, "small.zip", &zip_bytes(&[("a.txt", b"tiny")]));
+        },
+        |_| {},
+        |c| c.unpack.max_unpack_bytes = 500_000,
+    )
+    .await;
+    idle(&s).await;
+    let g = info(&s, "bomb").await;
+    assert_eq!(g.source.status, UnpackStatus::Failed);
+    assert!(g.source.message.unwrap().contains("max_unpack_bytes"));
+    assert!(!s.data.join("unpacked/bomb").exists());
+    assert_eq!(info(&s, "small").await.source.status, UnpackStatus::Ready);
+}
+
+#[tokio::test]
+async fn restart_retries_unsupported_games() {
+    // Same data dir, first without the tool, then with it.
+    let tmp = tempfile::tempdir().unwrap();
+    let library = tmp.path().join("library");
+    let data = tmp.path().join("data");
+    std::fs::create_dir_all(&library).unwrap();
+    lib_write(&library, "setup_late_tool_1.0.exe", b"MZ");
+    let tools = tempfile::tempdir().unwrap();
+    let (bin, _) = fake_innoextract(tools.path(), 0);
+
+    let mut cfg = plume_server::Config::for_dirs(&library, &data);
+    no_tools(&mut cfg);
+    let (_app, state) = plume_server::build_app(cfg).await.unwrap();
+    state.wait_for_unpack_idle().await;
+    let job = plume_server::unpack::get_job(state.db(), "late-tool")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.status, "unsupported");
+    drop(state);
+
+    let mut cfg = plume_server::Config::for_dirs(&library, &data);
+    cfg.unpack.innoextract = bin.to_string_lossy().into_owned();
+    let (_app, state) = plume_server::build_app(cfg).await.unwrap();
+    state.wait_for_unpack_idle().await;
+    let job = plume_server::unpack::get_job(state.db(), "late-tool")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.status, "ready", "{:?}", job.message);
+}

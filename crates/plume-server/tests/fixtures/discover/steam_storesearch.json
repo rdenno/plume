@@ -1,0 +1,56 @@
+{
+ "total": 7,
+ "items": [
+  {
+   "type": "app",
+   "name": "The Witcher 3: Wild Hunt \u2014 Remastered",
+   "id": 292030,
+   "price": {
+    "currency": "USD",
+    "initial": 4999,
+    "final": 1999
+   },
+   "tiny_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/292030/18d06e8c33631b92a9727ac73cce3f4d81168ce8/capsule_231x87.jpg?t=1797005586",
+   "metascore": "93",
+   "platforms": {
+    "windows": true,
+    "mac": false,
+    "linux": false
+   },
+   "streamingvideo": false
+  },
+  {
+   "type": "app",
+   "name": "The Witcher 3: Wild Hunt \u2014 Songs of the Past",
+   "id": 5006530,
+   "tiny_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/5006530/52d9379f32fbf090633d5aeb24f7bf611385f69c/capsule_231x87_alt_assets_0.jpg?t=1793185970",
+   "metascore": "",
+   "platforms": {
+    "windows": true,
+    "mac": false,
+    "linux": false
+   },
+   "streamingvideo": false,
+   "controller_support": "full"
+  },
+  {
+   "type": "app",
+   "name": "The Witcher 3: Wild Hunt \u2014 Remastered Soundtrack",
+   "id": 1229320,
+   "price": {
+    "currency": "USD",
+    "initial": 1099,
+    "final": 329
+   },
+   "tiny_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1229320/c8b2f8f0352a5e10273c8ba66d2c928d6141b272/capsule_231x87.jpg?t=1793783344",
+   "metascore": "",
+   "platforms": {
+    "windows": true,
+    "mac": true,
+    "linux": true
+   },
+   "streamingvideo": false,
+   "controller_support": "full"
+  }
+ ]
+}

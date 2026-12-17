@@ -36,6 +36,9 @@ struct Cli {
     /// Download the Ludusavi manifest (overrides `[ludusavi] enabled`).
     #[arg(long, env = "PLUME_LUDUSAVI")]
     ludusavi: Option<bool>,
+    /// Enable the Discover store pages (overrides `[discover] enabled`).
+    #[arg(long, env = "PLUME_DISCOVER")]
+    discover: Option<bool>,
 }
 
 fn load_config(cli: Cli) -> anyhow::Result<Config> {
@@ -67,6 +70,9 @@ fn load_config(cli: Cli) -> anyhow::Result<Config> {
     }
     if let Some(v) = cli.ludusavi {
         config.ludusavi.enabled = v;
+    }
+    if let Some(v) = cli.discover {
+        config.discover.enabled = v;
     }
     Ok(config)
 }

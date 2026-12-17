@@ -6,14 +6,17 @@
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod discover;
 pub mod enrich;
 pub mod error;
 pub mod gameinfo;
+pub mod launch;
 pub mod ludusavi;
 pub mod metadata;
 pub mod routes;
 pub mod savepaths;
 pub mod scan;
+pub mod unpack;
 pub mod webhooks;
 
 use std::path::PathBuf;
@@ -39,6 +42,8 @@ struct Inner {
     providers: metadata::Providers,
     ludusavi: ludusavi::Shared,
     enrich_queue: enrich::Queue,
+    discover: Option<Arc<discover::Discover>>,
+    unpack: unpack::Shared,
 }
 
 /// Shared, cheaply clonable server state.
@@ -67,8 +72,15 @@ impl AppState {
     pub(crate) fn ludusavi(&self) -> &ludusavi::Shared {
         &self.inner.ludusavi
     }
+    /// Store browsing; `None` when `[discover] enabled = false`.
+    pub fn discover(&self) -> Option<&Arc<discover::Discover>> {
+        self.inner.discover.as_ref()
+    }
     pub(crate) fn enrich_queue(&self) -> &enrich::Queue {
         &self.inner.enrich_queue
+    }
+    pub(crate) fn unpack(&self) -> &unpack::Shared {
+        &self.inner.unpack
     }
     pub(crate) fn scan_lock(&self) -> &Mutex<()> {
         &self.inner.scan_lock
@@ -124,6 +136,11 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
         .connect_timeout(Duration::from_secs(15))
         .build()
         .context("building HTTP client")?;
+    let discover = if config.discover.enabled {
+        Some(discover::Discover::new(&config, pool.clone()).await?)
+    } else {
+        None
+    };
     let state = AppState {
         inner: Arc::new(Inner {
             webhooks: webhooks::Webhooks::new(config.webhooks.clone()),
@@ -131,6 +148,8 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
             http,
             ludusavi: ludusavi::Shared::default(),
             enrich_queue: enrich::Queue::default(),
+            discover,
+            unpack: unpack::Shared::default(),
             config,
             db: pool,
             scan_lock: Mutex::new(()),
@@ -139,6 +158,7 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
     };
     // Background work: never delays startup or scans.
     state.spawn_enrichment();
+    state.spawn_unpack_worker();
     tokio::spawn(state.clone().ludusavi_task());
     state.scan().await.context("initial library scan")?;
     let router = routes::router(state.clone());
