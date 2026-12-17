@@ -40,6 +40,81 @@ pub struct Config {
     /// Revisions kept per game (the head is always kept).
     pub save_retention: usize,
     pub webhooks: Vec<WebhookConfig>,
+    /// Online metadata and artwork (IGDB / Steam).
+    pub metadata: MetadataConfig,
+    /// Ludusavi save-path manifest.
+    pub ludusavi: LudusaviConfig,
+}
+
+/// `[metadata]`: online metadata and artwork providers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MetadataConfig {
+    pub enabled: bool,
+    /// Twitch application credentials for IGDB (env `PLUME_IGDB_CLIENT_ID` / `_SECRET`).
+    pub igdb_client_id: Option<String>,
+    pub igdb_client_secret: Option<String>,
+    /// Use the keyless Steam store as a provider / fallback.
+    pub steam: bool,
+    /// Days before metadata is refetched.
+    pub refresh_days: u64,
+    /// Pause after each enrichment job, in milliseconds (politeness towards providers).
+    pub request_delay_ms: u64,
+    /// Overrides for tests / mirrors. `None` = the public endpoints.
+    pub igdb_base_url: Option<String>,
+    pub twitch_token_url: Option<String>,
+    pub igdb_image_base_url: Option<String>,
+    pub steam_store_base_url: Option<String>,
+    pub steam_cdn_base_url: Option<String>,
+}
+
+impl Default for MetadataConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            igdb_client_id: None,
+            igdb_client_secret: None,
+            steam: true,
+            refresh_days: 30,
+            request_delay_ms: 250,
+            igdb_base_url: None,
+            twitch_token_url: None,
+            igdb_image_base_url: None,
+            steam_store_base_url: None,
+            steam_cdn_base_url: None,
+        }
+    }
+}
+
+impl MetadataConfig {
+    pub fn igdb_configured(&self) -> bool {
+        matches!((&self.igdb_client_id, &self.igdb_client_secret), (Some(a), Some(b)) if !a.is_empty() && !b.is_empty())
+    }
+}
+
+pub const LUDUSAVI_MANIFEST_URL: &str =
+    "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/master/data/manifest.yaml";
+
+/// `[ludusavi]`: where save locations come from when `plume.toml` does not say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LudusaviConfig {
+    /// Download and refresh the manifest. A manifest already at
+    /// `<data_dir>/ludusavi/manifest.yaml` is used even when this is off.
+    pub enabled: bool,
+    pub url: String,
+    /// Hours between refreshes (conditional requests); 0 = only at startup.
+    pub refresh_hours: u64,
+}
+
+impl Default for LudusaviConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            url: LUDUSAVI_MANIFEST_URL.to_string(),
+            refresh_hours: 168,
+        }
+    }
 }
 
 impl Default for Config {
@@ -53,19 +128,31 @@ impl Default for Config {
             max_save_bytes: 512 * 1024 * 1024,
             save_retention: 50,
             webhooks: Vec::new(),
+            metadata: MetadataConfig::default(),
+            ludusavi: LudusaviConfig::default(),
         }
     }
 }
 
 impl Config {
     /// Defaults with the given library and data directories. Binds to an ephemeral loopback
-    /// port and disables periodic scans, which suits tests and embedding.
+    /// port, disables periodic scans, online metadata and the Ludusavi download, which suits
+    /// tests and embedding (nothing touches the network).
     pub fn for_dirs(library: impl Into<PathBuf>, data: impl Into<PathBuf>) -> Self {
         Self {
             bind: SocketAddr::from(([127, 0, 0, 1], 0)),
             library_dir: library.into(),
             data_dir: data.into(),
             scan_interval_secs: 0,
+            metadata: MetadataConfig {
+                enabled: false,
+                request_delay_ms: 0,
+                ..MetadataConfig::default()
+            },
+            ludusavi: LudusaviConfig {
+                enabled: false,
+                ..LudusaviConfig::default()
+            },
             ..Self::default()
         }
     }
@@ -91,6 +178,14 @@ impl Config {
 
     pub fn saves_dir(&self) -> PathBuf {
         self.data_dir.join("saves")
+    }
+
+    pub fn art_dir(&self) -> PathBuf {
+        self.data_dir.join("art")
+    }
+
+    pub fn ludusavi_dir(&self) -> PathBuf {
+        self.data_dir.join("ludusavi")
     }
 }
 

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use plume_core::api::{DetectedSavePaths, SavePathSet};
 use plume_core::meta::GameMeta;
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,13 @@ pub(crate) struct State {
     /// Last known `plume.toml` per game, so launching works while the server is offline.
     #[serde(default)]
     pub meta: BTreeMap<String, GameMeta>,
+    /// Last server-resolved save path set per game (offline launches still find saves).
+    #[serde(default)]
+    pub save_paths: BTreeMap<String, SavePathSet>,
+    /// Templates this device detected itself, per game (kept until the server reports them
+    /// back in `save_paths`).
+    #[serde(default)]
+    pub detected: BTreeMap<String, Vec<DetectedSavePaths>>,
 }
 
 /// `State` plus its file location.

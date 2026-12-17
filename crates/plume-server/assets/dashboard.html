@@ -45,6 +45,15 @@
   #auth { max-width:420px; margin:80px auto; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:24px; display:none; }
   #auth h3 { margin-top:0; } #auth form { display:flex; gap:8px; } #auth input { flex:1; }
   .hidden { display:none !important; }
+  .cover.hero { aspect-ratio:3/4; }
+  .summary { color:var(--dim); font-size:12px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; margin:2px 0; }
+  .pill.src-manifest, .pill.src-ludusavi { color:var(--ok); } .pill.src-detected { color:var(--accent); } .pill.src-none { color:var(--warn); }
+  .linkbtn { background:none; border:0; color:var(--accent); padding:0; font-weight:500; font-size:12px; cursor:pointer; text-align:left; width:max-content; }
+  .fix { margin-top:6px; border-top:1px solid var(--line); padding-top:8px; display:flex; flex-direction:column; gap:6px; }
+  .fix form { display:flex; gap:6px; } .fix input { flex:1; }
+  .cand { display:flex; gap:8px; align-items:center; background:var(--panel2); border:1px solid var(--line); border-radius:7px; padding:4px; cursor:pointer; text-align:left; color:var(--text); font-weight:400; width:100%; }
+  .cand:hover { border-color:var(--accent); filter:none; }
+  .cand img { width:30px; height:40px; object-fit:cover; border-radius:3px; background:var(--bg); }
 </style>
 </head>
 <body>
@@ -111,26 +120,73 @@ async function api(path, opts = {}) {
 function showAuth() { $('#auth').style.display = 'block'; $('#main').classList.add('hidden'); }
 function hideAuth() { $('#auth').style.display = 'none'; $('#main').classList.remove('hidden'); }
 
-function coverUrl(g) {
+function artUrl(g, kind) {
   const q = new URLSearchParams({ v: g.updated_at });
   if (token) q.set('token', token);
-  return `/api/v1/games/${encodeURIComponent(g.id)}/cover?${q}`;
+  return `/api/v1/games/${encodeURIComponent(g.id)}/art/${kind}?${q}`;
 }
+const SRC_LABEL = { manifest: 'plume.toml', ludusavi: 'ludusavi', detected: 'detected', none: 'no save paths' };
 
 function renderLibrary(games) {
   $('#libCount').textContent = games.length ? `(${games.length})` : '';
   if (!games.length) { $('#library').innerHTML = '<div class="empty" style="grid-column:1/-1">No games found. Drop game folders into the library directory and rescan.</div>'; return; }
   $('#library').innerHTML = games.map(g => {
     const save = g.latest_save;
-    const cover = g.has_cover ? `<img loading="lazy" src="${coverUrl(g)}" alt="">` : esc(g.title.slice(0,1).toUpperCase());
+    const art = g.art || {};
+    const cover = art.cover ? `<img loading="lazy" src="${artUrl(g, 'cover')}" alt="">`
+      : art.hero ? `<img loading="lazy" src="${artUrl(g, 'hero')}" alt="">`
+      : esc(g.title.slice(0,1).toUpperCase());
     const plats = (g.platforms || []).map(p => `<span class="pill">${esc(p)}</span>`).join('');
-    return `<div class="card"><div class="cover">${cover}</div><div class="body">
+    const m = g.meta || {};
+    const md = g.metadata;
+    const year = m.release_year ? String(m.release_year) : '';
+    const genres = (m.genres || []).slice(0, 3).join(', ');
+    const line = [year, genres].filter(Boolean).join(' · ');
+    const summary = m.description || (md && md.summary) || '';
+    const src = (g.save_paths && g.save_paths.source) || 'none';
+    const srcTip = src === 'ludusavi' && g.save_paths.ludusavi_name ? ` title="Ludusavi entry: ${esc(g.save_paths.ludusavi_name)}"` : '';
+    const mdPill = md ? `<span class="pill" title="Metadata from ${esc(md.source)}">${esc(md.source)}</span>` : '';
+    return `<div class="card" data-id="${esc(g.id)}"><div class="cover">${cover}</div><div class="body">
       <div class="title">${esc(g.title)}</div>
+      ${line ? `<div class="dim">${esc(line)}</div>` : ''}
+      ${summary ? `<div class="summary">${esc(summary)}</div>` : ''}
       <div class="dim">${g.version ? 'v' + esc(g.version) + ' · ' : ''}${fmtBytes(g.total_size)} · ${g.file_count} files</div>
-      <div>${plats}</div>
+      <div>${plats}<span class="pill src-${esc(src)}"${srcTip}>saves: ${esc(SRC_LABEL[src] || src)}</span>${mdPill}</div>
       <div class="dim">${save ? `<span class="pill ok">save</span>${esc(save.device_name || save.device_id.slice(0,8))} · ${esc(fmtTime(save.created_at))}` : '<span class="pill">no saves</span>'}</div>
+      <button class="linkbtn" data-fix="${esc(g.id)}">Fix match…</button>
+      <div class="fix hidden" id="fix-${esc(g.id)}"></div>
     </div></div>`;
   }).join('');
+}
+
+function openFix(id) {
+  const box = document.getElementById('fix-' + id);
+  const nowHidden = box.classList.toggle('hidden');
+  if (!nowHidden) {
+    const title = box.closest('.card').querySelector('.title').textContent;
+    box.innerHTML = `<form data-search="${esc(id)}"><input value="${esc(title)}" aria-label="search title"><button class="ghost">Search</button></form><div data-results></div>`;
+  }
+}
+async function fixSearch(form) {
+  const id = form.dataset.search, q = form.querySelector('input').value.trim();
+  const out = form.parentElement.querySelector('[data-results]');
+  if (!q) return;
+  out.textContent = 'Searching…';
+  try {
+    const res = await api('/metadata/search?q=' + encodeURIComponent(q));
+    if (!res.length) { out.textContent = 'No results.'; return; }
+    out.innerHTML = res.map((c, i) => `<button class="cand" data-pick="${i}">
+      ${c.cover_url ? `<img src="${esc(c.cover_url)}" alt="" referrerpolicy="no-referrer">` : '<img alt="">'}
+      <span>${esc(c.title)}<br><span class="dim">${esc(c.source)}${c.release_year ? ' · ' + c.release_year : ''}</span></span></button>`).join('');
+    out.onclick = async (e) => {
+      const btn = e.target.closest('[data-pick]'); if (!btn) return;
+      const c = res[Number(btn.dataset.pick)];
+      const body = c.igdb_id ? { igdb_id: c.igdb_id } : { steam_appid: c.steam_appid };
+      btn.disabled = true;
+      try { await api(`/games/${encodeURIComponent(id)}/metadata/match`, { method: 'POST', body: JSON.stringify(body) }); toast('Match updated: ' + c.title); await refresh(); }
+      catch (err) { if (err.message !== 'unauthorized') toast(err.message, true); btn.disabled = false; }
+    };
+  } catch (err) { out.textContent = ''; if (err.message !== 'unauthorized') toast(err.message, true); }
 }
 
 function renderWishlist(items) {
@@ -182,6 +238,13 @@ $('#wishForm').addEventListener('submit', async (e) => {
     await api('/wishlist', { method: 'POST', body: JSON.stringify({ title: f.get('title'), igdb_id: num('igdb_id'), steam_appid: num('steam_appid') }) });
     e.target.reset(); await refresh();
   } catch (err) { if (err.message !== 'unauthorized') toast(err.message, true); }
+});
+$('#library').addEventListener('click', (e) => {
+  const id = e.target.dataset && e.target.dataset.fix;
+  if (id) openFix(id);
+});
+$('#library').addEventListener('submit', (e) => {
+  if (e.target.dataset && e.target.dataset.search) { e.preventDefault(); fixSearch(e.target); }
 });
 $('#wishlist').addEventListener('click', async (e) => {
   const id = e.target.dataset && e.target.dataset.del;

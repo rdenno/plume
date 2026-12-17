@@ -1,10 +1,12 @@
 //! Cloud save synchronisation: the pre-launch state machine and the post-exit upload.
 
-use plume_core::api::{SaveRevision, SaveUploadResponse};
+use plume_core::api::{SavePathSource, SaveRevision, SaveUploadResponse};
 use plume_core::bundle::{
     apply_bundle, collect_save_files, create_bundle, inspect_bundle, revision_of, SaveRoot,
     EMPTY_REV,
 };
+use plume_core::meta::Platform;
+use plume_core::savepath::PathContext;
 use plume_core::sync::{
     decide, post_exit_upload, ConflictChoice, RemoteState, SyncDecision, SyncInput,
 };
@@ -22,6 +24,12 @@ pub(crate) struct GameCtx {
     pub id: String,
     pub title: String,
     pub roots: Vec<SaveRoot>,
+    /// Effective templates `roots` were resolved from.
+    pub templates: Vec<String>,
+    pub source: SavePathSource,
+    /// Platform whose templates apply (`Windows` under Proton).
+    pub platform: Platform,
+    pub pctx: PathContext,
 }
 
 /// Snapshot of the save files currently on disk.

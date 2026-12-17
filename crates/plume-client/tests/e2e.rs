@@ -562,3 +562,213 @@ async fn busy_guard_prevents_concurrent_operations() {
     // Either they truly overlapped (one Busy) or the first finished before the second began.
     assert!(ok >= 1 && busy + ok == 2, "{r1:?} {r2:?}");
 }
+
+// ---------------------------------------------------------------------------------------
+// Zero-config saves: detection on the first device, server-provided paths on the second
+// ---------------------------------------------------------------------------------------
+
+const AUTO: &str = "autosave";
+
+/// Writes a save plus noise (log, cache) into the XDG data dir (derived from the device's
+/// fake home: install dir is `<dev>/games/autosave`, home is `<dev>/home`).
+const AUTO_RUN_SH: &str = r#"#!/bin/sh
+here=$(cd "$(dirname "$0")" && pwd)
+home="$here/../../home"
+d="$home/.local/share/e2e-studio/autosave"
+mkdir -p "$d/logs" "$home/.cache/junk"
+if [ -f "$here/next-save.txt" ]; then
+  cp "$here/next-save.txt" "$d/slot1.sav"
+  rm "$here/next-save.txt"
+fi
+echo noise > "$d/logs/out.txt"
+echo noise > "$d/game.log"
+echo noise > "$home/.cache/junk/c.bin"
+exit 0
+"#;
+
+fn make_auto_library(root: &Path) -> PathBuf {
+    let lib = root.join("server-library");
+    let g = lib.join(AUTO);
+    // Deliberately no [saves] section: the save location must be learned.
+    write(
+        &g.join("plume.toml"),
+        "title = \"Auto Save\"\n[launch.linux]\nexe = \"run.sh\"\n[launch.macos]\nexe = \"run.sh\"\n",
+    );
+    write(&g.join("run.sh"), AUTO_RUN_SH);
+    std::fs::set_permissions(g.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    write(&g.join("data/level.pak"), "assets");
+    lib
+}
+
+#[derive(Default)]
+struct StatusLog(Mutex<Vec<String>>);
+
+#[async_trait]
+impl SyncUi for StatusLog {
+    async fn confirm_offline(&self, _: &str, _: &str) -> bool {
+        panic!("offline dialog not expected")
+    }
+    async fn resolve_conflict(&self, _: &ConflictInfo) -> ConflictChoice {
+        panic!("conflict dialog not expected")
+    }
+    fn on_status(&self, _id: &str, message: &str) {
+        self.0.lock().unwrap().push(message.to_string());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn zero_config_save_detection_and_second_device() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("plume_client=debug")
+        .with_test_writer()
+        .try_init();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let library = make_auto_library(root);
+    let server = TestServer::start(&library, &root.join("server-data"), 0);
+    let a = Device::new(root, "a", &server.url());
+    let b = Device::new(root, "b", &server.url());
+    let save_a = a
+        .root
+        .join("home/.local/share/e2e-studio/autosave/slot1.sav");
+    let save_b = b
+        .root
+        .join("home/.local/share/e2e-studio/autosave/slot1.sav");
+
+    a.plume.install(AUTO, NullProgress::arc()).await.unwrap();
+    let before = a.plume.save_paths(AUTO).await.unwrap();
+    assert_eq!(before.source, plume_client::SavePathSource::None);
+    assert!(before.templates.is_empty());
+
+    // --- first play on A: nothing known, so the session is watched --------------------
+    write(&a.root.join("games").join(AUTO).join("next-save.txt"), "D1");
+    let ui = Arc::new(StatusLog::default());
+    let r = a
+        .plume
+        .play(AUTO, ui.clone(), PlayOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(r.pre_sync, SyncOutcome::NoSavePaths);
+    assert_eq!(r.exit_code, Some(0));
+    let rev = match &r.post_sync {
+        Some(SyncOutcome::Pushed { revision }) => revision.clone(),
+        other => panic!("expected Pushed from detected paths, got {other:?}"),
+    };
+    {
+        let st = ui.0.lock().unwrap();
+        let running = st
+            .iter()
+            .position(|m| m == "Running")
+            .expect("Running status");
+        let launching = st.iter().position(|m| m.starts_with("Launching")).unwrap();
+        assert!(launching < running);
+    }
+    let after = a.plume.save_paths(AUTO).await.unwrap();
+    assert_eq!(after.source, plume_client::SavePathSource::Detected);
+    assert_eq!(
+        after.templates,
+        vec!["<xdgData>/e2e-studio/autosave".to_string()],
+        "logs, caches and the install dir must not be reported"
+    );
+    assert_eq!(after.roots, vec![save_a.parent().unwrap().to_path_buf()]);
+    assert_eq!(a.plume.save_history(AUTO).await.unwrap().len(), 1);
+
+    // The server now tells every device (GameInfo.save_paths).
+    let info = a.plume.game(AUTO).await.unwrap().info;
+    let platform = plume_client::Platform::current();
+    assert_eq!(
+        info.save_paths.for_platform(platform),
+        ["<xdgData>/e2e-studio/autosave".to_string()]
+    );
+
+    // --- device B: first launch pulls the save using the server-provided paths --------
+    b.plume.install(AUTO, NullProgress::arc()).await.unwrap();
+    let bp = b.plume.save_paths(AUTO).await.unwrap();
+    assert_eq!(bp.templates, after.templates);
+    assert_ne!(bp.source, plume_client::SavePathSource::None);
+    assert_eq!(bp.roots, vec![save_b.parent().unwrap().to_path_buf()]);
+    let r = b
+        .plume
+        .play(AUTO, Arc::new(NoDialogs2), PlayOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(r.pre_sync, SyncOutcome::Pulled { revision: rev });
+    assert_eq!(std::fs::read_to_string(&save_b).unwrap(), "D1");
+    assert_eq!(r.post_sync, Some(SyncOutcome::UpToDate));
+
+    // --- cached paths keep working offline --------------------------------------------
+    drop(server);
+    let paths = a.plume.save_paths(AUTO).await.unwrap();
+    assert_eq!(paths.templates, after.templates);
+}
+
+/// Like [`NoDialogs`] but for the `autosave` game id.
+struct NoDialogs2;
+
+#[async_trait]
+impl SyncUi for NoDialogs2 {
+    async fn confirm_offline(&self, _: &str, _: &str) -> bool {
+        panic!("offline dialog not expected")
+    }
+    async fn resolve_conflict(&self, _: &ConflictInfo) -> ConflictChoice {
+        panic!("conflict dialog not expected")
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Steam shortcuts
+// ---------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn steam_shortcuts_are_added_and_removed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let library = make_library(tmp.path());
+    let server = TestServer::start(&library, &tmp.path().join("sd"), 0);
+    let a = Device::new(tmp.path(), "a", &server.url());
+    let steam = a.root.join("home/.local/share/Steam");
+    let cfg_dir = steam.join("userdata/4242/config");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+
+    let st = a.plume.steam_status();
+    assert_eq!(st.steam_root.as_deref(), Some(steam.as_path()));
+    assert_eq!(st.users, vec!["4242".to_string()]);
+
+    let launcher = plume_client::SteamLauncher::Desktop {
+        exe: "/usr/bin/plume-desktop".into(),
+    };
+    let r = a
+        .plume
+        .steam_add_shortcuts(&[GAME.to_string()], launcher.clone())
+        .await
+        .unwrap();
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].user, "4242");
+    assert!(r[0].app_id & 0x8000_0000 != 0);
+    let vdf = std::fs::read(cfg_dir.join("shortcuts.vdf")).unwrap();
+    let text = String::from_utf8_lossy(&vdf);
+    assert!(text.contains("Test Game"));
+    assert!(text.contains("--play testgame"));
+    assert!(text.contains("plume:testgame"));
+    // idempotent
+    a.plume
+        .steam_add_shortcuts(&[GAME.to_string()], launcher)
+        .await
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&std::fs::read(cfg_dir.join("shortcuts.vdf")).unwrap())
+            .matches("plume:testgame")
+            .count(),
+        1
+    );
+    assert_eq!(
+        a.plume
+            .steam_remove_shortcuts(&[GAME.to_string()])
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(
+        !String::from_utf8_lossy(&std::fs::read(cfg_dir.join("shortcuts.vdf")).unwrap())
+            .contains("plume:testgame")
+    );
+}

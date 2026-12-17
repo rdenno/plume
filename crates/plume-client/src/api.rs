@@ -12,6 +12,8 @@ use crate::error::{error_chain, Error, Result};
 
 const JSON_TIMEOUT: Duration = Duration::from_secs(20);
 const BUNDLE_TIMEOUT: Duration = Duration::from_secs(300);
+/// Metadata match/refresh fetch from external providers synchronously.
+const METADATA_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Thin wrapper around `reqwest` that maps API errors to [`Error`] variants.
 #[derive(Clone)]
@@ -125,8 +127,9 @@ impl ApiClient {
         self.send(b).await
     }
 
-    pub async fn cover(&self, id: &str) -> Result<Option<(String, Vec<u8>)>> {
-        let url = self.url(&["api", "v1", "games", id, "cover"])?;
+    /// Fetch an image route; `None` on 404.
+    async fn image(&self, segments: &[&str]) -> Result<Option<(String, Vec<u8>)>> {
+        let url = self.url(segments)?;
         match self
             .send(self.req(Method::GET, url).timeout(BUNDLE_TIMEOUT))
             .await
@@ -142,6 +145,61 @@ impl ApiClient {
                 Ok(Some((ct, bytes.to_vec())))
             }
             Err(Error::NotFound(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn cover(&self, id: &str) -> Result<Option<(String, Vec<u8>)>> {
+        self.image(&["api", "v1", "games", id, "cover"]).await
+    }
+
+    pub async fn art(&self, id: &str, kind: &str) -> Result<Option<(String, Vec<u8>)>> {
+        self.image(&["api", "v1", "games", id, "art", kind]).await
+    }
+
+    pub async fn metadata_search(&self, q: &str) -> Result<Vec<MetadataCandidate>> {
+        let url = self.url(&["api", "v1", "metadata", "search"])?;
+        let resp = self
+            .send(
+                self.req(Method::GET, url)
+                    .query(&[("q", q)])
+                    .timeout(METADATA_TIMEOUT),
+            )
+            .await?;
+        json_body(resp).await
+    }
+
+    pub async fn metadata_match(&self, id: &str, req: &MetadataMatchRequest) -> Result<GameInfo> {
+        let url = self.url(&["api", "v1", "games", id, "metadata", "match"])?;
+        let resp = self
+            .send(
+                self.req(Method::POST, url)
+                    .timeout(METADATA_TIMEOUT)
+                    .json(req),
+            )
+            .await?;
+        json_body(resp).await
+    }
+
+    pub async fn metadata_refresh(&self, id: &str) -> Result<GameInfo> {
+        let url = self.url(&["api", "v1", "games", id, "metadata", "refresh"])?;
+        let resp = self
+            .send(self.req(Method::POST, url).timeout(METADATA_TIMEOUT))
+            .await?;
+        json_body(resp).await
+    }
+
+    /// Report save templates learned by watching a play session. Older servers without the
+    /// route answer 404/405; that is not an error for the caller (returns `false`).
+    pub async fn post_detected(&self, id: &str, body: &DetectedSavePaths) -> Result<bool> {
+        let url = self.url(&["api", "v1", "games", id, "save-paths", "detected"])?;
+        match self
+            .send(self.req(Method::POST, url).timeout(JSON_TIMEOUT).json(body))
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(Error::NotFound(_)) => Ok(false),
+            Err(Error::Api { status: 405, .. }) => Ok(false),
             Err(e) => Err(e),
         }
     }
@@ -230,6 +288,12 @@ impl ApiClient {
             .await?;
         resp.json().await.map_err(map_send_error)
     }
+}
+
+async fn json_body<T: DeserializeOwned>(resp: Response) -> Result<T> {
+    resp.json::<T>()
+        .await
+        .map_err(|e| Error::Http(format!("invalid response from server: {}", error_chain(&e))))
 }
 
 /// Map non-success responses to [`Error`]s using the server's JSON error body.

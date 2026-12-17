@@ -28,7 +28,9 @@ pub struct Config {
     pub umu_run: String,
     /// `PROTONPATH` override (default `GE-Proton`).
     pub default_proton: Option<String>,
-    /// Optional path to a Ludusavi `manifest.yaml` for save location lookup.
+    /// Optional offline fallback: a local Ludusavi `manifest.yaml`, consulted only when
+    /// neither `plume.toml` nor the server (its own Ludusavi match / detected paths, cached
+    /// in `state.json`) knows where a game keeps its saves. Normally unnecessary.
     pub ludusavi_manifest: Option<PathBuf>,
     /// Parallel file downloads during install.
     pub download_concurrency: usize,

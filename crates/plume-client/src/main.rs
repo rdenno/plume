@@ -11,8 +11,9 @@ use dialoguer::{Confirm, Select};
 use indicatif::{ProgressBar, ProgressStyle};
 use plume_client::fmt::{format_timestamp, human_bytes, human_duration, relative_time};
 use plume_client::{
-    Config, ConflictChoice, ConflictInfo, Error, FixedUi, GameView, InstallPhase, InstallProgress,
-    NewWishlistItem, PlayOptions, Plume, ProgressSink, SaveSide, SyncOutcome, SyncUi,
+    default_launcher, Config, ConflictChoice, ConflictInfo, Error, FixedUi, GameInfo, GameView,
+    InstallPhase, InstallProgress, MetadataMatchRequest, MetadataSource, NewWishlistItem,
+    PlayOptions, Plume, ProgressSink, SavePathSource, SaveSide, SteamLauncher, SyncOutcome, SyncUi,
 };
 
 #[derive(Parser)]
@@ -75,6 +76,19 @@ enum Cmd {
     Sync { id: String },
     /// Show the cloud save history of a game.
     Saves { id: String },
+    /// Show where a game's saves are (source, templates, resolved folders on this device).
+    #[command(name = "saves-paths", alias = "paths")]
+    SavesPaths { id: String },
+    /// Game metadata (IGDB / Steam): search, pin a match, refresh.
+    Meta {
+        #[command(subcommand)]
+        action: MetaCmd,
+    },
+    /// Add Plume games to Steam (Big Picture / Steam Deck game mode).
+    Steam {
+        #[command(subcommand)]
+        action: SteamCmd,
+    },
     /// Show installed games and sync state.
     Status,
     /// Manage the wishlist.
@@ -90,6 +104,49 @@ enum Cmd {
 enum ConfigCmd {
     Show,
     Set { key: String, value: String },
+}
+
+#[derive(Subcommand)]
+enum MetaCmd {
+    /// Search the metadata providers.
+    Search { query: String },
+    /// Pin the metadata match of a game.
+    #[command(group(clap::ArgGroup::new("by").required(true).args(["igdb", "steam", "search"])))]
+    Match {
+        id: String,
+        /// IGDB game id.
+        #[arg(long)]
+        igdb: Option<u64>,
+        /// Steam app id.
+        #[arg(long)]
+        steam: Option<u64>,
+        /// Re-run matching with this title.
+        #[arg(long)]
+        search: Option<String>,
+    },
+    /// Refetch metadata and art.
+    Refresh { id: String },
+}
+
+#[derive(Subcommand)]
+enum SteamCmd {
+    /// Show the Steam installation, users and whether Steam is running.
+    Status,
+    /// Add shortcuts for the given games (or --all installed games).
+    Add {
+        ids: Vec<String>,
+        #[arg(long, conflicts_with = "ids")]
+        all: bool,
+        /// Launch through the `plume` CLI instead of the desktop app.
+        #[arg(long)]
+        cli: bool,
+    },
+    /// Remove the shortcuts Plume added.
+    Remove {
+        ids: Vec<String>,
+        #[arg(long, conflicts_with = "ids")]
+        all: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -224,6 +281,9 @@ async fn run(cli: Cli) -> Result<(), Error> {
             Ok(())
         }
         Cmd::Saves { id } => saves(&plume, &id).await,
+        Cmd::SavesPaths { id } => saves_paths(&plume, &id).await,
+        Cmd::Meta { action } => meta(&plume, action).await,
+        Cmd::Steam { action } => steam(&plume, action).await,
         Cmd::Status => status(&plume).await,
         Cmd::Wishlist { action } => wishlist(&plume, action.unwrap_or(WishlistCmd::List)).await,
         Cmd::Scan => {
@@ -389,6 +449,14 @@ async fn info(plume: &Plume, id: &str) -> Result<(), Error> {
     if !i.meta.genres.is_empty() {
         println!("  genres:     {}", i.meta.genres.join(", "));
     }
+    if let Some(y) = i.meta.release_year {
+        println!("  released:   {y}");
+    }
+    if let Some(p) = &i.meta.publisher {
+        println!("  publisher:  {p}");
+    }
+    print_metadata(i);
+    println!("  save paths: {}", describe_save_set(i));
     match &i.latest_save {
         Some(s) => println!(
             "  cloud save: {} by {} ({})",
@@ -408,6 +476,236 @@ async fn info(plume: &Plume, id: &str) -> Result<(), Error> {
             println!("  playtime:   {}", human_duration(r.playtime_secs));
         }
         None => println!("  installed:  no"),
+    }
+    Ok(())
+}
+
+fn source_name(s: SavePathSource) -> &'static str {
+    match s {
+        SavePathSource::Manifest => "plume.toml",
+        SavePathSource::Ludusavi => "Ludusavi match",
+        SavePathSource::Detected => "detected from play sessions",
+        SavePathSource::None => "unknown (will be detected on first play)",
+    }
+}
+
+fn describe_save_set(i: &GameInfo) -> String {
+    let n = i.save_paths.windows.len() + i.save_paths.linux.len() + i.save_paths.macos.len();
+    if i.meta.saves.disabled {
+        return "disabled in plume.toml".into();
+    }
+    if n == 0 && i.save_paths.source == SavePathSource::None {
+        return source_name(SavePathSource::None).into();
+    }
+    format!("{} ({n} template(s))", source_name(i.save_paths.source))
+}
+
+fn print_metadata(i: &GameInfo) {
+    let Some(m) = &i.metadata else { return };
+    let src = match m.source {
+        MetadataSource::Igdb => "IGDB",
+        MetadataSource::Steam => "Steam",
+        MetadataSource::Manual => "manual",
+    };
+    println!("  metadata:   {} ({src})", m.title);
+    if let Some(sum) = &m.summary {
+        let one_line: String = sum.split_whitespace().collect::<Vec<_>>().join(" ");
+        let cut: String = one_line.chars().take(300).collect();
+        println!(
+            "  summary:    {cut}{}",
+            if one_line.chars().count() > 300 {
+                "..."
+            } else {
+                ""
+            }
+        );
+    }
+    if let Some(r) = m.rating {
+        println!("  rating:     {r:.0}/100");
+    }
+    if i.meta.genres.is_empty() && !m.genres.is_empty() {
+        println!("  genres:     {}", m.genres.join(", "));
+    }
+    let mut art = Vec::new();
+    for (name, have) in [
+        ("cover", i.art.cover),
+        ("hero", i.art.hero),
+        ("logo", i.art.logo),
+        ("header", i.art.header),
+    ] {
+        if have {
+            art.push(name);
+        }
+    }
+    if !art.is_empty() {
+        println!("  art:        {}", art.join(", "));
+    }
+}
+
+async fn saves_paths(plume: &Plume, id: &str) -> Result<(), Error> {
+    let r = plume.save_paths(id).await?;
+    println!(
+        "{id}: save paths for {} on this device — source: {}",
+        r.platform.as_str(),
+        source_name(r.source)
+    );
+    if r.templates.is_empty() {
+        println!("  (none known yet; Plume detects them automatically after the first play)");
+        return Ok(());
+    }
+    println!("  templates:");
+    for t in &r.templates {
+        println!("    {t}");
+    }
+    println!("  resolved:");
+    for p in &r.roots {
+        println!(
+            "    {}{}",
+            p.display(),
+            if p.exists() {
+                ""
+            } else {
+                "  (not created yet)"
+            }
+        );
+    }
+    Ok(())
+}
+
+async fn meta(plume: &Plume, cmd: MetaCmd) -> Result<(), Error> {
+    match cmd {
+        MetaCmd::Search { query } => {
+            let c = plume.metadata_search(&query).await?;
+            if c.is_empty() {
+                println!("No results.");
+                return Ok(());
+            }
+            let rows: Vec<Vec<String>> = c
+                .iter()
+                .map(|m| {
+                    vec![
+                        format!("{:?}", m.source).to_lowercase(),
+                        m.title.clone(),
+                        m.release_year.map_or("-".into(), |y| y.to_string()),
+                        m.igdb_id.map_or("-".into(), |v| v.to_string()),
+                        m.steam_appid.map_or("-".into(), |v| v.to_string()),
+                    ]
+                })
+                .collect();
+            print_table(&["SOURCE", "TITLE", "YEAR", "IGDB", "STEAM"], &rows);
+        }
+        MetaCmd::Match {
+            id,
+            igdb,
+            steam,
+            search,
+        } => {
+            let info = plume
+                .metadata_match(
+                    &id,
+                    MetadataMatchRequest {
+                        igdb_id: igdb,
+                        steam_appid: steam,
+                        search,
+                    },
+                )
+                .await?;
+            println!("Matched {}:", info.id);
+            print_metadata(&info);
+        }
+        MetaCmd::Refresh { id } => {
+            let info = plume.metadata_refresh(&id).await?;
+            println!("Refreshed {}:", info.id);
+            print_metadata(&info);
+        }
+    }
+    Ok(())
+}
+
+async fn steam_targets(plume: &Plume, ids: Vec<String>, all: bool) -> Result<Vec<String>, Error> {
+    if all {
+        let v: Vec<String> = plume.installed().into_iter().map(|r| r.game_id).collect();
+        if v.is_empty() {
+            return Err(Error::Other("no games are installed".into()));
+        }
+        return Ok(v);
+    }
+    if ids.is_empty() {
+        return Err(Error::Other(
+            "give one or more game ids, or --all for every installed game".into(),
+        ));
+    }
+    Ok(ids)
+}
+
+async fn steam(plume: &Plume, cmd: SteamCmd) -> Result<(), Error> {
+    match cmd {
+        SteamCmd::Status => {
+            let s = plume.steam_status();
+            match &s.steam_root {
+                Some(r) => println!("Steam:   {}", r.display()),
+                None => println!("Steam:   not found"),
+            }
+            println!(
+                "Users:   {}",
+                if s.users.is_empty() {
+                    "-".into()
+                } else {
+                    s.users.join(", ")
+                }
+            );
+            println!("Running: {}", if s.running { "yes" } else { "no" });
+        }
+        SteamCmd::Add { ids, all, cli } => {
+            let ids = steam_targets(plume, ids, all).await?;
+            let launcher = if cli {
+                SteamLauncher::Cli {
+                    exe: std::env::current_exe().map_err(|e| Error::Other(e.to_string()))?,
+                }
+            } else {
+                default_launcher()
+            };
+            let (SteamLauncher::Desktop { exe } | SteamLauncher::Cli { exe }) = &launcher;
+            println!("Launcher: {}", exe.display());
+            let results = plume.steam_add_shortcuts(&ids, launcher.clone()).await?;
+            for r in &results {
+                println!(
+                    "  {} -> app id {} (user {}){}",
+                    r.game_id,
+                    r.app_id,
+                    r.user,
+                    if r.art_written.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", art: {}", r.art_written.join(" "))
+                    }
+                );
+            }
+            println!("Added {} shortcut(s).", results.len());
+            if plume.steam_status().running {
+                println!("Steam is running: restart Steam to see the new shortcuts.");
+            }
+        }
+        SteamCmd::Remove { ids, all } => {
+            let ids: Vec<String> = if all {
+                let mut v: Vec<String> = plume.installed().into_iter().map(|r| r.game_id).collect();
+                if let Ok(games) = plume.list_games().await {
+                    v.extend(games.into_iter().map(|g| g.info.id));
+                }
+                v.sort();
+                v.dedup();
+                v
+            } else if ids.is_empty() {
+                return Err(Error::Other("give one or more game ids, or --all".into()));
+            } else {
+                ids
+            };
+            let n = plume.steam_remove_shortcuts(&ids).await?;
+            println!("Removed {n} shortcut(s).");
+            if n > 0 && plume.steam_status().running {
+                println!("Steam is running: restart Steam to apply the change.");
+            }
+        }
     }
     Ok(())
 }

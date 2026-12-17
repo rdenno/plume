@@ -3,8 +3,7 @@
 use std::time::Duration;
 
 use anyhow::Context;
-use plume_core::api::{GameInfo, SaveRevision, WishlistItem, WishlistStatus};
-use plume_core::meta::GameMeta;
+use plume_core::api::{SaveRevision, WishlistItem, WishlistStatus};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{FromRow, SqlitePool};
 
@@ -51,36 +50,6 @@ pub struct GameRow {
 
 const GAME_COLS: &str = "id, title, version, meta_json, manifest_hash, total_size, file_count, \
                          cover_file, igdb_id, steam_appid, updated_at";
-
-impl GameRow {
-    pub fn into_info(self, latest_save: Option<SaveRevision>) -> anyhow::Result<GameInfo> {
-        let meta: GameMeta =
-            serde_json::from_str(&self.meta_json).context("decoding stored game meta")?;
-        Ok(GameInfo {
-            id: self.id,
-            title: self.title,
-            version: self.version,
-            total_size: self.total_size.max(0) as u64,
-            file_count: self.file_count.max(0) as u64,
-            manifest_hash: self.manifest_hash,
-            has_cover: self.cover_file.is_some(),
-            art: plume_core::api::GameArt {
-                cover: self.cover_file.is_some(),
-                ..Default::default()
-            },
-            metadata: None,
-            save_paths: Default::default(),
-            platforms: meta
-                .platforms()
-                .into_iter()
-                .map(|p| p.as_str().to_string())
-                .collect(),
-            meta,
-            latest_save,
-            updated_at: self.updated_at,
-        })
-    }
-}
 
 pub async fn list_games(pool: &SqlitePool) -> sqlx::Result<Vec<GameRow>> {
     sqlx::query_as(&format!(
@@ -339,6 +308,186 @@ pub async fn update_wishlist(pool: &SqlitePool, row: &WishlistRow) -> sqlx::Resu
 pub async fn delete_wishlist(pool: &SqlitePool, id: i64) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM wishlist WHERE id = ?")
         .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- metadata / art
+
+#[derive(Debug, Clone, Default, FromRow)]
+pub struct MetaRow {
+    pub game_id: String,
+    pub metadata_json: Option<String>,
+    pub art_json: String,
+    pub pin_igdb_id: Option<i64>,
+    pub pin_steam_appid: Option<i64>,
+    pub pin_search: Option<String>,
+    pub fetched_at: i64,
+    pub attempted_at: i64,
+}
+
+const META_COLS: &str = "game_id, metadata_json, art_json, pin_igdb_id, pin_steam_appid, \
+                         pin_search, fetched_at, attempted_at";
+
+pub async fn all_metadata(pool: &SqlitePool) -> sqlx::Result<Vec<MetaRow>> {
+    sqlx::query_as(&format!("SELECT {META_COLS} FROM game_metadata"))
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn get_metadata(pool: &SqlitePool, id: &str) -> sqlx::Result<Option<MetaRow>> {
+    sqlx::query_as(&format!(
+        "SELECT {META_COLS} FROM game_metadata WHERE game_id = ?"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn put_metadata(pool: &SqlitePool, r: &MetaRow) -> sqlx::Result<()> {
+    sqlx::query(&format!(
+        "INSERT INTO game_metadata ({META_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(game_id) DO UPDATE SET metadata_json = excluded.metadata_json, \
+         art_json = excluded.art_json, pin_igdb_id = excluded.pin_igdb_id, \
+         pin_steam_appid = excluded.pin_steam_appid, pin_search = excluded.pin_search, \
+         fetched_at = excluded.fetched_at, attempted_at = excluded.attempted_at"
+    ))
+    .bind(&r.game_id)
+    .bind(&r.metadata_json)
+    .bind(&r.art_json)
+    .bind(r.pin_igdb_id)
+    .bind(r.pin_steam_appid)
+    .bind(&r.pin_search)
+    .bind(r.fetched_at)
+    .bind(r.attempted_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Games that have no metadata attempt yet, whose last attempt found nothing more than
+/// `retry_before` ago, or whose metadata is older than `stale_before`.
+pub async fn games_needing_metadata(
+    pool: &SqlitePool,
+    stale_before: i64,
+    retry_before: i64,
+) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT g.id FROM games g LEFT JOIN game_metadata m ON m.game_id = g.id \
+         WHERE m.game_id IS NULL \
+            OR (m.metadata_json IS NULL AND m.attempted_at < ?) \
+            OR (m.metadata_json IS NOT NULL AND m.attempted_at < ?) \
+         ORDER BY g.id",
+    )
+    .bind(retry_before)
+    .bind(stale_before)
+    .fetch_all(pool)
+    .await
+}
+
+// ---------------------------------------------------------------- save paths
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, FromRow)]
+pub struct SavePathRow {
+    pub game_id: String,
+    pub ludusavi_name: Option<String>,
+    pub steam_appid: Option<i64>,
+    pub windows_json: String,
+    pub linux_json: String,
+    pub macos_json: String,
+    pub updated_at: i64,
+}
+
+const SP_COLS: &str =
+    "game_id, ludusavi_name, steam_appid, windows_json, linux_json, macos_json, updated_at";
+
+pub async fn all_save_path_rows(pool: &SqlitePool) -> sqlx::Result<Vec<SavePathRow>> {
+    sqlx::query_as(&format!("SELECT {SP_COLS} FROM game_save_paths"))
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn get_save_path_row(pool: &SqlitePool, id: &str) -> sqlx::Result<Option<SavePathRow>> {
+    sqlx::query_as(&format!(
+        "SELECT {SP_COLS} FROM game_save_paths WHERE game_id = ?"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn put_save_path_row(pool: &SqlitePool, r: &SavePathRow) -> sqlx::Result<()> {
+    sqlx::query(&format!(
+        "INSERT INTO game_save_paths ({SP_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(game_id) DO UPDATE SET ludusavi_name = excluded.ludusavi_name, \
+         steam_appid = excluded.steam_appid, windows_json = excluded.windows_json, \
+         linux_json = excluded.linux_json, macos_json = excluded.macos_json, \
+         updated_at = excluded.updated_at"
+    ))
+    .bind(&r.game_id)
+    .bind(&r.ludusavi_name)
+    .bind(r.steam_appid)
+    .bind(&r.windows_json)
+    .bind(&r.linux_json)
+    .bind(&r.macos_json)
+    .bind(r.updated_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_save_path_row(pool: &SqlitePool, id: &str) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM game_save_paths WHERE game_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn all_detected(pool: &SqlitePool) -> sqlx::Result<Vec<(String, String, String)>> {
+    sqlx::query_as("SELECT game_id, platform, templates_json FROM detected_save_paths")
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn detected_for(
+    pool: &SqlitePool,
+    id: &str,
+) -> sqlx::Result<Vec<(String, String, String)>> {
+    sqlx::query_as(
+        "SELECT game_id, platform, templates_json FROM detected_save_paths WHERE game_id = ?",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn put_detected(
+    pool: &SqlitePool,
+    id: &str,
+    platform: &str,
+    templates_json: &str,
+    now: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO detected_save_paths (game_id, platform, templates_json, updated_at) \
+         VALUES (?, ?, ?, ?) ON CONFLICT(game_id, platform) DO UPDATE SET \
+         templates_json = excluded.templates_json, updated_at = excluded.updated_at",
+    )
+    .bind(id)
+    .bind(platform)
+    .bind(templates_json)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_detected(pool: &SqlitePool, id: &str, platform: &str) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM detected_save_paths WHERE game_id = ? AND platform = ?")
+        .bind(id)
+        .bind(platform)
         .execute(pool)
         .await?;
     Ok(())

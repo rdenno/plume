@@ -10,6 +10,7 @@ pub struct TestServer {
     pub base: String,
     pub state: AppState,
     pub library: PathBuf,
+    pub data: PathBuf,
     pub client: reqwest::Client,
     _tmp: TempDir,
 }
@@ -28,11 +29,23 @@ impl TestServer {
         prepare: impl FnOnce(&Path),
         tweak: impl FnOnce(&mut Config),
     ) -> Self {
+        Self::start_full(prepare, |_| {}, tweak).await
+    }
+
+    /// `prepare_data` runs on the data dir before startup (e.g. to place a Ludusavi manifest).
+    pub async fn start_full(
+        prepare: impl FnOnce(&Path),
+        prepare_data: impl FnOnce(&Path),
+        tweak: impl FnOnce(&mut Config),
+    ) -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let library = tmp.path().join("library");
         std::fs::create_dir_all(&library).unwrap();
         prepare(&library);
-        let mut config = Config::for_dirs(&library, tmp.path().join("data"));
+        let data = tmp.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        prepare_data(&data);
+        let mut config = Config::for_dirs(&library, &data);
         tweak(&mut config);
         let (app, state) = build_app(config).await.unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -44,6 +57,7 @@ impl TestServer {
             base: format!("http://{addr}"),
             state,
             library,
+            data,
             client: reqwest::Client::new(),
             _tmp: tmp,
         }
@@ -56,6 +70,16 @@ impl TestServer {
     pub fn get(&self, path: &str) -> reqwest::RequestBuilder {
         self.client.get(self.url(path))
     }
+}
+
+/// Serve `router` on an ephemeral loopback port; returns `http://127.0.0.1:<port>`.
+pub async fn spawn_router(router: axum::Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    format!("http://{addr}")
 }
 
 pub fn write_game(library: &Path, slug: &str, files: &[(&str, &[u8])], meta: Option<&str>) {

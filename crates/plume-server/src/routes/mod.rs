@@ -2,6 +2,7 @@
 
 mod dashboard;
 mod games;
+mod metadata;
 mod saves;
 mod wishlist;
 
@@ -32,6 +33,14 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/manifest", get(games::manifest))
         .route("/games/{id}/files/{*path}", get(games::file))
         .route("/games/{id}/cover", get(games::cover))
+        .route("/games/{id}/art/{kind}", get(games::art))
+        .route(
+            "/games/{id}/save-paths/detected",
+            post(games::detected_paths),
+        )
+        .route("/games/{id}/metadata/match", post(metadata::match_game))
+        .route("/games/{id}/metadata/refresh", post(metadata::refresh))
+        .route("/metadata/search", get(metadata::search))
         .route("/games/{id}/saves", get(saves::history).put(saves::upload))
         .route("/games/{id}/saves/latest", get(saves::latest))
         .route("/games/{id}/saves/{rev}", get(saves::download))

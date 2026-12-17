@@ -209,7 +209,14 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        for table in ["game_metadata", "game_save_paths", "detected_save_paths"] {
+            sqlx::query(&format!("DELETE FROM {table} WHERE game_id = ?"))
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
+        let _ = tokio::fs::remove_dir_all(state.config().art_dir().join(id)).await;
         tracing::info!(game = %id, "game removed");
         report.removed.push(id.clone());
         events_out.push((events::LIBRARY_GAME_REMOVED, json!({ "game_id": id })));
@@ -221,6 +228,12 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         report.wishlist_fulfilled.push(item.id);
         events_out.push((events::WISHLIST_UPDATED, json!(item)));
     }
+
+    // Save-path matching is in-memory and quick; enrichment is queued for the background.
+    if let Err(e) = state.rematch_save_paths().await {
+        tracing::warn!(error = %format!("{e:#}"), "matching save paths failed");
+    }
+    state.enqueue_stale_metadata().await;
 
     report.duration_ms = started.elapsed().as_millis() as u64;
     for (event, data) in events_out {

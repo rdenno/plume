@@ -146,13 +146,17 @@ pub fn program_exists(program: &str) -> bool {
 }
 
 /// Run the command to completion. Returns `(exit_code, seconds played)`.
-pub(crate) async fn run(cmd: &LaunchCommand) -> Result<(Option<i32>, u64)> {
+pub(crate) async fn run(
+    cmd: &LaunchCommand,
+    on_spawn: impl FnOnce(),
+) -> Result<(Option<i32>, u64)> {
     let mut c = tokio::process::Command::new(&cmd.program);
     c.args(&cmd.args).envs(&cmd.env).current_dir(&cmd.cwd);
     let started = Instant::now();
     let mut child = c
         .spawn()
         .map_err(|e| Error::LaunchFailed(format!("{}: {e}", cmd.program)))?;
+    on_spawn();
     let status = child
         .wait()
         .await

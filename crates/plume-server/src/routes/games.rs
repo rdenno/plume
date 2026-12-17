@@ -1,45 +1,29 @@
 //! Library routes: listing, manifests, file and cover downloads, rescans.
 
-use std::collections::HashMap;
-
 use axum::extract::{Path, Request, State};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use plume_core::api::{GameInfo, SaveRevision, ScanReport};
+use plume_core::api::{DetectedSavePaths, GameInfo, ScanReport};
 use plume_core::manifest::{normalize_rel_path, safe_join, GameManifest};
-use plume_core::meta::META_DIR;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 use crate::error::{AppError, AppResult};
-use crate::{db, AppState};
+use crate::{db, gameinfo, AppState};
 
 pub async fn list(State(state): State<AppState>) -> AppResult<Json<Vec<GameInfo>>> {
-    let rows = db::list_games(state.db()).await?;
-    let mut heads: HashMap<String, SaveRevision> = db::all_save_heads(state.db())
-        .await?
-        .into_iter()
-        .map(|r| (r.game_id.clone(), r.into()))
-        .collect();
-    let games = rows
-        .into_iter()
-        .map(|row| {
-            let head = heads.remove(&row.id);
-            row.into_info(head)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Json(games))
+    Ok(Json(gameinfo::list(&state).await?))
 }
 
 pub async fn get_one(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<GameInfo>> {
-    let row = db::get_game(state.db(), &id)
+    let info = gameinfo::get(&state, &id)
         .await?
         .ok_or_else(|| AppError::not_found(format!("game {id} not found")))?;
-    let head = db::save_head(state.db(), &id).await?.map(Into::into);
-    Ok(Json(row.into_info(head)?))
+    Ok(Json(info))
 }
 
 pub async fn manifest(
@@ -77,16 +61,79 @@ pub async fn cover(
     Path(id): Path<String>,
     req: Request,
 ) -> AppResult<Response> {
-    let name = db::cover_file(state.db(), &id)
+    art_of(state, id, "cover", req).await
+}
+
+pub async fn art(
+    State(state): State<AppState>,
+    Path((id, kind)): Path<(String, String)>,
+    req: Request,
+) -> AppResult<Response> {
+    art_of(state, id, &kind, req).await
+}
+
+async fn art_of(state: AppState, id: String, kind: &str, req: Request) -> AppResult<Response> {
+    let path = gameinfo::art_path(&state, &id, kind)
         .await?
-        .ok_or_else(|| AppError::not_found(format!("game {id} has no cover")))?;
-    let abs = state
-        .config()
-        .library_dir
-        .join(&id)
-        .join(META_DIR)
-        .join(name);
-    serve_file(abs, req).await
+        .ok_or_else(|| AppError::not_found(format!("game {id} has no {kind} art")))?;
+    let mut resp = serve_file(path, req).await?;
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=86400"),
+    );
+    Ok(resp)
+}
+
+/// `POST /games/{id}/save-paths/detected`.
+pub async fn detected_paths(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<DetectedSavePaths>,
+) -> AppResult<StatusCode> {
+    if !db::game_exists(state.db(), &id).await? {
+        return Err(AppError::not_found(format!("game {id} not found")));
+    }
+    if body.templates.len() > 64 {
+        return Err(AppError::bad_request("too many templates (max 64)"));
+    }
+    let mut cleaned = Vec::new();
+    for t in &body.templates {
+        let t = t.trim();
+        validate_template(t).map_err(AppError::BadRequest)?;
+        if !cleaned.iter().any(|c| c == t) {
+            cleaned.push(t.to_string());
+        }
+    }
+    let platform = body.platform.as_str();
+    if cleaned.is_empty() {
+        db::delete_detected(state.db(), &id, platform).await?;
+    } else {
+        let json = serde_json::to_string(&cleaned).map_err(anyhow::Error::from)?;
+        db::put_detected(
+            state.db(),
+            &id,
+            platform,
+            &json,
+            chrono::Utc::now().timestamp(),
+        )
+        .await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Templates must start with a known placeholder and may not climb out with `..`.
+pub fn validate_template(t: &str) -> Result<(), String> {
+    const OK: [&str; 3] = ["<base>", "<home>", "<win"];
+    let known = OK.iter().any(|p| t.starts_with(p)) || t.starts_with("<xdg");
+    if t.is_empty() || t.len() > 1024 || !known {
+        return Err(format!(
+            "invalid save path template {t:?}: must start with <base>, <home>, <win*> or <xdg*>"
+        ));
+    }
+    if t.replace('\\', "/").split('/').any(|c| c == "..") || t.contains("..") {
+        return Err(format!("invalid save path template {t:?}: contains .."));
+    }
+    Ok(())
 }
 
 async fn serve_file(abs: std::path::PathBuf, req: Request) -> AppResult<Response> {

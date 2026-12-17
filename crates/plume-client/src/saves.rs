@@ -1,9 +1,10 @@
-//! Resolving save roots, Ludusavi lookups and local save backups.
+//! Resolving save roots, the optional local Ludusavi fallback and local save backups.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use plume_core::api::{DetectedSavePaths, SavePathSet, SavePathSource};
 use plume_core::bundle::SaveRoot;
 use plume_core::meta::{GameMeta, Platform};
 use plume_core::savepath::{resolve_roots, templates_for, LudusaviGame, PathContext};
@@ -44,25 +45,91 @@ pub(crate) fn find_ludusavi<'a>(
         .find(|g| g.steam.as_ref().and_then(|s| s.id) == Some(appid))
 }
 
-/// Does `plume.toml` need the Ludusavi manifest for this run mode (no explicit templates)?
-pub(crate) fn needs_ludusavi(meta: &GameMeta, mode: RunMode) -> bool {
-    let explicit = match mode_platform(mode) {
-        Platform::Windows => &meta.saves.windows,
-        Platform::Linux => &meta.saves.linux,
-        Platform::Macos => &meta.saves.macos,
-    };
-    !meta.saves.disabled && explicit.is_empty()
-}
-
-fn mode_platform(mode: RunMode) -> Platform {
+pub(crate) fn mode_platform(mode: RunMode) -> Platform {
     match mode {
         RunMode::Proton => Platform::Windows,
         RunMode::Native(p) => p,
     }
 }
 
-/// Resolve the save roots of a game for this machine. Windows builds under Proton resolve
-/// inside the game's prefix; native builds use real known folders.
+/// Expansion context for a game on this machine. Windows builds under Proton resolve inside
+/// the game's prefix; native builds use real known folders. When `home_override` is set
+/// (tests, sandboxes) the XDG folders derive from it instead of the environment.
+pub(crate) fn path_context(
+    cfg: &Config,
+    game_id: &str,
+    install_dir: &Path,
+    mode: RunMode,
+) -> PathContext {
+    let home = cfg.home_dir();
+    match mode {
+        RunMode::Proton => PathContext::wine(
+            install_dir.to_path_buf(),
+            home,
+            cfg.prefixes_dir.join(game_id),
+        ),
+        RunMode::Native(_) => {
+            let mut ctx = PathContext::native(install_dir.to_path_buf(), home.clone());
+            if cfg.home_override.is_some() {
+                ctx.xdg_data = Some(home.join(".local/share"));
+                ctx.xdg_config = Some(home.join(".config"));
+            }
+            ctx
+        }
+    }
+}
+
+/// The server's save path set, completed with templates this device detected itself for
+/// platforms the server has none for yet.
+pub(crate) fn merged_server_set(
+    server: Option<&SavePathSet>,
+    detected: &[DetectedSavePaths],
+) -> SavePathSet {
+    let mut set = server.cloned().unwrap_or_default();
+    for d in detected {
+        let slot = match d.platform {
+            Platform::Windows => &mut set.windows,
+            Platform::Linux => &mut set.linux,
+            Platform::Macos => &mut set.macos,
+        };
+        if slot.is_empty() && !d.templates.is_empty() {
+            *slot = d.templates.clone();
+            if set.source == SavePathSource::None {
+                set.source = SavePathSource::Detected;
+            }
+        }
+    }
+    set
+}
+
+/// Where the effective templates for `platform` come from.
+pub(crate) fn template_source(
+    meta: &GameMeta,
+    set: &SavePathSet,
+    platform: Platform,
+    used_local_ludusavi: bool,
+) -> SavePathSource {
+    if meta.saves.disabled {
+        return SavePathSource::None;
+    }
+    if !templates_for(meta, platform, None).is_empty() {
+        return SavePathSource::Manifest;
+    }
+    if !set.for_platform(platform).is_empty() {
+        return match set.source {
+            SavePathSource::None => SavePathSource::Detected,
+            s => s,
+        };
+    }
+    if used_local_ludusavi {
+        SavePathSource::Ludusavi
+    } else {
+        SavePathSource::None
+    }
+}
+
+/// Resolve the save roots of a game for this machine from `plume.toml` and an optional
+/// local Ludusavi entry only (no server-provided paths; see [`effective_templates`]).
 pub fn resolve_save_roots(
     cfg: &Config,
     game_id: &str,
@@ -71,17 +138,8 @@ pub fn resolve_save_roots(
     mode: RunMode,
     ludusavi: Option<&LudusaviGame>,
 ) -> Vec<SaveRoot> {
-    let home = cfg.home_dir();
-    let platform = mode_platform(mode);
-    let ctx = match mode {
-        RunMode::Proton => PathContext::wine(
-            install_dir.to_path_buf(),
-            home,
-            cfg.prefixes_dir.join(game_id),
-        ),
-        RunMode::Native(_) => PathContext::native(install_dir.to_path_buf(), home),
-    };
-    let templates = templates_for(meta, platform, ludusavi);
+    let ctx = path_context(cfg, game_id, install_dir, mode);
+    let templates = templates_for(meta, mode_platform(mode), ludusavi);
     resolve_roots(&ctx, &templates)
 }
 
@@ -190,8 +248,6 @@ mod tests {
             None
         )
         .is_empty());
-        assert!(!needs_ludusavi(&m, RunMode::Proton));
-        assert!(needs_ludusavi(&meta(""), RunMode::Proton));
     }
 
     #[test]
@@ -225,6 +281,52 @@ Other Title:
         );
         assert_eq!(roots.len(), 1);
         assert!(roots[0].base.ends_with("AppData/Roaming/Celeste/Saves"));
+    }
+
+    #[test]
+    fn merged_set_fills_missing_platforms_from_detected() {
+        let det = vec![DetectedSavePaths {
+            platform: Platform::Windows,
+            templates: vec!["<winAppData>/Foo".into()],
+        }];
+        let s = merged_server_set(None, &det);
+        assert_eq!(s.windows, vec!["<winAppData>/Foo".to_string()]);
+        assert_eq!(s.source, SavePathSource::Detected);
+        // the server's own set wins
+        let server = SavePathSet {
+            source: SavePathSource::Ludusavi,
+            windows: vec!["<winAppData>/Real".into()],
+            ..Default::default()
+        };
+        let s = merged_server_set(Some(&server), &det);
+        assert_eq!(s.windows, vec!["<winAppData>/Real".to_string()]);
+        assert_eq!(s.source, SavePathSource::Ludusavi);
+        assert_eq!(
+            template_source(&meta(""), &s, Platform::Windows, false),
+            SavePathSource::Ludusavi
+        );
+        assert_eq!(
+            template_source(&meta(""), &s, Platform::Linux, false),
+            SavePathSource::None
+        );
+        assert_eq!(
+            template_source(
+                &meta("[saves]\nlinux=[\"<home>/x\"]"),
+                &s,
+                Platform::Linux,
+                false
+            ),
+            SavePathSource::Manifest
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_context_uses_home_override_for_xdg() {
+        let c = cfg(Path::new("/home/u"));
+        let ctx = path_context(&c, "g", Path::new("/l/g"), RunMode::Native(Platform::Linux));
+        assert_eq!(ctx.xdg_data, Some(PathBuf::from("/home/u/.local/share")));
+        assert_eq!(ctx.xdg_config, Some(PathBuf::from("/home/u/.config")));
     }
 
     #[test]

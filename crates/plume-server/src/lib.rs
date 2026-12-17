@@ -6,8 +6,13 @@
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod enrich;
 pub mod error;
+pub mod gameinfo;
+pub mod ludusavi;
+pub mod metadata;
 pub mod routes;
+pub mod savepaths;
 pub mod scan;
 pub mod webhooks;
 
@@ -30,6 +35,10 @@ struct Inner {
     scan_lock: Mutex<()>,
     save_lock: Mutex<()>,
     webhooks: webhooks::Webhooks,
+    http: reqwest::Client,
+    providers: metadata::Providers,
+    ludusavi: ludusavi::Shared,
+    enrich_queue: enrich::Queue,
 }
 
 /// Shared, cheaply clonable server state.
@@ -47,6 +56,19 @@ impl AppState {
     }
     pub fn webhooks(&self) -> &webhooks::Webhooks {
         &self.inner.webhooks
+    }
+    /// Shared HTTP client (downloads, providers).
+    pub fn http(&self) -> &reqwest::Client {
+        &self.inner.http
+    }
+    pub(crate) fn providers(&self) -> &metadata::Providers {
+        &self.inner.providers
+    }
+    pub(crate) fn ludusavi(&self) -> &ludusavi::Shared {
+        &self.inner.ludusavi
+    }
+    pub(crate) fn enrich_queue(&self) -> &enrich::Queue {
+        &self.inner.enrich_queue
     }
     pub(crate) fn scan_lock(&self) -> &Mutex<()> {
         &self.inner.scan_lock
@@ -97,15 +119,27 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
         tracing::warn!("no API tokens configured: authentication is DISABLED");
     }
     let pool = db::open(&config).await?;
+    let http = reqwest::Client::builder()
+        .user_agent(concat!("plume-server/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .context("building HTTP client")?;
     let state = AppState {
         inner: Arc::new(Inner {
             webhooks: webhooks::Webhooks::new(config.webhooks.clone()),
+            providers: metadata::Providers::new(http.clone(), config.metadata.clone()),
+            http,
+            ludusavi: ludusavi::Shared::default(),
+            enrich_queue: enrich::Queue::default(),
             config,
             db: pool,
             scan_lock: Mutex::new(()),
             save_lock: Mutex::new(()),
         }),
     };
+    // Background work: never delays startup or scans.
+    state.spawn_enrichment();
+    tokio::spawn(state.clone().ludusavi_task());
     state.scan().await.context("initial library scan")?;
     let router = routes::router(state.clone());
     Ok((router, state))

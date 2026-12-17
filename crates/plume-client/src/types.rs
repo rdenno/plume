@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use plume_core::api::GameInfo;
+use plume_core::api::{GameInfo, SavePathSource};
+use plume_core::meta::Platform;
 use plume_core::sync::ConflictChoice;
 use serde::{Deserialize, Serialize};
 
@@ -182,4 +183,47 @@ pub struct PlayReport {
     pub exit_code: Option<i32>,
     pub played_secs: u64,
     pub post_sync: Option<SyncOutcome>,
+}
+
+/// Effective save path templates of a game on this device and where they came from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavePathReport {
+    pub game_id: String,
+    /// `manifest` (plume.toml), `ludusavi`, `detected` or `none`.
+    pub source: SavePathSource,
+    /// Platform whose templates apply to this device's run mode (`windows` under Proton).
+    pub platform: Platform,
+    pub templates: Vec<String>,
+    /// Templates resolved to directories on this machine (inside the Wine prefix for
+    /// Windows builds under Proton).
+    pub roots: Vec<PathBuf>,
+}
+
+/// Steam installation(s) found on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SteamStatus {
+    pub steam_root: Option<PathBuf>,
+    /// Steam user ids (`userdata/<id>`).
+    pub users: Vec<String>,
+    /// Steam appears to be running (it must be restarted to see new shortcuts).
+    pub running: bool,
+}
+
+/// How a Steam shortcut starts a game.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SteamLauncher {
+    /// `"<exe>"` with launch options `--play <id>` (the desktop app).
+    Desktop { exe: PathBuf },
+    /// `"<exe>"` with launch options `play <id> --yes` (the CLI).
+    Cli { exe: PathBuf },
+}
+
+/// One shortcut written to one Steam user's `shortcuts.vdf`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SteamShortcutResult {
+    pub game_id: String,
+    pub app_id: u32,
+    pub user: String,
+    /// Grid art files written (`<appid>p.jpg`, ...).
+    pub art_written: Vec<String>,
 }
