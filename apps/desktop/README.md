@@ -2,7 +2,8 @@
 
 Tauri v2 launcher (Rust + Svelte 5 + TypeScript) for a self-hosted Plume server: browse the
 library, install/verify/uninstall games, launch with Steam-Cloud-style save sync (conflict and
-offline dialogs), view save history, and manage the wishlist. Games get cover/hero/logo art and
+offline dialogs), view save history, browse a **Discover** store front for games you don't own and
+keep a wishlist. Games get cover/hero/logo art and
 IGDB/Steam metadata from the server, save locations are found automatically (Ludusavi database on
 the server, learned on first play), and there is a controller-first **Big Picture** mode for TVs and
 the Steam Deck. The Rust backend is a thin layer
@@ -44,7 +45,9 @@ backdrop, and an Xbox-style button hint bar.
 | B (Esc, Backspace) | back / cancel |
 | X (`x`) | game options (play, sync, verify, Add to Steam, refresh/fix metadata, uninstall) |
 | Y (`y` or `/`) | search (Steam's on-screen keyboard appears on the Deck) |
-| LB / RB (`q` / `e`) | switch tabs (Library, Wishlist, Menu) |
+| X on a store tile | add to / remove from wishlist (Discover tab) |
+| Y in the Discover tab | search the store (sort, On sale, DRM-free and genre filters on the same screen) |
+| LB / RB (`q` / `e`) | switch tabs (Library, Discover, Wishlist, Menu) |
 | Start (`F1`) | Menu tab (desktop mode, rescan, Steam shortcuts, quit) |
 | Select, F11 | toggle Big Picture / desktop mode |
 
@@ -54,6 +57,39 @@ Dialogs (save conflict, offline, metadata match) trap focus and work entirely wi
 `SteamDeck=1`, `SteamOS=1` or `XDG_CURRENT_DESKTOP` contains `gamescope`. Toggling (Settings, the
 sidebar button, F11 or Select) is remembered in `localStorage` (`plume.bigpicture`) and overrides
 auto-detection, except for an explicit `--big-picture`.
+
+## Discover (store front, wishlist)
+
+The **Discover** entry (sidebar, and a tab in Big Picture) shows games you don't own, fed by the
+server's `/api/v1/discover` endpoints (GOG catalogue and Steam store; no keys needed). Nothing is
+fetched from the stores directly except the artwork URLs.
+
+- **Home:** auto-rotating spotlight (pauses on hover/focus; dots, arrows), shelves of portrait
+  covers, capsule rows for deals / coming soon (green discount badge, struck-through base price),
+  genre chips, "See all" to the browse grid. The home payload is cached for the session; **Refresh**
+  reloads it.
+- **Browse:** search box (debounced), sort (Trending, New, Upcoming, Top rated, Biggest discounts,
+  Price, A-Z), *On sale* and *DRM-free only* toggles, genre/tag sidebar, infinite scroll (+ "Load more").
+- **Store page:** price block, add to / remove from wishlist, "In library" jump, store links (opened
+  in the system browser via the `open_url` command, http(s) only), screenshots with a lightbox,
+  videos (inline when a direct URL exists, otherwise a link), developers, tags, features and
+  "More like this".
+- Cards show *DRM-free*, *In library* (click opens the game) and *On wishlist* markers.
+- The **Wishlist** view shows covers and store links and links back to Discover.
+- Skeleton loaders, error states with retry and empty states throughout. In Big Picture everything
+  is D-pad navigable (shelves scroll horizontally; the focused item's art becomes the backdrop).
+
+## Launch target and not-ready games
+
+The server detects each game's executable (GOG play task, Ludusavi, heuristics). The game detail
+shows it subtly ("Launches Celeste.exe - detected from GOG info"). **Options -> Choose executable...**
+(also in Big Picture options) lists the server's `launch_candidates` grouped by platform (path,
+reason, score bar, source badge, current one marked); picking one calls `pin_launch`, and
+**Reset to automatic** calls `unpin_launch`.
+
+Games the server is still unpacking from archives/installers show their `source.status` on the card
+and detail (spinner for *Unpacking*, messages for *Failed* / *Unsupported*, e.g. "install
+innoextract on the server"); Install stays disabled until the game is ready.
 
 ## Steam shortcuts and `--play`
 
@@ -71,20 +107,30 @@ errors it stays open until A/B is pressed. This makes cloud saves work from Stea
 
 `dev/mock.ts` fakes the Tauri IPC with fixture games and generated art. With `npm run dev`, open
 `http://localhost:1420/?mock` (add `&bp`, `&play=nebula-drifter`, `&conflict`, `&offline`, `&fail`,
-`&detail=<id>`). `node dev/screenshots.mjs` (needs Playwright) regenerates `docs/screenshots/*.png`.
+`&detail=<id>`, `&discoverfail`, `&discoverslow`). The Discover mock serves a trimmed real GOG snapshot
+(`dev/fixtures/discover.json`, regenerate with `NODE_USE_ENV_PROXY=1 node dev/fixtures/build.mjs`) and
+the store art loads from the live GOG CDN. `node dev/screenshots.mjs` (needs Playwright; honours
+`HTTPS_PROXY`; `ONLY=discover,launch` limits the shots) regenerates `docs/screenshots/*.png`.
 The mock is imported only when `import.meta.env.DEV`, so production builds never include it.
 
 ## Layout
 
 - `src/` Svelte UI: `lib/store.svelte.ts` (state + event listeners), `Library`, `GameDetail`,
   `ConflictDialog`, `OfflineDialog`, `MetadataMatch`, `Wishlist`, `Settings`; Big Picture:
-  `BigPicture`, `BPTile`, `BPDetail`, `BPOptions`, `BPSearch`, `BPMenu`; `PlayScreen` (`--play`);
+  `BigPicture`, `BPTile`, `BPDetail`, `BPOptions`, `BPSearch`, `BPMenu`, `BPDiscover`,
+  `BPStoreTile/Detail/Browse`; Discover: `lib/discover.svelte.ts` (state, cache, routing),
+  `Discover`, `DiscoverHome`, `DiscoverBrowse`, `StorePage`, `Spotlight`, `Shelf`, `StoreCard`,
+  `StoreCapsule`, `PriceTag`, `Lightbox`; `LaunchPicker`; `PlayScreen` (`--play`);
   `nav.ts` (spatial focus manager + Gamepad API polling, reusable by every screen).
 - `src-tauri/src/commands.rs` Tauri commands; `sync_ui.rs` bridges `SyncUi` prompts to the
   frontend (`sync-conflict` / `sync-offline` events answered via `resolve_sync_prompt`);
   `state.rs` holds the `Plume` instance, pending prompts and a bounded LRU art cache.
 - Commands added for art/metadata/Steam: `art`, `metadata_search/match/refresh`, `save_paths`,
   `steam_status`, `steam_add_shortcuts`, `steam_remove_shortcuts`, `get_launch_args`, `exit_app`.
+- Commands for Discover and launch targets: `discover_home`, `discover_browse`,
+  `discover_categories`, `discover_item`, `discover_wishlist`, `launch_candidates`, `pin_launch`,
+  `unpin_launch`, `open_url`. The CSP allows store art from `images.gog-statics.com`, steamstatic and
+  YouTube thumbnails.
 - Events emitted: `install-progress`, `sync-conflict`, `sync-offline`, `sync-status`.
 
 Icons are generated from `assets/plume-icon.svg` (`npx tauri icon <1024px.png>`).

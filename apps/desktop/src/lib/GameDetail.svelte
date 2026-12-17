@@ -2,14 +2,17 @@
   import { api } from "./api";
   import { store } from "./store.svelte";
   import type { GameView, SaveRevision, SavePathReport } from "./types";
-  import { ago, bytes, duration, hasArt, saveStatus, short, when } from "./format";
+  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, short, statusLabel, statusMessage, when } from "./format";
   import { platformLabel } from "./icons";
   import Art from "./Art.svelte";
 
   let { game, onclose }: { game: GameView; onclose: () => void } = $props();
   const info = $derived(game.info);
   const act = $derived(store.activity[info.id]);
-  const busy = $derived(!!act);
+  const ready = $derived(isReady(game));
+  const st = $derived(info.source?.status ?? "ready");
+  const target = $derived(launchTargetFor(info));
+  const busy = $derived(!!act || (!game.install && !ready));
   const md = $derived(info.metadata ?? null);
   const developer = $derived(info.meta.developer ?? md?.developers?.join(", ") ?? null);
   const publisher = $derived(info.meta.publisher ?? md?.publishers?.join(", ") ?? null);
@@ -45,6 +48,7 @@
   });
 
   const playLabel = $derived.by(() => {
+    if (!act && !game.install && !ready) return statusLabel(st);
     if (!act) return game.install ? "Play" : "Install";
     if (act.kind === "installing") return act.progress?.phase === "finalizing" ? "Finalizing…" : act.verify ? "Verifying…" : "Installing…";
     if (act.kind === "syncing") return act.message || "Syncing…";
@@ -105,6 +109,7 @@
               <button role="menuitem" onclick={() => { menuOpen = false; store.removeFromSteam([info.id]); }}>Remove from Steam</button>
               <hr />
             {/if}
+            <button role="menuitem" disabled={!ready} onclick={() => { menuOpen = false; store.launchFor = info.id; }}>Choose executable…</button>
             <button role="menuitem" onclick={() => { menuOpen = false; store.refreshMetadata(info.id); }}>Refresh metadata</button>
             <button role="menuitem" onclick={() => { menuOpen = false; store.matchFor = info.id; }}>Fix metadata match…</button>
             {#if game.install}
@@ -115,6 +120,25 @@
         {/if}
       </div>
     </div>
+
+    {#if !ready}
+      <div class="notice {st}" role="status">
+        {#if st === "unpacking" || st === "pending"}<span class="spin" aria-hidden="true"></span>{:else}<span class="ico" aria-hidden="true">{st === "failed" ? "✕" : "!"}</span>{/if}
+        <div>
+          <strong>{statusLabel(st)}</strong>
+          <p>{statusMessage(game)}</p>
+          {#if info.source?.files?.length}<p class="muted files">{info.source.kind === "installer" ? "Installer" : "Archive"}: {info.source.files.join(", ")}</p>{/if}
+        </div>
+      </div>
+    {/if}
+
+    {#if target}
+      <p class="launchline" title={target.exe}>
+        <span>Launches <b>{target.exe.split("/").pop()}</b></span>
+        <span class="muted">· {launchSourceLabel(target.source)}</span>
+        <button class="link" onclick={() => (store.launchFor = info.id)}>Change</button>
+      </p>
+    {/if}
 
     {#if act?.kind === "installing"}
       <div class="progress" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin="0" aria-valuemax="100">
@@ -242,6 +266,20 @@
   .paths summary { cursor: pointer; }
   .paths ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; word-break: break-all; }
   .play { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .notice { display: flex; gap: 12px; align-items: flex-start; border-radius: 10px; padding: 12px 14px; border: 1px solid #075985; background: #0a2236; }
+  .notice p { margin: 2px 0 0; font-size: 13px; color: #cfe3f5; }
+  .notice .files { font-size: 12px; word-break: break-all; }
+  .notice.failed { border-color: #7f1d1d; background: #2a1116; } .notice.failed strong, .notice.failed .ico { color: var(--danger); }
+  .notice.unsupported { border-color: #78350f; background: #2a1d09; } .notice.unsupported strong, .notice.unsupported .ico { color: var(--warn); }
+  .notice.unpacking strong, .notice.pending strong { color: var(--accent); }
+  .ico { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 2px solid currentColor; display: grid; place-items: center; font-size: 12px; margin-top: 1px; }
+  .spin { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 3px solid #38bdf833; border-top-color: var(--accent); animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .launchline { margin: -4px 0 0; font-size: 12.5px; display: flex; gap: 6px; align-items: baseline; min-width: 0; color: #bcd3ea; }
+  .launchline span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .launchline b { font-weight: 600; color: var(--text); }
+  .link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: 12.5px; margin-left: auto; }
+  .link:hover { text-decoration: underline; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .progress { display: grid; gap: 6px; }
   .track { height: 8px; background: var(--bg-deep); border-radius: 99px; overflow: hidden; border: 1px solid var(--line); }

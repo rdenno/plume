@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api } from "./api";
+  import { api, openExternal } from "./api";
   import { store } from "./store.svelte";
   import { ago } from "./format";
   import type { WishlistItem } from "./types";
+  import RImg from "./RImg.svelte";
 
   let title = $state("");
   let igdb = $state("");
@@ -47,7 +48,12 @@
 </script>
 
 <div class="page">
-  <h1>Wishlist</h1>
+  <header>
+    <h1>Wishlist</h1>
+    <button class="btn primary" onclick={() => (store.view = "discover")}>✦ Discover more</button>
+  </header>
+  <details class="manual">
+    <summary>Add a game manually</summary>
   <form class="add" onsubmit={(e) => { e.preventDefault(); add(); }}>
     <label class="field grow"><span>Title</span><input bind:value={title} placeholder="Game title" required /></label>
     <label class="field"><span>IGDB id</span><input bind:value={igdb} inputmode="numeric" pattern="[0-9]*" /></label>
@@ -59,36 +65,50 @@
     </label>
     <button class="btn primary" type="submit" disabled={adding || !title.trim()}>Add</button>
   </form>
+  </details>
 
   <ul>
     {#each store.wishlist as it (it.id)}
       <li>
-        <div class="info">
+        <div class="thumb">
+          {#if it.cover_url}<RImg src={it.cover_url} alt="" />{:else}<span class="ph">{it.title.slice(0, 1)}</span>{/if}
+        </div>
+        <div class="winfo">
           <span class="t">{it.title}</span>
           <span class="muted sub">
-            {#if it.platform}{it.platform} · {/if}{#if it.igdb_id}IGDB {it.igdb_id} · {/if}{#if it.steam_appid}Steam {it.steam_appid} · {/if}added {ago(it.created_at)}
+            {#if it.platform}{it.platform}{" · "}{/if}{#if it.igdb_id}IGDB {it.igdb_id}{" · "}{/if}{#if it.steam_appid}Steam {it.steam_appid}{" · "}{/if}added {ago(it.created_at)}
           </span>
+          {#if it.store_url}
+            <a class="store" href={it.store_url} onclick={(e) => { e.preventDefault(); void openExternal(it.store_url!); }}>Store page ↗</a>
+          {/if}
         </div>
         <span class="chip" class:warn={it.status === "wanted"} class:info={it.status === "downloading"} class:ok={it.status === "available"}>{it.status}</span>
         {#if it.status === "available" && it.game_id}<button class="btn" onclick={() => open(it)}>View in library</button>{/if}
         <button class="btn danger" onclick={() => remove(it)} aria-label="Remove {it.title}">Remove</button>
       </li>
     {:else}
-      <li class="empty muted">Nothing on your wishlist yet.</li>
+      <li class="empty muted">Nothing on your wishlist yet. <button class="btn" onclick={() => (store.view = "discover")}>Browse the store</button></li>
     {/each}
   </ul>
 </div>
 
 <style>
   .page { height: 100%; overflow: auto; padding: 28px 40px; max-width: 900px; margin: 0 auto; }
-  h1 { font-size: 26px; margin-bottom: 18px; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+  h1 { font-size: 26px; }
+  .manual { margin-bottom: 18px; }
+  .manual summary { cursor: pointer; color: var(--muted); padding: 4px 0 10px; }
+  .thumb { width: 54px; aspect-ratio: 3 / 4; flex: none; border-radius: 6px; overflow: hidden; background: linear-gradient(160deg, #0c4a6e, #0b1320); border: 1px solid var(--line); display: grid; place-items: center; }
+  .ph { font-weight: 700; font-size: 20px; color: var(--accent); }
+  .store { font-size: 12px; color: var(--accent); text-decoration: none; justify-self: start; }
+  .store:hover { text-decoration: underline; }
   .add { display: flex; gap: 10px; align-items: end; margin-bottom: 22px; padding: 14px; background: #0b1424aa; border: 1px solid var(--line); border-radius: 12px; }
   .add .field { width: 120px; }
   .add .grow { flex: 1; width: auto; }
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
   li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
-  li.empty { justify-content: center; padding: 40px; }
-  .info { flex: 1; display: grid; gap: 2px; min-width: 0; }
+  li.empty { justify-content: center; padding: 40px; flex-direction: column; }
+  .winfo { flex: 1; display: grid; gap: 2px; min-width: 0; }
   .t { font-weight: 600; }
   .sub { font-size: 12px; }
 </style>

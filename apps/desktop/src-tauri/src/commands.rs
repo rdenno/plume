@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use base64::Engine;
+use plume_client::Platform;
 use plume_client::{
-    default_launcher, Config, GameInfo, GameView, InstallProgress, MetadataCandidate,
-    MetadataMatchRequest, PlayOptions, PlayReport, Plume, ProgressSink, SavePathReport,
-    SteamLauncher, SteamShortcutResult, SteamStatus, SyncOutcome,
+    default_launcher, BrowsePage, BrowseQuery, Config, DiscoverCategory, DiscoverDetail,
+    DiscoverHome, GameInfo, GameView, InstallProgress, LaunchCandidate, LaunchPin,
+    MetadataCandidate, MetadataMatchRequest, PlayOptions, PlayReport, Plume, ProgressSink,
+    SavePathReport, SteamLauncher, SteamShortcutResult, SteamStatus, SyncOutcome,
 };
 use plume_core::api::{NewWishlistItem, SaveRevision, ScanReport, ServerInfo, WishlistItem};
 use plume_core::sync::ConflictChoice;
@@ -307,6 +309,16 @@ mod tests {
         let off = |k: &str| (k == "SteamDeck").then(|| "0".to_string());
         assert!(!parse_launch_args(args(&[]), off).big_picture);
     }
+
+    #[test]
+    fn only_web_urls_open() {
+        assert!(is_web_url("https://www.gog.com/en/game/celeste"));
+        assert!(is_web_url("http://example.com/a?b=c"));
+        assert!(!is_web_url("file:///etc/passwd"));
+        assert!(!is_web_url("javascript:alert(1)"));
+        assert!(!is_web_url("https://a.com/x y"));
+        assert!(!is_web_url("steam://run/1"));
+    }
 }
 
 #[tauri::command]
@@ -325,6 +337,105 @@ pub async fn wishlist_add(
 #[tauri::command]
 pub async fn wishlist_remove(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
     state.plume()?.wishlist_remove(id).await.map_err(err)
+}
+
+/// The Discover store front (sections + categories). The frontend caches it for the session.
+#[tauri::command]
+pub async fn discover_home(state: State<'_, AppState>) -> CmdResult<DiscoverHome> {
+    state.plume()?.discover_home().await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn discover_browse(
+    state: State<'_, AppState>,
+    query: BrowseQuery,
+) -> CmdResult<BrowsePage> {
+    state.plume()?.discover_browse(query).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn discover_categories(state: State<'_, AppState>) -> CmdResult<Vec<DiscoverCategory>> {
+    state.plume()?.discover_categories().await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn discover_item(state: State<'_, AppState>, key: String) -> CmdResult<DiscoverDetail> {
+    state.plume()?.discover_item(&key).await.map_err(err)
+}
+
+/// Adds a Discover item to the wishlist (idempotent on the server).
+#[tauri::command]
+pub async fn discover_wishlist(state: State<'_, AppState>, key: String) -> CmdResult<WishlistItem> {
+    state.plume()?.discover_wishlist(&key).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn launch_candidates(
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<Vec<LaunchCandidate>> {
+    state.plume()?.launch_candidates(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn pin_launch(
+    state: State<'_, AppState>,
+    id: String,
+    pin: LaunchPin,
+) -> CmdResult<GameInfo> {
+    state.plume()?.pin_launch(&id, pin).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn unpin_launch(
+    state: State<'_, AppState>,
+    id: String,
+    platform: Platform,
+) -> CmdResult<GameInfo> {
+    state
+        .plume()?
+        .unpin_launch(&id, platform)
+        .await
+        .map_err(err)
+}
+
+/// Only plain web links may be opened (store pages, video pages).
+fn is_web_url(url: &str) -> bool {
+    let l = url.to_ascii_lowercase();
+    (l.starts_with("https://") || l.starts_with("http://"))
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+/// Opens a store/video link in the system browser.
+#[tauri::command]
+pub fn open_url(url: String) -> CmdResult<()> {
+    if !is_web_url(&url) {
+        return Err(format!("refusing to open non-web URL: {url}"));
+    }
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler").arg(&url);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(&url);
+        c
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&url);
+        c
+    };
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not open the browser: {e}"))
 }
 
 #[tauri::command]

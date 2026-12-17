@@ -22,7 +22,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob: https://images.igdb.com https://shared.steamstatic.com https://*.steamstatic.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost",
+      "csp": "default-src 'self'; img-src 'self' data: blob: https://images.igdb.com https://images.gog-statics.com https://shared.steamstatic.com https://*.steamstatic.com https://img.youtube.com https://i.ytimg.com; media-src 'self' https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost",
       "devCsp": null
     }
   },

@@ -4,11 +4,11 @@ import { api, errMsg } from "./api";
 import { configure, start as startNav } from "./nav";
 import type {
   Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, LaunchArgs,
-  MetadataMatchRequest, OfflineEvent, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem,
+  LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem,
 } from "./types";
 
 export type Toast = { id: number; kind: "error" | "success" | "info"; text: string };
-export type View = "library" | "wishlist" | "settings";
+export type View = "library" | "discover" | "wishlist" | "settings";
 
 class Store {
   view = $state<View>("library");
@@ -31,6 +31,8 @@ class Store {
   steam = $state<SteamStatus | null>(null);
   /** Dialog targets (shared by desktop and Big Picture). */
   matchFor = $state<string | null>(null);
+  /** Game whose launch executable is being chosen. */
+  launchFor = $state<string | null>(null);
   toasts = $state<Toast[]>([]);
   conflict = $state<ConflictEvent | null>(null);
   offline = $state<OfflineEvent | null>(null);
@@ -212,10 +214,31 @@ class Store {
       return false;
     }
   }
-  private applyInfo(id: string, info: GameInfo) {
-    this.dropArt(id);
+  private applyInfo(id: string, info: GameInfo, dropArt = true) {
+    if (dropArt) this.dropArt(id);
     const g = this.games.find((x) => x.info.id === id);
     if (g) g.info = info;
+  }
+
+  async pinLaunch(id: string, pin: LaunchPin): Promise<boolean> {
+    try {
+      this.applyInfo(id, await api.pinLaunch(id, pin), false);
+      this.toast("success", `Launch target set to ${pin.exe.split("/").pop()}`);
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
+  }
+  async unpinLaunch(id: string, platform: Platform): Promise<boolean> {
+    try {
+      this.applyInfo(id, await api.unpinLaunch(id, platform), false);
+      this.toast("success", "Launch target reset to automatic");
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
   }
 
   async loadSteam() {
@@ -247,6 +270,11 @@ class Store {
   }
 
   async install(id: string, verify = false) {
+    const st = this.games.find((g) => g.info.id === id)?.info.source;
+    if (st && st.status !== "ready") {
+      this.toast("info", st.message ?? `Not ready yet (${st.status})`);
+      return;
+    }
     this.activity[id] = { kind: "installing", progress: null, verify };
     try {
       await (verify ? api.verify(id) : api.install(id));

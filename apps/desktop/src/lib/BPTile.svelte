@@ -2,10 +2,12 @@
   import { store } from "./store.svelte";
   import Art from "./Art.svelte";
   import type { GameView } from "./types";
+  import { isReady, statusLabel } from "./format";
 
   let { game, onopen }: { game: GameView; onopen: (id: string) => void } = $props();
   const info = $derived(game.info);
   const act = $derived(store.activity[info.id]);
+  const st = $derived(info.source?.status ?? "ready");
 
   function hue(s: string) {
     let h = 0;
@@ -26,13 +28,18 @@
   onclick={() => onopen(info.id)}
   onmouseenter={(e) => e.currentTarget.focus({ preventScroll: true })}
 >
-  <div class="cover" style:--h={hue(info.id)} class:dim={!game.install}>
+  <div class="cover" style:--h={hue(info.id)} class:dim={!game.install || !isReady(game)}>
     <Art {info} kind="cover"><span class="fallback">{info.title}</span></Art>
     <div class="badges">
       {#if game.update_available}<span class="b warn">Update</span>{/if}
       {#if game.pending_upload}<span class="b info">↑</span>{/if}
     </div>
-    {#if !game.install}
+    {#if !isReady(game)}
+      <div class="status {st}">
+        {#if st === "unpacking" || st === "pending"}<span class="spin" aria-hidden="true"></span>{:else}<span class="ico" aria-hidden="true">{st === "failed" ? "✕" : "!"}</span>{/if}
+        <span>{statusLabel(st)}</span>
+      </div>
+    {:else if !game.install}
       <span class="dl" title="Not installed" aria-label="Not installed">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
       </span>
@@ -55,6 +62,11 @@
   .b.warn { background: var(--warn); color: #3a2400; }
   .b.info { background: var(--accent); color: #04263a; }
   .dl { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; border-radius: 50%; background: #060a12cc; display: grid; place-items: center; color: var(--accent); border: 1px solid #38bdf866; }
+  .status { position: absolute; inset: auto 0 0 0; padding: 36px 10px 12px; display: grid; justify-items: center; gap: 6px; background: linear-gradient(to top, #060a12f5 45%, transparent); font-size: 15px; font-weight: 800; }
+  .status.failed { color: var(--danger); } .status.unsupported { color: var(--warn); } .status.unpacking, .status.pending { color: var(--accent); }
+  .ico { width: 28px; height: 28px; border-radius: 50%; border: 3px solid currentColor; display: grid; place-items: center; font-size: 15px; }
+  .spin { width: 28px; height: 28px; border-radius: 50%; border: 4px solid #38bdf833; border-top-color: var(--accent); animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: #0009; }
   .bar div { height: 100%; background: var(--accent); }
   .running { position: absolute; bottom: 10px; right: 10px; background: var(--ok); color: #052e16; font-weight: 800; font-size: 12px; padding: 3px 10px; border-radius: 99px; }

@@ -2,8 +2,11 @@
 // rendered (and screenshotted) in a plain browser. Enabled only by `npm run dev` + `?mock`.
 //
 // Query flags: `bp` (Big Picture), `play=<id>` (launch screen), `conflict` / `offline`
-// (prompt during play), `detail=<id>`, `fail` (play error).
-import type { GameView, GameInfo, Config } from "../src/lib/types";
+// (prompt during play), `detail=<id>`, `fail` (play error), `discoverfail` (Discover errors), `discoverslow`.
+import type {
+  GameView, GameInfo, Config, DiscoverHome, DiscoverItem, DiscoverDetail, BrowseQuery, LaunchCandidate, WishlistItem, Platform, LaunchPin,
+} from "../src/lib/types";
+import fixture from "./fixtures/discover.json";
 
 const q = new URLSearchParams(location.search);
 
@@ -60,11 +63,14 @@ const shot = (id: string, n: number) => svg(scene(id + n, 640, 360));
 
 // ---- fixtures ------------------------------------------------------------------------------
 const now = Math.floor(Date.now() / 1000);
-type Seed = { id: string; title: string; art: "full" | "cover" | "none"; installed?: number; played?: number; update?: boolean; pending?: boolean; src?: "ludusavi" | "detected" | "manifest" | "none" };
+type Seed = { id: string; title: string; art: "full" | "cover" | "none"; installed?: number; played?: number; update?: boolean; pending?: boolean; src?: "ludusavi" | "detected" | "manifest" | "none"; status?: "pending" | "unpacking" | "failed" | "unsupported"; message?: string };
 const seeds: Seed[] = [
   { id: "nebula-drifter", title: "Nebula Drifter", art: "full", installed: 24, played: 3600 * 3, src: "ludusavi" },
   { id: "ember-keep", title: "Ember Keep", art: "full", installed: 9, played: 86400 * 2, update: true, src: "ludusavi" },
   { id: "tidal-run", title: "Tidal Run", art: "full", installed: 3, played: 86400 * 6, pending: true, src: "detected" },
+  { id: "silent-harbor", title: "Silent Harbor", art: "cover", status: "unpacking", message: "Unpacking setup_silent_harbor_1.2.exe (41%)" },
+  { id: "crimson-vale", title: "Crimson Vale", art: "none", status: "unsupported", message: "Can't unpack GOG installer: install innoextract on the server" },
+  { id: "old-tome", title: "Old Tome", art: "none", status: "failed", message: "Archive is corrupt: unexpected end of file in old_tome.7z" },
   { id: "mossglade", title: "Mossglade", art: "cover", installed: 14, played: 86400 * 11, src: "manifest" },
   { id: "iron-circuit", title: "Iron Circuit", art: "full", installed: 40, src: "none" },
   { id: "paper-moons", title: "Paper Moons", art: "full", src: "ludusavi" },
@@ -74,14 +80,25 @@ const seeds: Seed[] = [
 ];
 const summaryText = "Chart a course through a hand-painted galaxy of drifting megastructures. Salvage derelicts, tune your engines and decide who gets to call the frontier home in this atmospheric exploration roguelite.";
 
+const launchFor = (s: Seed) => (s.status ? {} : {
+  windows: { exe: s.id === "nebula-drifter" ? "Nebula Drifter.exe" : `bin/${s.title.replace(/ /g, "")}.exe`, args: [], working_dir: null },
+  linux: s.id === "ember-keep" ? { exe: "start.sh", args: [], working_dir: null } : undefined,
+});
+const launchSrc = (s: Seed) => s.status ? { windows: "none", linux: "none", macos: "none" }
+  : s.id === "nebula-drifter" ? { windows: "gog", linux: "none", macos: "none" }
+  : s.id === "ember-keep" ? { windows: "ludusavi", linux: "gog", macos: "none" }
+  : { windows: "detected", linux: "none", macos: "none" };
+
 function mkInfo(s: Seed): GameInfo {
   const full = s.art === "full";
   const hasMeta = s.art !== "none";
   return {
+    source: s.status ? { kind: "installer", files: [`setup_${s.id}_1.2.exe`, `setup_${s.id}_1.2-1.bin`], status: s.status, message: s.message ?? null } : { kind: "directory", files: [], status: "ready", message: null },
+    launch_sources: launchSrc(s) as GameInfo["launch_sources"],
     id: s.id, title: s.title, version: "1.4.2", total_size: 3.2e9 + s.title.length * 1e8, file_count: 1842, manifest_hash: "ab", has_cover: s.art !== "none",
     art: { cover: s.art !== "none", hero: full, logo: full, header: full, screenshots: full ? [1, 2, 3, 4].map((n) => shot(s.id, n)) : [] },
     platforms: ["windows", "linux"],
-    meta: { title: s.title, description: hasMeta ? summaryText : null, developer: hasMeta ? "Lantern Works" : null, publisher: hasMeta ? "Northlight Games" : null, release_year: hasMeta ? 2022 : null, genres: hasMeta ? ["Roguelite", "Exploration", "Indie"] : [] },
+    meta: { title: s.title, description: hasMeta ? summaryText : null, developer: hasMeta ? "Lantern Works" : null, publisher: hasMeta ? "Northlight Games" : null, release_year: hasMeta ? 2022 : null, genres: hasMeta ? ["Roguelite", "Exploration", "Indie"] : [], launch: launchFor(s) as never },
     metadata: hasMeta ? { source: full ? "igdb" : "steam", title: s.title, igdb_id: 1234, steam_appid: 99, summary: summaryText, genres: ["Roguelite", "Exploration"], developers: ["Lantern Works"], publishers: ["Northlight Games"], release_year: 2022, rating: 84, fetched_at: now } : null,
     save_paths: { source: s.src ?? "none", windows: s.src && s.src !== "none" ? ["<winAppData>/LanternWorks/" + s.title] : [], linux: [], macos: [] },
     latest_save: s.installed ? { game_id: s.id, revision_id: "9f3c2a71beef", parent_rev: null, device_id: "d1", device_name: "Living room PC", created_at: now - 7200, size_bytes: 40000, content_size: 52000, file_count: 4 } : null,
@@ -114,6 +131,91 @@ const candidates = [
   { source: "igdb", title: "Drifter's Nebula", igdb_id: 91, steam_appid: null, release_year: null, cover_url: null },
 ];
 
+
+// ---- Discover (real GOG store art from dev/fixtures/discover.json) ---------------------------
+const fx = fixture as unknown as { home: DiscoverHome; details: Record<string, Partial<DiscoverDetail> & { logo?: string }> };
+const allItems = (() => {
+  const m = new Map<string, DiscoverItem>();
+  for (const sec of fx.home.sections) for (const it of sec.items) if (!m.has(it.key)) m.set(it.key, it);
+  return [...m.values()];
+})();
+// A few items are already "owned" (mapped onto mock library games) or on the wishlist.
+const ownedBy: Record<string, string> = {};
+const wishedBy: Record<string, number> = {};
+{
+  const sec = (id: string) => fx.home.sections.find((x) => x.id === id)!.items;
+  ownedBy[sec("trending")[1].key] = "mossglade";
+  ownedBy[sec("spotlight")[2].key] = "iron-circuit";
+  ownedBy[sec("genre-rpg")[3].key] = "ember-keep";
+  wishedBy[sec("spotlight")[0].key] = 11;
+  wishedBy[sec("deals")[1].key] = 12;
+  wishedBy[sec("upcoming")[0].key] = 13;
+}
+const annotate = (it: DiscoverItem): DiscoverItem => ({ ...it, owned_game_id: ownedBy[it.key] ?? null, wishlist_id: wishlistItems.find((w) => w.gog_id === it.gog_id)?.id ?? null });
+const priceNum = (it: DiscoverItem) => parseFloat((it.price?.final_formatted ?? "$999").replace(/[^0-9.]/g, "")) || 0;
+
+function browse(qy: BrowseQuery) {
+  let list = allItems.slice();
+  const text = qy.q?.trim().toLowerCase();
+  if (text) list = list.filter((i) => i.title.toLowerCase().includes(text));
+  if (qy.category) {
+    const cat = fx.home.categories.find((c) => c.id === qy.category);
+    const name = (cat?.name ?? qy.category).replace(/^tag:/, "").toLowerCase();
+    list = list.filter((i) => (i.genres ?? []).some((g) => g.toLowerCase().includes(name.slice(0, 5))));
+  }
+  if (qy.on_sale) list = list.filter((i) => (i.price?.discount_percent ?? 0) > 0);
+  if (qy.drm_free_only) list = list.filter((i) => i.drm_free);
+  const sort = qy.sort ?? "trending";
+  const date = (i: DiscoverItem) => i.release_date ?? "0000";
+  if (sort === "new") list.sort((a, b) => date(b).localeCompare(date(a)));
+  else if (sort === "upcoming") list = list.filter((i) => i.coming_soon).sort((a, b) => date(a).localeCompare(date(b)));
+  else if (sort === "rating") list.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+  else if (sort === "discount") list.sort((a, b) => (b.price?.discount_percent ?? 0) - (a.price?.discount_percent ?? 0));
+  else if (sort === "price") list.sort((a, b) => priceNum(a) - priceNum(b));
+  else if (sort === "title") list.sort((a, b) => a.title.localeCompare(b.title));
+  const per = 24;
+  const page = qy.page ?? 1;
+  return { items: list.slice((page - 1) * per, page * per).map(annotate), page, total_pages: Math.max(1, Math.ceil(list.length / per)), total_results: list.length };
+}
+function detailFor(key: string): DiscoverDetail {
+  const base = allItems.find((i) => i.key === key);
+  if (!base) throw `unknown item ${key}`;
+  const d = fx.details[key] ?? {};
+  const similar = allItems.filter((i) => i.key !== key && i.genres?.some((g) => base.genres?.includes(g))).slice(0, 10).map(annotate);
+  return {
+    item: annotate(base),
+    description: d.description ?? `${base.title} is a ${base.genres?.join(", ").toLowerCase() || "game"} available DRM-free on GOG.\n\nThis store page is generated from catalogue data, so there is no longer description for this item.`,
+    developers: d.developers ?? [], publishers: d.publishers ?? [], tags: d.tags ?? [], features: d.features ?? [],
+    screenshots: d.screenshots ?? [],
+    // The preview sandbox can't reach YouTube thumbnails; reuse a screenshot as the poster frame.
+    videos: (d.videos ?? []).map((v, i) => ({ ...v, thumbnail: d.screenshots?.[i + 1] ?? v.thumbnail })), similar,
+  };
+}
+
+let wishlistItems: WishlistItem[] = [
+  ...Object.entries(wishedBy).map(([key, id]) => {
+    const it = allItems.find((i) => i.key === key)!;
+    return { id, title: it.title, igdb_id: null, steam_appid: null, platform: null, status: "wanted" as const, game_id: null, notes: null, gog_id: it.gog_id ?? null, cover_url: it.cover_url ?? null, store_url: it.stores?.[0]?.url ?? null, created_at: now - 86400 * (id - 9), updated_at: now };
+  }),
+  { id: 1, title: "Signal Fires", igdb_id: null, steam_appid: null, platform: "linux", status: "wanted", game_id: null, notes: null, created_at: now, updated_at: now },
+  { id: 2, title: "Lantern Deep", igdb_id: null, steam_appid: null, platform: null, status: "downloading", game_id: null, notes: null, created_at: now, updated_at: now },
+];
+let wishSeq = 100;
+
+const candidatesFor = (g: GameView): LaunchCandidate[] => {
+  const t = g.info.title.replace(/ /g, "");
+  const cur = g.info.meta.launch?.windows?.exe ?? `${t}.exe`;
+  const out: LaunchCandidate[] = [
+    { platform: "windows", exe: cur, args: [], working_dir: null, source: g.info.launch_sources?.windows ?? "detected", score: 96, reason: g.info.launch_sources?.windows === "gog" ? "GOG primary play task" : "matches the game title; shallow path" },
+    { platform: "windows", exe: `bin/${t}_x64.exe`, args: [], working_dir: "bin", source: "detected", score: 71, reason: "64-bit build in bin/; larger file" },
+    { platform: "windows", exe: `${t}Launcher.exe`, args: [], working_dir: null, source: "detected", score: 48, reason: "launcher (slight penalty)" },
+    { platform: "windows", exe: "tools/ConfigTool.exe", args: [], working_dir: null, source: "detected", score: 12, reason: "settings tool; deep path" },
+    { platform: "linux", exe: "start.sh", args: [], working_dir: null, source: "gog", score: 90, reason: "GOG Linux start script" },
+    { platform: "linux", exe: `game/${t}.x86_64`, args: [], working_dir: "game", source: "detected", score: 64, reason: "ELF executable matching the title" },
+  ];
+  return out.filter((c, i, a) => a.findIndex((o) => o.exe === c.exe && o.platform === c.platform) === i);
+};
+
 async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
   const g = games.find((x) => x.info.id === a.id);
   switch (cmd) {
@@ -132,10 +234,48 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
     }
     case "save_history": return g?.install ? [{ game_id: g.info.id, revision_id: "9f3c2a71beef", parent_rev: null, device_id: "d1", device_name: "Living room PC", created_at: now - 7200, size_bytes: 40000, content_size: 52000, file_count: 4 }] : [];
     case "save_paths": return { game_id: a.id, source: g?.info.save_paths?.source ?? "none", platform: "windows", templates: g?.info.save_paths?.windows ?? [], roots: [] };
-    case "wishlist": return [
-      { id: 1, title: "Signal Fires", igdb_id: null, steam_appid: null, platform: "linux", status: "wanted", game_id: null, notes: null, created_at: now, updated_at: now },
-      { id: 2, title: "Lantern Deep", igdb_id: null, steam_appid: null, platform: null, status: "downloading", game_id: null, notes: null, created_at: now, updated_at: now },
-    ];
+    case "wishlist": return wishlistItems;
+    case "wishlist_remove": wishlistItems = wishlistItems.filter((w) => w.id !== a.id); return null;
+    case "open_url": console.info("[mock] open_url", a.url); return null;
+    case "discover_home": {
+      await sleep(q.has("discoverslow") ? 4000 : 350);
+      if (q.has("discoverfail")) throw "error sending request for url (https://catalog.gog.com/v1/catalog): connection timed out";
+      return { ...fx.home, sections: fx.home.sections.map((sec) => ({ ...sec, items: sec.items.map(annotate) })), generated_at: Math.floor(Date.now() / 1000) - 240 };
+    }
+    case "discover_categories": return fx.home.categories;
+    case "discover_browse": {
+      await sleep(q.has("discoverslow") ? 3000 : 300);
+      if (q.has("discoverfail")) throw "discover provider unavailable";
+      return browse(a.query as BrowseQuery);
+    }
+    case "discover_item": {
+      await sleep(q.has("discoverslow") ? 3000 : 250);
+      if (q.has("discoverfail")) throw "discover item lookup failed (HTTP 502)";
+      return detailFor(a.key as string);
+    }
+    case "discover_wishlist": {
+      const it = allItems.find((i) => i.key === a.key);
+      if (!it) throw "unknown item";
+      const ex = wishlistItems.find((w) => w.gog_id === it.gog_id);
+      if (ex) return ex;
+      const w: WishlistItem = { id: ++wishSeq, title: it.title, igdb_id: null, steam_appid: null, platform: null, status: "wanted", game_id: null, notes: null, gog_id: it.gog_id ?? null, cover_url: it.cover_url ?? null, store_url: it.stores?.[0]?.url ?? null, created_at: now, updated_at: now };
+      wishlistItems.push(w);
+      return w;
+    }
+    case "launch_candidates": return g ? candidatesFor(g) : [];
+    case "pin_launch": {
+      const pin = a.pin as LaunchPin;
+      if (!g) throw "unknown game";
+      g.info.meta.launch = { ...g.info.meta.launch, [pin.platform]: { exe: pin.exe, args: pin.args ?? [], working_dir: pin.working_dir ?? null } };
+      g.info.launch_sources = { ...g.info.launch_sources, [pin.platform]: "pinned" } as GameInfo["launch_sources"];
+      return g.info;
+    }
+    case "unpin_launch": {
+      if (!g) throw "unknown game";
+      const p = a.platform as Platform;
+      g.info.launch_sources = { ...g.info.launch_sources, [p]: "detected" } as GameInfo["launch_sources"];
+      return g.info;
+    }
     case "steam_status": return { steam_root: "/home/deck/.local/share/Steam", users: ["1001"], running: true };
     case "steam_add_shortcuts": return (a.ids as string[]).map((id) => ({ game_id: id, app_id: 2147483000, user: "1001", art_written: ["cover"] }));
     case "steam_remove_shortcuts": return (a.ids as string[]).length;

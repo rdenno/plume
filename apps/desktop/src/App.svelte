@@ -4,6 +4,8 @@
   import Sidebar from "./lib/Sidebar.svelte";
   import Library from "./lib/Library.svelte";
   import Wishlist from "./lib/Wishlist.svelte";
+  import Discover from "./lib/Discover.svelte";
+  import LaunchPicker from "./lib/LaunchPicker.svelte";
   import Settings from "./lib/Settings.svelte";
   import BigPicture from "./lib/BigPicture.svelte";
   import PlayScreen from "./lib/PlayScreen.svelte";
@@ -29,6 +31,8 @@
     <main>
       {#if store.view === "library"}
         <Library />
+      {:else if store.view === "discover"}
+        <Discover />
       {:else if store.view === "wishlist"}
         <Wishlist />
       {:else}
@@ -39,6 +43,7 @@
 {/if}
 
 {#if store.matchFor}<MetadataMatch />{/if}
+{#if store.launchFor}<LaunchPicker />{/if}
 {#if store.conflict}<ConflictDialog />{/if}
 {#if store.offline}<OfflineDialog />{/if}
 <Toasts />

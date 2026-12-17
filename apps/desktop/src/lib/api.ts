@@ -3,6 +3,7 @@ import type {
   Config, ServerInfo, GameView, SaveRevision, WishlistItem, NewWishlistItem,
   ScanReport, ConflictChoice, PlayReport, SyncOutcome, ArtKind, GameInfo, MetadataCandidate,
   MetadataMatchRequest, SavePathReport, SteamStatus, SteamShortcutResult, LaunchArgs,
+  BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
 } from "./types";
 
 export const api = {
@@ -31,6 +32,15 @@ export const api = {
   wishlist: () => invoke<WishlistItem[]>("wishlist"),
   wishlistAdd: (item: NewWishlistItem) => invoke<WishlistItem>("wishlist_add", { item }),
   wishlistRemove: (id: number) => invoke<void>("wishlist_remove", { id }),
+  discoverHome: () => invoke<DiscoverHome>("discover_home"),
+  discoverBrowse: (query: BrowseQuery) => invoke<BrowsePage>("discover_browse", { query }),
+  discoverCategories: () => invoke<DiscoverCategory[]>("discover_categories"),
+  discoverItem: (key: string) => invoke<DiscoverDetail>("discover_item", { key }),
+  discoverWishlist: (key: string) => invoke<WishlistItem>("discover_wishlist", { key }),
+  launchCandidates: (id: string) => invoke<LaunchCandidate[]>("launch_candidates", { id }),
+  pinLaunch: (id: string, pin: LaunchPin) => invoke<GameInfo>("pin_launch", { id, pin }),
+  unpinLaunch: (id: string, platform: Platform) => invoke<GameInfo>("unpin_launch", { id, platform }),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
   scanLibrary: () => invoke<ScanReport>("scan_library"),
   resolveSyncPrompt: (requestId: string, choice: ConflictChoice | "launch" | "abort") =>
     invoke<void>("resolve_sync_prompt", { requestId, choice }),
@@ -38,4 +48,14 @@ export const api = {
 
 export function errMsg(e: unknown): string {
   return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+}
+
+/** Opens a URL in the system browser (falls back to `window.open` in the browser preview). */
+export async function openExternal(url: string): Promise<void> {
+  if (!/^https?:\/\//i.test(url)) return;
+  try {
+    await api.openUrl(url);
+  } catch {
+    window.open(url, "_blank", "noopener");
+  }
 }

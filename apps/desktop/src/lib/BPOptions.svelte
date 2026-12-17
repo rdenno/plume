@@ -2,9 +2,11 @@
   import { store } from "./store.svelte";
   import { trapScope } from "./nav";
   import Glyph from "./Glyph.svelte";
+  import { isReady } from "./format";
 
   let { id, onclose }: { id: string; onclose: () => void } = $props();
   const game = $derived(store.games.find((g) => g.info.id === id));
+  const ready = $derived(game ? isReady(game) : true);
   const busy = $derived(!!store.activity[id]);
   let confirming = $state(false);
 
@@ -35,8 +37,9 @@
           <button class="item" onclick={() => run(() => store.addToSteam([id]))}>Add to Steam</button>
           <button class="item" onclick={() => run(() => store.removeFromSteam([id]))}>Remove from Steam</button>
         {:else}
-          <button class="item" data-autofocus disabled={busy} onclick={() => run(() => store.install(id))}>Install</button>
+          <button class="item" data-autofocus disabled={busy || !ready} onclick={() => run(() => store.install(id))}>{ready ? "Install" : "Install (not ready)"}</button>
         {/if}
+        <button class="item" disabled={!ready} onclick={() => run(() => (store.launchFor = id))}>Choose executable…</button>
         <button class="item" onclick={() => run(() => store.refreshMetadata(id))}>Refresh metadata</button>
         <button class="item" onclick={() => run(() => (store.matchFor = id))}>Fix metadata match…</button>
         {#if game.install}

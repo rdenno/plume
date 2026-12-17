@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { store } from "./store.svelte";
-  import { ago, bytes, duration, hasArt, saveStatus } from "./format";
+  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, statusLabel, statusMessage } from "./format";
   import { pushLayer } from "./nav";
   import Art from "./Art.svelte";
   import type { ArtKind } from "./types";
@@ -10,7 +10,10 @@
   const game = $derived(store.games.find((g) => g.info.id === id));
   const info = $derived(game?.info);
   const act = $derived(store.activity[id]);
-  const busy = $derived(!!act);
+  const ready = $derived(game ? isReady(game) : true);
+  const st = $derived(info?.source?.status ?? "ready");
+  const target = $derived(info ? launchTargetFor(info) : null);
+  const busy = $derived(!!act || (!!game && !game.install && !ready));
   const md = $derived(info?.metadata ?? null);
   const developer = $derived(info?.meta.developer ?? md?.developers?.join(", ") ?? null);
   const year = $derived(info?.meta.release_year ?? md?.release_year ?? null);
@@ -27,6 +30,7 @@
   );
   const label = $derived.by(() => {
     if (!game) return "";
+    if (!act && !game.install && !ready) return statusLabel(st);
     if (!act) return game.install ? "Play" : "Install";
     if (act.kind === "installing") return act.progress?.phase === "finalizing" ? "Finalizing…" : act.verify ? "Verifying…" : "Installing…";
     if (act.kind === "syncing") return act.message || "Syncing…";
@@ -74,6 +78,8 @@
           {#if game.install}<span>{duration(game.install.playtime_secs)} played · {ago(game.install.last_played_at)}</span>{/if}
         </p>
         {#if summary}<p class="summary">{summary}</p>{/if}
+        {#if !ready}<p class="notice {st}"><b>{statusLabel(st)}</b> {statusMessage(game)}</p>{/if}
+        {#if target}<p class="launch">Launches <b>{target.exe.split("/").pop()}</b> · {launchSourceLabel(target.source)}</p>{/if}
         <p class="saves" class:auto={info.save_paths?.source && info.save_paths.source !== "none"}><span class="dot"></span>{saveStatus(info.save_paths?.source)}</p>
 
         <div class="actions">
@@ -122,6 +128,11 @@
   .saves .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); }
   .saves.auto { color: #bfe3f9; }
   .saves.auto .dot { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .notice { margin: 0; font-size: 17px; padding: 10px 16px; border-radius: 12px; background: #0a2236; border: 1px solid #075985; color: #cfe3f5; max-width: 760px; }
+  .notice b { color: var(--accent); margin-right: 6px; }
+  .notice.failed { background: #2a1116; border-color: #7f1d1d; } .notice.failed b { color: var(--danger); }
+  .notice.unsupported { background: #2a1d09; border-color: #78350f; } .notice.unsupported b { color: var(--warn); }
+  .launch { margin: 0; color: var(--muted); font-size: 15px; } .launch b { color: #cfe3f5; font-weight: 600; }
   .actions { display: flex; gap: 14px; margin-top: 6px; }
   .btn.big { padding: 16px 34px; font-size: 22px; border-radius: 14px; transition: transform .14s, box-shadow .14s; }
   .play { min-width: 230px; }

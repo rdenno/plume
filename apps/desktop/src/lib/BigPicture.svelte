@@ -2,22 +2,28 @@
   import { onMount, tick } from "svelte";
   import { api } from "./api";
   import { store } from "./store.svelte";
-  import { ago, duration, hasArt } from "./format";
+  import { ago, duration, hasArt, isReady, statusLabel, statusMessage } from "./format";
   import { focusables, pushLayer } from "./nav";
   import { focusTile, onTileFocus } from "./bp";
-  import type { ArtKind, GameView } from "./types";
+  import type { ArtKind, BrowseQuery, DiscoverItem, GameView, WishlistItem } from "./types";
   import Art from "./Art.svelte";
   import BPTile from "./BPTile.svelte";
   import BPDetail from "./BPDetail.svelte";
   import BPOptions from "./BPOptions.svelte";
   import BPSearch from "./BPSearch.svelte";
   import BPMenu from "./BPMenu.svelte";
+  import BPDiscover from "./BPDiscover.svelte";
+  import BPStoreDetail from "./BPStoreDetail.svelte";
+  import BPStoreBrowse from "./BPStoreBrowse.svelte";
+  import RImg from "./RImg.svelte";
+  import { discover } from "./discover.svelte";
   import Glyph from "./Glyph.svelte";
   import logo from "./logo.svg";
 
-  type Tab = "library" | "wishlist" | "menu";
+  type Tab = "library" | "discover" | "wishlist" | "menu";
   const tabs: { id: Tab; label: string }[] = [
     { id: "library", label: "Library" },
+    { id: "discover", label: "Discover" },
     { id: "wishlist", label: "Wishlist" },
     { id: "menu", label: "Menu" },
   ];
@@ -25,9 +31,11 @@
   let detailId = $state<string | null>(null);
   let optionsId = $state<string | null>(null);
   let searchOpen = $state(false);
+  let storeKey = $state<{ key: string; hint: DiscoverItem | null } | null>(null);
+  let storeBrowse = $state<{ query: BrowseQuery; search: boolean } | null>(null);
   let lastTile: string | null = null;
   let now = $state(new Date());
-  const overlay = $derived(!!detailId || searchOpen || !!optionsId);
+  const overlay = $derived(!!detailId || searchOpen || !!optionsId || !!storeKey || !!storeBrowse);
 
   const installed = $derived(store.games.filter((g) => g.install));
   const recent = $derived(
@@ -81,6 +89,26 @@
     await tick();
     focusTile(store.focusedId);
   }
+  function openStore(it: DiscoverItem) {
+    storeKey = { key: it.key, hint: it };
+  }
+  function openStoreByWish(w: WishlistItem) {
+    const key = w.gog_id ? `gog:${w.gog_id}` : w.steam_appid ? `steam:${w.steam_appid}` : w.igdb_id ? `igdb:${w.igdb_id}` : null;
+    if (key) storeKey = { key, hint: null };
+  }
+  async function closeStore() {
+    storeKey = null;
+    await tick();
+  }
+  async function closeStoreBrowse() {
+    storeBrowse = null;
+    await tick();
+  }
+  function storeToLibrary(id: string) {
+    storeKey = null;
+    storeBrowse = null;
+    void setTab("library").then(() => openDetail(id));
+  }
   async function setTab(t: Tab) {
     tab = t;
     if (t === "wishlist") void store.loadWishlist();
@@ -113,13 +141,21 @@
     const off = pushLayer((a) => {
       if (a === "lb") { cycle(-1); return true; }
       if (a === "rb") { cycle(1); return true; }
-      if (a === "y") { searchOpen = true; return true; }
+      if (a === "y") {
+        if (tab === "discover") storeBrowse = { query: { sort: "trending" }, search: true };
+        else searchOpen = true;
+        return true;
+      }
       if (a === "start") { void setTab(tab === "menu" ? "library" : "menu"); return true; }
       if (a === "back") { if (tab !== "library") { void setTab("library"); return true; } return false; }
       if (a === "x") {
         const el = document.activeElement as HTMLElement | null;
         const id = el?.closest<HTMLElement>("[data-tile]")?.dataset;
         if (id?.kind === "game" && id.tile) { lastTile = id.tile; openOptions(id.tile); return true; }
+        if (id?.kind === "store" && id.tile) {
+          const it = discover.find(id.tile);
+          if (it) { void discover.toggleWishlist(it); return true; }
+        }
       }
       return false;
     });
@@ -128,7 +164,9 @@
   });
 
   const hints = $derived.by(() => {
-    if (searchOpen) return [["A", "Open"], ["B", "Close"]];
+    if (searchOpen || storeBrowse) return [["A", "Open"], ["B", "Close"]];
+    if (storeKey) return [["A", "Select"], ["X", "Wishlist"], ["B", "Back"]];
+    if (tab === "discover") return [["A", "Open"], ["X", "Wishlist"], ["Y", "Search"], ["LB", "Tabs"], ["Select", "Desktop mode"], ["Start", "Menu"]];
     if (detailId) return [["A", "Select"], ["B", "Back"], ["X", "Options"]];
     if (tab === "menu") return [["A", "Select"], ["B", "Back"], ["LB", "Tabs"], ["Select", "Desktop mode"]];
     if (tab === "wishlist") return [["Y", "Search"], ["B", "Back"], ["LB", "Tabs"], ["Select", "Desktop mode"], ["Start", "Menu"]];
@@ -136,9 +174,23 @@
   });
 </script>
 
+{#snippet wishTile(w: WishlistItem)}
+  <button class="wish" class:cov={!!w.cover_url} data-tile={"w" + w.id} data-kind="wish"
+    onclick={() => (w.status === "available" && w.game_id ? openDetail(w.game_id) : openStoreByWish(w))}>
+    {#if w.cover_url}<span class="wcover"><RImg src={w.cover_url} alt="" /></span>{/if}
+    <span class="wt">{w.title}</span>
+    <span class="chip" class:ok={w.status === "available"} class:info={w.status === "downloading"}>{w.status}</span>
+  </button>
+{/snippet}
+
 <div class="bp">
   <div class="bgwrap" aria-hidden="true">
-    {#each layers as lid (lid)}
+    {#if tab === "discover" && discover.focusedItem}
+      {#key discover.focusedItem.key}
+        <div class="bglayer store"><RImg src={discover.focusedItem.hero_url ?? discover.focusedItem.header_url ?? discover.focusedItem.cover_url} alt="" pos="50% 20%" eager /></div>
+      {/key}
+    {/if}
+    {#each tab === "library" ? layers : [] as lid (lid)}
       {@const g = store.games.find((x) => x.info.id === lid)}
       {#if g}
         <div class="bglayer">
@@ -174,13 +226,15 @@
               <Art info={fInfo} kind="logo" alt={fInfo.title}><h1>{fInfo.title}</h1></Art>
             </div>
             <div class="chips">
-              {#if focused?.install}<span class="chip ok">Installed</span>{:else}<span class="chip">Not installed</span>{/if}
+              {#if focused && !isReady(focused)}<span class="chip" class:warn={fInfo.source?.status !== "unpacking" && fInfo.source?.status !== "pending"} class:info={fInfo.source?.status === "unpacking" || fInfo.source?.status === "pending"}>{statusLabel(fInfo.source!.status)}</span>
+              {:else if focused?.install}<span class="chip ok">Installed</span>{:else}<span class="chip">Not installed</span>{/if}
               {#if focused?.update_available}<span class="chip warn">Update available</span>{/if}
               {#if focused?.pending_upload}<span class="chip info">Pending upload</span>{/if}
               {#if fInfo.metadata?.rating != null}<span class="chip info">★ {Math.round(fInfo.metadata.rating)}</span>{/if}
               {#if focused?.install}<span class="meta">{duration(focused.install.playtime_secs)} played · {ago(focused.install.last_played_at)}</span>{/if}
             </div>
-            {#if fSummary}<p class="summary">{fSummary}</p>{/if}
+            {#if focused && !isReady(focused)}<p class="summary">{statusMessage(focused)}</p>
+            {:else if fSummary}<p class="summary">{fSummary}</p>{/if}
           {/key}
         </section>
       {/if}
@@ -198,12 +252,7 @@
           <section class="shelf" data-shelf>
             <h3>Wishlist<span>{store.wishlist.length}</span></h3>
             <div class="row" data-row>
-              {#each store.wishlist as w (w.id)}
-                <button class="wish" data-tile={"w" + w.id} data-kind="wish">
-                  <span class="wt">{w.title}</span>
-                  <span class="chip" class:ok={w.status === "available"} class:info={w.status === "downloading"}>{w.status}</span>
-                </button>
-              {/each}
+              {#each store.wishlist as w (w.id)}{@render wishTile(w)}{/each}
             </div>
           </section>
         {/if}
@@ -215,21 +264,18 @@
           </div>
         {/if}
       </div>
+    {:else if tab === "discover"}
+      <BPDiscover onopen={openStore} onbrowse={(q) => (storeBrowse = { query: q, search: false })} />
     {:else if tab === "wishlist"}
       <div class="wishpage" data-shelves>
         <h2>Wishlist</h2>
         {#if store.wishlist.length}
           <div class="wgrid">
-            {#each store.wishlist as w (w.id)}
-              <button class="wish big" data-tile={"w" + w.id} data-kind="wish">
-                <span class="wt">{w.title}</span>
-                <span class="chip" class:ok={w.status === "available"} class:info={w.status === "downloading"}>{w.status}</span>
-                {#if w.notes}<span class="muted note">{w.notes}</span>{/if}
-              </button>
-            {/each}
+            {#each store.wishlist as w (w.id)}{@render wishTile(w)}{/each}
+            <button class="wish more" data-tile="wish-discover" data-kind="wish" onclick={() => setTab("discover")}><span class="plus">✦</span><span class="wt">Discover more</span></button>
           </div>
         {:else}
-          <p class="empty">Nothing on your wishlist yet. Add games from desktop mode.</p>
+          <p class="empty">Nothing on your wishlist yet. <button class="btn big" onclick={() => setTab("discover")}>Find games in Discover</button></p>
         {/if}
       </div>
     {:else}
@@ -245,12 +291,15 @@
 
   {#if detailId}<BPDetail id={detailId} onclose={closeDetail} onoptions={openOptions} />{/if}
   {#if searchOpen}<BPSearch onclose={closeSearch} onopen={openDetail} />{/if}
+  {#if storeBrowse}<BPStoreBrowse initial={storeBrowse.query} search={storeBrowse.search} onclose={closeStoreBrowse} onopen={openStore} />{/if}
+  {#if storeKey}<BPStoreDetail itemKey={storeKey.key} hint={storeKey.hint} onclose={closeStore} onlibrary={storeToLibrary} onopen={openStore} />{/if}
   {#if optionsId}<BPOptions id={optionsId} onclose={closeOptions} />{/if}
 </div>
 
 <style>
   .bp { position: fixed; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 68px minmax(0, 1fr) 64px; background: var(--bg-deep); overflow: hidden; user-select: none; }
   .bgwrap { position: absolute; inset: 0; z-index: 0; }
+  .bglayer.store { filter: brightness(.55) saturate(1.1); }
   .bglayer { position: absolute; inset: -10px; animation: bgin .7s ease-out; filter: brightness(.62) saturate(1.1) blur(1px); }
   .bglayer :global(img) { object-position: 50% 20%; }
   .portrait { width: 100%; height: 100%; filter: blur(38px) brightness(.7) saturate(1.4); transform: scale(1.3); }
@@ -287,14 +336,20 @@
   .row { position: relative; display: flex; gap: 24px; overflow-x: hidden; padding: 20px 56px 18px; }
   .wish { flex: none; width: 188px; height: 251px; margin-bottom: 40px; background: linear-gradient(160deg, #0e2a4a, #0b1320 90%); border: 2px dashed #38bdf855; border-radius: 14px; padding: 18px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; text-align: left; cursor: pointer; transition: transform .16s, border-color .16s, box-shadow .16s; }
   .wish:focus { outline: none; transform: scale(1.1); border: 2px solid var(--accent); box-shadow: 0 0 0 4px #38bdf866, 0 0 34px #38bdf877; }
+  .wish { position: relative; overflow: hidden; }
+  .wish.cov { border-style: solid; padding: 0; justify-content: flex-end; gap: 6px; }
+  .wcover { position: absolute; inset: 0; }
+  .wish.cov::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, #060a12f0 8%, #060a1200 55%); }
+  .wish.cov .wt, .wish.cov .chip { position: relative; z-index: 1; margin: 0 14px; font-size: 17px; }
+  .wish.cov .chip { margin-bottom: 14px; }
+  .wish.more { justify-content: center; align-items: center; gap: 8px; color: var(--accent); }
+  .plus { font-size: 46px; }
   .wt { font-size: 21px; font-weight: 700; line-height: 1.15; }
   .empty { padding: 60px 56px; font-size: 22px; color: var(--muted); display: flex; gap: 10px; align-items: center; }
 
   .wishpage { padding: 0 56px; overflow: auto; flex: 1; }
   .wishpage h2 { font-size: 34px; margin: 18px 0 10px; }
   .wgrid { display: flex; flex-wrap: wrap; gap: 24px; padding: 16px 8px 40px; }
-  .wish.big { margin-bottom: 0; }
-  .note { font-size: 13px; }
   .menuwrap { flex: 1; overflow: auto; padding: 10px 56px; }
 
   .hintbar { display: flex; align-items: center; justify-content: flex-end; gap: 30px; padding: 0 48px; background: linear-gradient(to top, #060a12, #060a12cc); border-top: 1px solid #1e335577; font-size: 17px; color: #cfe3f5; }

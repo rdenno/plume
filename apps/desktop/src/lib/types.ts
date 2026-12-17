@@ -41,6 +41,39 @@ export interface GameMeta {
   genres?: string[];
   igdb_id?: number | null;
   steam_appid?: number | null;
+  launch?: Partial<Record<Platform, LaunchTarget | null>>;
+}
+
+export type Platform = "windows" | "linux" | "macos";
+export interface LaunchTarget {
+  exe: string;
+  args?: string[];
+  working_dir?: string | null;
+}
+export type LaunchSource = "manifest" | "pinned" | "gog" | "ludusavi" | "detected" | "none";
+export type LaunchSources = Record<Platform, LaunchSource>;
+export interface LaunchCandidate {
+  platform: Platform;
+  exe: string;
+  args: string[];
+  working_dir: string | null;
+  source: LaunchSource;
+  score: number;
+  reason: string;
+}
+export interface LaunchPin {
+  platform: Platform;
+  exe: string;
+  args?: string[];
+  working_dir?: string | null;
+}
+export type SourceKind = "directory" | "archive" | "installer";
+export type UnpackStatus = "ready" | "pending" | "unpacking" | "failed" | "unsupported";
+export interface GameSource {
+  kind: SourceKind;
+  files: string[];
+  status: UnpackStatus;
+  message: string | null;
 }
 
 export interface GameArt {
@@ -132,6 +165,8 @@ export interface GameInfo {
   meta: GameMeta;
   metadata?: GameMetadata | null;
   save_paths?: SavePathSet;
+  launch_sources?: Partial<LaunchSources>;
+  source?: GameSource;
   latest_save: SaveRevision | null;
   updated_at: number;
 }
@@ -232,6 +267,9 @@ export interface WishlistItem {
   status: WishlistStatus;
   game_id: string | null;
   notes: string | null;
+  gog_id?: number | null;
+  cover_url?: string | null;
+  store_url?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -242,6 +280,9 @@ export interface NewWishlistItem {
   steam_appid?: number | null;
   platform?: string | null;
   notes?: string | null;
+  gog_id?: number | null;
+  cover_url?: string | null;
+  store_url?: string | null;
 }
 
 export interface ScanReport {
@@ -259,3 +300,92 @@ export type Activity =
   | { kind: "installing"; progress: InstallProgress | null; verify: boolean }
   | { kind: "syncing"; message: string }
   | { kind: "running" };
+
+// ---- Discover -------------------------------------------------------------------------------
+
+export interface Price {
+  final_formatted: string;
+  base_formatted: string | null;
+  discount_percent: number;
+  currency: string | null;
+  is_free: boolean;
+}
+export interface StoreLink {
+  /** `gog`, `steam` or `igdb`. */
+  store: string;
+  url: string;
+}
+export interface DiscoverItem {
+  /** `<provider>:<id>`, e.g. `gog:1207658924`. */
+  key: string;
+  title: string;
+  cover_url?: string | null;
+  header_url?: string | null;
+  hero_url?: string | null;
+  release_date?: string | null;
+  release_year?: number | null;
+  coming_soon?: boolean;
+  genres?: string[];
+  price?: Price | null;
+  /** 0-100 */
+  rating?: number | null;
+  drm_free?: boolean;
+  platforms?: string[];
+  stores?: StoreLink[];
+  igdb_id?: number | null;
+  steam_appid?: number | null;
+  gog_id?: number | null;
+  owned_game_id?: string | null;
+  wishlist_id?: number | null;
+}
+export type SectionLayout = "hero" | "shelf" | "capsules";
+export interface BrowseQuery {
+  category?: string | null;
+  /** trending | new | upcoming | rating | discount | price | title */
+  sort?: string | null;
+  q?: string | null;
+  page?: number | null;
+  drm_free_only?: boolean | null;
+  on_sale?: boolean | null;
+}
+export interface DiscoverSection {
+  id: string;
+  title: string;
+  layout: SectionLayout;
+  items: DiscoverItem[];
+  browse?: BrowseQuery | null;
+}
+export interface DiscoverCategory {
+  id: string;
+  name: string;
+  /** `genre`, `tag` or `feature` */
+  kind: string;
+}
+export interface DiscoverHome {
+  sections: DiscoverSection[];
+  categories: DiscoverCategory[];
+  providers: string[];
+  generated_at: number;
+}
+export interface BrowsePage {
+  items: DiscoverItem[];
+  page: number;
+  total_pages: number | null;
+  total_results: number | null;
+}
+export interface VideoLink {
+  thumbnail: string | null;
+  url: string | null;
+  page_url: string | null;
+}
+export interface DiscoverDetail {
+  item: DiscoverItem;
+  description: string | null;
+  developers?: string[];
+  publishers?: string[];
+  tags?: string[];
+  features?: string[];
+  screenshots?: string[];
+  videos?: VideoLink[];
+  similar?: DiscoverItem[];
+}

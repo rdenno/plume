@@ -32,7 +32,7 @@ export function duration(secs: number): string {
 
 export const short = (rev: string | null | undefined) => (rev ? rev.slice(0, 8) : "none");
 
-import type { GameInfo, ArtKind, SavePathSource } from "./types";
+import type { GameInfo, ArtKind, SavePathSource, LaunchSource, Platform, GameView, UnpackStatus } from "./types";
 
 export function hasArt(info: GameInfo, kind: ArtKind): boolean {
   return info.art?.[kind] ?? (kind === "cover" && info.has_cover);
@@ -49,4 +49,54 @@ export function saveStatus(src: SavePathSource | undefined): string {
 
 export function sourceLabel(s: string): string {
   return s === "igdb" ? "IGDB" : s === "steam" ? "Steam" : "Manual";
+}
+
+export function isReady(g: { info: GameInfo }): boolean {
+  return (g.info.source?.status ?? "ready") === "ready";
+}
+export function statusLabel(st: UnpackStatus): string {
+  switch (st) {
+    case "pending": return "Queued";
+    case "unpacking": return "Unpacking…";
+    case "failed": return "Failed";
+    case "unsupported": return "Unsupported";
+    default: return "Ready";
+  }
+}
+/** Explains a not-ready game to the user. */
+export function statusMessage(g: GameView | { info: GameInfo }): string {
+  const s = g.info.source;
+  if (!s) return "";
+  const kind = s.kind === "installer" ? "installer" : "archive";
+  switch (s.status) {
+    case "pending": return `Waiting to unpack the ${kind} on the server…`;
+    case "unpacking": return s.message ?? `The server is unpacking this ${kind}…`;
+    case "failed": return s.message ?? `Unpacking the ${kind} failed.`;
+    case "unsupported": return s.message ?? `The server can't unpack this ${kind}.`;
+    default: return "";
+  }
+}
+export function launchSourceLabel(s: LaunchSource | undefined): string {
+  switch (s) {
+    case "manifest": return "set in plume.toml";
+    case "pinned": return "chosen by you";
+    case "gog": return "detected from GOG info";
+    case "ludusavi": return "detected from the Ludusavi database";
+    case "detected": return "detected automatically";
+    default: return "not detected";
+  }
+}
+export function hostPlatform(): Platform {
+  const p = (typeof navigator !== "undefined" ? navigator.userAgent : "").toLowerCase();
+  return p.includes("windows") ? "windows" : p.includes("mac") ? "macos" : "linux";
+}
+/** The launch target to display: the host platform's, else any platform that has one. */
+export function launchTargetFor(info: GameInfo): { platform: Platform; exe: string; source: LaunchSource } | null {
+  const host = hostPlatform();
+  const order: Platform[] = [host, "windows", "linux", "macos"];
+  for (const p of order) {
+    const exe = info.meta.launch?.[p]?.exe;
+    if (exe) return { platform: p, exe, source: info.launch_sources?.[p] ?? "none" };
+  }
+  return null;
 }

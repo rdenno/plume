@@ -5,9 +5,21 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 
 const base = process.env.PLUME_URL ?? "http://localhost:1420/";
 const out = new URL("../docs/screenshots/", import.meta.url).pathname;
-const browser = await chromium.launch();
+// Store art comes from the real GOG CDN; route Chromium through the sandbox proxy when one is set.
+const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: "localhost,127.0.0.1" } : undefined;
+const browser = await chromium.launch({ proxy });
 
+/** Waits for every <img> on the page (remote store art included) to finish loading. */
+async function settle(page, ms = 9000) {
+  await page.waitForTimeout(500);
+  await page.waitForFunction(() => [...document.images].every((i) => i.complete), null, { timeout: ms }).catch(() => {});
+  await page.waitForTimeout(900);
+}
+const nav = (p, name) => p.getByRole("tab", { name }).click();
+
+const only = process.env.ONLY?.split(",");
 async function shot(name, query, act) {
+  if (only && !only.some((o) => name.startsWith(o))) return;
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
   page.on("console", (m) => ["error", "warning"].includes(m.type()) && console.log(`[${name}] ${m.type()}: ${m.text()}`));
@@ -15,7 +27,7 @@ async function shot(name, query, act) {
   await page.goto(`${base}?mock&${query}`);
   await page.waitForTimeout(900);
   if (act) await act(page);
-  await page.waitForTimeout(900);
+  await settle(page);
   await page.screenshot({ path: `${out}${name}.png` });
   await ctx.close();
 }
@@ -40,4 +52,29 @@ await shot("play-launching", "play=nebula-drifter&slow");
 await shot("play-running", "play=nebula-drifter&running", async (p) => { await p.waitForTimeout(1500); });
 await shot("play-conflict", "play=ember-keep&conflict");
 await shot("play-result", "play=nebula-drifter", async (p) => { await p.waitForTimeout(2200); });
+// ---- Discover / launch picker / unpacking ----
+await shot("discover-home", "", async (p) => { await nav(p, "Discover"); await p.mouse.move(760, 330); /* hover pauses the spotlight */ await settle(p); });
+await shot("discover-browse", "", async (p) => {
+  await nav(p, "Discover");
+  await p.locator(".shelf", { hasText: "Special offers" }).getByRole("button", { name: /See all/ }).click();
+  await settle(p);
+});
+await shot("discover-item", "", async (p) => {
+  await nav(p, "Discover");
+  await p.getByRole("button", { name: "View store page" }).first().click();
+  await settle(p);
+});
+await shot("discover-error", "discoverfail", async (p) => { await nav(p, "Discover"); });
+await shot("discover-wishlist", "", async (p) => { await nav(p, "Wishlist"); await settle(p); });
+await shot("bigpicture-discover", "bp", async (p) => { await key(p, "e"); await settle(p); await key(p, "ArrowRight", 2); });
+await shot("bigpicture-discover-item", "bp", async (p) => { await key(p, "e"); await settle(p); await key(p, "ArrowRight", 1); await p.keyboard.press("Enter"); await settle(p); });
+await shot("bigpicture-discover-browse", "bp", async (p) => { await key(p, "e"); await settle(p); await key(p, "y"); await p.keyboard.type("heroes"); await settle(p); });
+await shot("bigpicture-wishlist", "bp", async (p) => { await key(p, "e", 2); await settle(p); });
+await shot("launch-picker", "detail=nebula-drifter", async (p) => {
+  await p.getByText("Options").click();
+  await p.getByText("Choose executable…").click();
+  await p.waitForTimeout(700);
+});
+await shot("library-unpacking", "detail=silent-harbor");
+await shot("bigpicture-unpacking", "bp", async (p) => { await key(p, "ArrowDown", 2); await key(p, "ArrowRight", 4); });
 await browser.close();

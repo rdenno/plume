@@ -2,11 +2,13 @@
   import { store } from "./store.svelte";
   import type { GameView } from "./types";
   import { platformGlyph, platformLabel } from "./icons";
+  import { isReady, statusLabel, statusMessage } from "./format";
   import Art from "./Art.svelte";
 
   let { game, selected, onselect }: { game: GameView; selected: boolean; onselect: () => void } = $props();
   const info = $derived(game.info);
   const act = $derived(store.activity[info.id]);
+  const st = $derived(info.source?.status ?? "ready");
 
   function hue(s: string) {
     let h = 0;
@@ -15,7 +17,7 @@
   }
 </script>
 
-<button class="card" class:selected data-game={info.id} onclick={onselect} aria-pressed={selected}>
+<button class="card" class:selected class:notready={!isReady(game)} data-game={info.id} onclick={onselect} aria-pressed={selected}>
   <div class="art" style:--h={hue(info.id)}>
     <Art {info} kind="cover"><span class="fallback">{info.title}</span></Art>
     <div class="badges">
@@ -23,6 +25,13 @@
       {#if game.update_available}<span class="chip warn">Update</span>{/if}
       {#if game.pending_upload}<span class="chip info" title="Local saves not yet uploaded">↑ Pending</span>{/if}
     </div>
+    {#if !isReady(game)}
+      <div class="status {st}" title={statusMessage(game)}>
+        {#if st === "unpacking" || st === "pending"}<span class="spin" aria-hidden="true"></span>{:else}<span class="ico" aria-hidden="true">{st === "failed" ? "✕" : "!"}</span>{/if}
+        <span class="sl">{statusLabel(st)}</span>
+        {#if st === "failed" || st === "unsupported"}<span class="sm">{statusMessage(game)}</span>{/if}
+      </div>
+    {/if}
     {#if act?.kind === "installing"}
       <div class="bar"><div style:width="{act.progress && act.progress.bytes_total ? (act.progress.bytes_done / act.progress.bytes_total) * 100 : 0}%"></div></div>
     {/if}
@@ -49,6 +58,13 @@
   .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: #0008; }
   .bar div { height: 100%; background: var(--accent); transition: width .2s; }
   .running { position: absolute; bottom: 8px; right: 8px; background: var(--ok); color: #052e16; font-weight: 700; font-size: 11px; padding: 2px 8px; border-radius: 99px; }
+  .notready .art :global(img) { filter: saturate(.4) brightness(.5); }
+  .status { position: absolute; inset: auto 0 0 0; padding: 26px 10px 10px; display: grid; justify-items: center; gap: 4px; text-align: center; background: linear-gradient(to top, #060a12f2 40%, transparent); font-size: 12px; font-weight: 700; }
+  .status.failed { color: var(--danger); } .status.unsupported { color: var(--warn); } .status.unpacking, .status.pending { color: var(--accent); }
+  .sm { font-weight: 400; color: #cfe3f5; font-size: 10.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .ico { width: 22px; height: 22px; border-radius: 50%; border: 2px solid currentColor; display: grid; place-items: center; font-size: 12px; }
+  .spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid #38bdf833; border-top-color: var(--accent); animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .meta { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; padding: 0 2px; }
   .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .plats { display: flex; gap: 4px; color: var(--muted); font-size: 12px; flex: none; }
