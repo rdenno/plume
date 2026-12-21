@@ -48,6 +48,32 @@ pub struct Config {
     pub discover: DiscoverConfig,
     /// Archive / installer unpacking.
     pub unpack: UnpackConfig,
+    /// Achievement definitions and rarity.
+    pub achievements: AchievementsConfig,
+}
+
+/// `[achievements]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AchievementsConfig {
+    /// Fetch Steam's public global unlock percentages (keyless) for games with a Steam app
+    /// id: shown as rarity, and used as a names-only schema for GOG Galaxy builds that have
+    /// no other definitions.
+    pub steam_rarity: bool,
+    /// Days before percentages are refetched.
+    pub refresh_days: u64,
+    /// Override for tests / mirrors. `None` = `https://api.steampowered.com`.
+    pub steam_api_base_url: Option<String>,
+}
+
+impl Default for AchievementsConfig {
+    fn default() -> Self {
+        Self {
+            steam_rarity: true,
+            refresh_days: 7,
+            steam_api_base_url: None,
+        }
+    }
 }
 
 /// `[metadata]`: online metadata and artwork providers.
@@ -169,6 +195,7 @@ impl Default for Config {
             ludusavi: LudusaviConfig::default(),
             discover: DiscoverConfig::default(),
             unpack: UnpackConfig::default(),
+            achievements: AchievementsConfig::default(),
         }
     }
 }
@@ -227,6 +254,10 @@ impl Config {
             discover: DiscoverConfig {
                 enabled: false,
                 ..DiscoverConfig::default()
+            },
+            achievements: AchievementsConfig {
+                steam_rarity: false,
+                ..AchievementsConfig::default()
             },
             ..Self::default()
         }

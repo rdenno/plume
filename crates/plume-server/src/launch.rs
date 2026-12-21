@@ -335,11 +335,14 @@ impl AppState {
         let pool = self.db();
         sqlx::query(
             "INSERT INTO game_launch (game_id, launch_json, sources_json, candidates_json, \
-             gog_id, steam_appid, ludusavi_name, detected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
+             gog_id, steam_appid, ludusavi_name, detected_at, achievement_sdk, achievements_json) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT(game_id) DO UPDATE SET launch_json = excluded.launch_json, \
              sources_json = excluded.sources_json, candidates_json = excluded.candidates_json, \
              gog_id = excluded.gog_id, steam_appid = excluded.steam_appid, \
-             ludusavi_name = excluded.ludusavi_name, detected_at = excluded.detected_at",
+             ludusavi_name = excluded.ludusavi_name, detected_at = excluded.detected_at, \
+             achievement_sdk = excluded.achievement_sdk, \
+             achievements_json = excluded.achievements_json",
         )
         .bind(id)
         .bind(serde_json::to_string(&d.launch)?)
@@ -349,8 +352,16 @@ impl AppState {
         .bind(d.steam_appid.map(|v| v as i64))
         .bind(ludusavi_name)
         .bind(chrono::Utc::now().timestamp())
+        .bind(d.achievements.sdk.as_str())
+        .bind(serde_json::to_string(&d.achievements)?)
         .execute(pool)
         .await?;
+        if let Err(e) = self.refresh_achievement_schema(id, &d.achievements).await {
+            tracing::warn!(game = id, error = %format!("{e:#}"), "reading achievement definitions failed");
+        }
+        if d.achievements.sdk.capturable() {
+            self.rarity_wake().notify_one();
+        }
         if d.steam_appid.is_some() && d.steam_appid != old_steam {
             // A learned Steam id improves metadata and Ludusavi (save path) matching.
             if let Err(e) = self.rematch_save_paths_for(id).await {
