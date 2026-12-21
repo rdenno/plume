@@ -28,7 +28,7 @@
 
 <style>
   .cap { position: relative; flex: none; }
-  .main { all: unset; box-sizing: border-box; display: block; width: 100%; cursor: pointer; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; transition: transform .14s, border-color .14s, box-shadow .14s; }
+  .main { all: unset; box-sizing: border-box; display: block; width: 100%; cursor: pointer; background: var(--panel); border: 1px solid var(--line); border-radius: calc(12px * var(--rs)); overflow: hidden; transition: transform .14s, border-color .14s, box-shadow .14s; }
   .main:hover, .main:focus-visible { transform: translateY(-3px); border-color: var(--accent-dim); box-shadow: 0 12px 26px #000a; }
   .main:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .img { display: block; position: relative; aspect-ratio: 460 / 215; }
@@ -36,8 +36,8 @@
   .t { display: grid; min-width: 0; gap: 2px; }
   .title { font-weight: 650; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sub { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .heart { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%; border: 1px solid #ffffff22; background: #060a12b3; color: #cfe3f5; display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .12s; }
+  .heart { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%; border: 1px solid #ffffff22; background: rgb(var(--deep-rgb) / .70196078); color: var(--text-soft); display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .12s; }
   .cap:hover .heart, .heart:focus-visible, .heart.on { opacity: 1; }
-  .heart.on { color: #fb7185; }
-  .heart:hover { color: #fb7185; }
+  .heart.on { color: var(--heart); }
+  .heart:hover { color: var(--heart); }
 </style>

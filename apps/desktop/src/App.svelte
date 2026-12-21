@@ -13,6 +13,8 @@
   import OfflineDialog from "./lib/OfflineDialog.svelte";
   import MetadataMatch from "./lib/MetadataMatch.svelte";
   import Toasts from "./lib/Toasts.svelte";
+  import Ambient from "./lib/Ambient.svelte";
+  import { theme } from "./lib/theme.svelte";
 
   onMount(() => {
     store.init();
@@ -27,6 +29,7 @@
   <BigPicture />
 {:else}
   <div class="shell">
+    {#if theme.graphite}<Ambient />{/if}
     <Sidebar />
     <main>
       {#if store.view === "library"}
@@ -51,5 +54,5 @@
 <style>
   .shell { display: grid; grid-template-columns: 208px 1fr; height: 100%; }
   .splash { height: 100%; background: var(--bg-deep); }
-  main { min-width: 0; min-height: 0; background: radial-gradient(1200px 600px at 70% -10%, #11233f 0%, var(--bg) 55%, var(--bg-deep) 100%); }
+  main { min-width: 0; min-height: 0; background: radial-gradient(1200px 600px at 70% -10%, var(--main-glow) 0%, var(--bg) 55%, var(--bg-deep) 100%); }
 </style>

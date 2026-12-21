@@ -2,7 +2,8 @@
 // rendered (and screenshotted) in a plain browser. Enabled only by `npm run dev` + `?mock`.
 //
 // Query flags: `bp` (Big Picture), `play=<id>` (launch screen), `conflict` / `offline`
-// (prompt during play), `detail=<id>`, `fail` (play error), `discoverfail` (Discover errors), `discoverslow`.
+// (prompt during play), `detail=<id>`, `fail` (play error), `discoverfail` (Discover errors), `discoverslow`,
+// `setup` (first run, nothing configured). Installing a game reports progress and never finishes.
 import type {
   GameView, GameInfo, Config, DiscoverHome, DiscoverItem, DiscoverDetail, BrowseQuery, LaunchCandidate, WishlistItem, Platform, LaunchPin,
 } from "../src/lib/types";
@@ -212,7 +213,7 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
   switch (cmd) {
     case "get_launch_args":
       return { big_picture: q.has("bp"), forced: q.has("bp"), play: q.get("play") };
-    case "get_config": return config;
+    case "get_config": return q.has("setup") ? { ...config, server_url: "", token: null } : config;
     case "server_info": case "save_config": case "test_connection": return { name: "Plume", version: "0.2.0", api_version: "1", auth_required: true };
     case "list_games": return games;
     case "game": return g;
@@ -254,6 +255,13 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
       const w: WishlistItem = { id: ++wishSeq, title: it.title, igdb_id: null, steam_appid: null, platform: null, status: "wanted", game_id: null, notes: null, gog_id: it.gog_id ?? null, cover_url: it.cover_url ?? null, store_url: it.stores?.[0]?.url ?? null, created_at: now, updated_at: now };
       wishlistItems.push(w);
       return w;
+    }
+    case "install": case "verify": {
+      // Report part of an install and stay there, so the progress UI can be looked at.
+      await sleep(100);
+      emit("install-progress", { game_id: a.id, phase: "downloading", files_done: 712, files_total: 1842, bytes_done: 1.4e9, bytes_total: 3.4e9, current_file: "data/sectors/outer_rim.pak" });
+      await sleep(600000);
+      return null;
     }
     case "launch_candidates": return g ? candidatesFor(g) : [];
     case "pin_launch": {

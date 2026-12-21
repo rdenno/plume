@@ -3,6 +3,7 @@
   import { store } from "./store.svelte";
   import type { Config, ServerInfo } from "./types";
   import logo from "./logo.svg";
+  import ThemePicker from "./ThemePicker.svelte";
 
   let draft = $state<Config | null>(null);
   let token = $state("");
@@ -132,6 +133,13 @@
 
       <fieldset>
         <legend>Interface</legend>
+        <div class="themerow">
+          <div>
+            <strong>Theme</strong>
+            <p class="muted small">Applies immediately, on this device.</p>
+          </div>
+          <ThemePicker />
+        </div>
         <div class="row">
           <div>
             <strong>Big Picture mode</strong>
@@ -179,7 +187,7 @@
   h1 { font-size: 26px; }
   header p { margin: 4px 0 0; }
   form { max-width: 720px; margin: 0 auto; display: grid; gap: 18px; padding-bottom: 40px; }
-  fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px 18px; display: grid; gap: 14px; background: #0b1424aa; margin: 0; }
+  fieldset { border: 1px solid var(--line); border-radius: calc(12px * var(--rs)); padding: 16px 18px 18px; display: grid; gap: 14px; background: rgb(var(--well-rgb) / .66666667); margin: 0; }
   legend { padding: 0 8px; color: var(--accent); font-weight: 600; }
   code { font-size: 11px; }
   .testrow { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
@@ -190,9 +198,11 @@
   .row { display: flex; gap: 18px; align-items: center; justify-content: space-between; }
   .row p { margin: 4px 0 0; }
   .btns { display: flex; gap: 8px; flex: none; }
+  .themerow { display: grid; gap: 10px; }
+  .themerow p { margin: 4px 0 0; }
   .small { font-size: 12px; }
   .steamrow { display: flex; gap: 10px; align-items: center; margin: 0; flex-wrap: wrap; }
   .path { font-family: ui-monospace, monospace; }
-  .warnbox { margin: 0; background: #2a1d09; border: 1px solid #78350f; color: var(--warn); border-radius: 8px; padding: 8px 12px; font-size: 13px; }
+  .warnbox { margin: 0; background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn); border-radius: calc(8px * var(--rs)); padding: 8px 12px; font-size: 13px; }
   .adv summary { cursor: pointer; color: var(--muted); margin-bottom: 10px; }
 </style>

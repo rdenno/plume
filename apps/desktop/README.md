@@ -32,6 +32,33 @@ cd src-tauri && cargo build && cargo clippy
 `src-tauri` is excluded from the root Cargo workspace and has its own `Cargo.lock` and `target/`.
 Config is shared with the `plume` CLI (`~/.config/plume/config.toml`); first run opens Settings.
 
+## Themes
+
+| Theme | Look |
+| --- | --- |
+| **Graphite** (default) | Slate surfaces, 0-4 px corners, a top app bar, a game list beside the library grid, a row of recently played games, hero art behind the page, and acrylic on dialogs, menus and toasts. |
+| **Classic** | The rounded navy and sky-blue look with a sidebar. |
+
+Pick one under **Settings -> Interface -> Theme**, or in the Big Picture **Menu** tab. It applies
+at once and is stored per device in `localStorage` (`plume.theme`). `public/theme-boot.js` sets
+`<html data-theme>` before first paint, so there is no flash of the other theme.
+
+How it is built:
+
+- Components use tokens only for colour and corner radius (`var(--panel)`,
+  `rgb(var(--accent-rgb) / .2)`, `calc(8px * var(--rs))`, `var(--r-pill)`). Keep doing that in new
+  screens and both themes pick them up.
+- `src/themes/classic.css` holds the `:root` token values. `src/themes/graphite/tokens.css`
+  overrides them under `:root[data-theme="graphite"]`; the other files there restyle layout for
+  the desktop screens, Discover, overlays and Big Picture.
+- Markup that only one theme shows is behind `theme.graphite` (`lib/theme.svelte.ts`).
+- Acrylic (`backdrop-filter`) is limited to a few surfaces that do not scroll, with solid
+  fallbacks, to stay cheap on WebKitGTK and the Steam Deck. `prefers-reduced-motion` turns off the
+  motion.
+
+To add a theme, add it to `ThemeId` and `THEMES` in `theme.svelte.ts`, accept its id in
+`theme-boot.js`, give it a miniature in `ThemePicker`, and add its token overrides.
+
 ## Big Picture (controller / SteamOS) mode
 
 A separate fullscreen layout: horizontal shelves (Recently played / Installed / All games /
@@ -48,19 +75,19 @@ backdrop, and an Xbox-style button hint bar.
 | X on a store tile | add to / remove from wishlist (Discover tab) |
 | Y in the Discover tab | search the store (sort, On sale, DRM-free and genre filters on the same screen) |
 | LB / RB (`q` / `e`) | switch tabs (Library, Discover, Wishlist, Menu) |
-| Start (`F1`) | Menu tab (desktop mode, rescan, Steam shortcuts, quit) |
+| Start (`F1`) | Menu tab (desktop mode, rescan, theme, Steam shortcuts, quit) |
 | Select, F11 | toggle Big Picture / desktop mode |
 
 Dialogs (save conflict, offline, metadata match) trap focus and work entirely with the D-pad and A/B.
 
 **How it is chosen:** `plume-desktop --big-picture` forces it; it is also enabled automatically when
 `SteamDeck=1`, `SteamOS=1` or `XDG_CURRENT_DESKTOP` contains `gamescope`. Toggling (Settings, the
-sidebar button, F11 or Select) is remembered in `localStorage` (`plume.bigpicture`) and overrides
+Big Picture button, F11 or Select) is remembered in `localStorage` (`plume.bigpicture`) and overrides
 auto-detection, except for an explicit `--big-picture`.
 
 ## Discover (store front, wishlist)
 
-The **Discover** entry (sidebar, and a tab in Big Picture) shows games you don't own, fed by the
+The **Discover** entry (main navigation, and a tab in Big Picture) shows games you don't own, fed by the
 server's `/api/v1/discover` endpoints (GOG catalogue and Steam store; no keys needed). Nothing is
 fetched from the stores directly except the artwork URLs.
 
@@ -107,7 +134,7 @@ errors it stays open until A/B is pressed. This makes cloud saves work from Stea
 
 `dev/mock.ts` fakes the Tauri IPC with fixture games and generated art. With `npm run dev`, open
 `http://localhost:1420/?mock` (add `&bp`, `&play=nebula-drifter`, `&conflict`, `&offline`, `&fail`,
-`&detail=<id>`, `&discoverfail`, `&discoverslow`). The Discover mock serves a trimmed real GOG snapshot
+`&detail=<id>`, `&discoverfail`, `&discoverslow`, `&setup` for first run). The Discover mock serves a trimmed real GOG snapshot
 (`dev/fixtures/discover.json`, regenerate with `NODE_USE_ENV_PROXY=1 node dev/fixtures/build.mjs`) and
 the store art loads from the live GOG CDN. `node dev/screenshots.mjs` (needs Playwright; honours
 `HTTPS_PROXY`; `ONLY=discover,launch` limits the shots) regenerates `docs/screenshots/*.jpg`.
@@ -121,7 +148,9 @@ The mock is imported only when `import.meta.env.DEV`, so production builds never
   `BPStoreTile/Detail/Browse`; Discover: `lib/discover.svelte.ts` (state, cache, routing),
   `Discover`, `DiscoverHome`, `DiscoverBrowse`, `StorePage`, `Spotlight`, `Shelf`, `StoreCard`,
   `StoreCapsule`, `PriceTag`, `Lightbox`; `LaunchPicker`; `PlayScreen` (`--play`);
-  `nav.ts` (spatial focus manager + Gamepad API polling, reusable by every screen).
+  `nav.ts` (spatial focus manager + Gamepad API polling, reusable by every screen). Theming:
+  `theme.svelte.ts`, `ThemePicker`, `src/themes/`, and for Graphite `GameList`, `Ambient` and
+  `ambient.svelte.ts`.
 - `src-tauri/src/commands.rs` Tauri commands; `sync_ui.rs` bridges `SyncUi` prompts to the
   frontend (`sync-conflict` / `sync-offline` events answered via `resolve_sync_prompt`);
   `state.rs` holds the `Plume` instance, pending prompts and a bounded LRU art cache.

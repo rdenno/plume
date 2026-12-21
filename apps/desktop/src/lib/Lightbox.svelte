@@ -34,13 +34,13 @@
 </div>
 
 <style>
-  .lb { position: fixed; inset: 0; z-index: 60; background: #02061be6; backdrop-filter: blur(8px); display: grid; place-items: center; animation: f .15s; }
+  .lb { position: fixed; inset: 0; z-index: 60; background: rgb(var(--lightbox-rgb) / .90196078); backdrop-filter: blur(8px); display: grid; place-items: center; animation: f .15s; }
   @keyframes f { from { opacity: 0; } }
   figure { margin: 0; display: grid; gap: 10px; justify-items: center; max-width: 92vw; }
-  img, video { max-width: 90vw; max-height: 82vh; border-radius: 10px; box-shadow: 0 30px 80px #000; background: #000; }
+  img, video { max-width: 90vw; max-height: 82vh; border-radius: calc(10px * var(--rs)); box-shadow: 0 30px 80px #000; background: #000; }
   figcaption { color: var(--muted); font-size: 13px; }
-  .x { position: absolute; top: 18px; right: 22px; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); background: #0b1320; color: var(--text); font-size: 16px; cursor: pointer; }
-  .a { position: absolute; top: 50%; transform: translateY(-50%); width: 48px; height: 88px; border: 1px solid var(--line); background: #0b1320cc; color: var(--text); font-size: 34px; cursor: pointer; border-radius: 12px; }
+  .x { position: absolute; top: 18px; right: 22px; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 16px; cursor: pointer; }
+  .a { position: absolute; top: 50%; transform: translateY(-50%); width: 48px; height: 88px; border: 1px solid var(--line); background: rgb(var(--bg-rgb) / .8); color: var(--text); font-size: 34px; cursor: pointer; border-radius: calc(12px * var(--rs)); }
   .a.l { left: 18px; } .a.r { right: 18px; }
   .x:focus-visible, .a:focus-visible { outline: 2px solid var(--accent); }
 </style>

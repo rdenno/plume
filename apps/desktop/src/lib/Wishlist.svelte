@@ -5,6 +5,8 @@
   import { ago } from "./format";
   import type { WishlistItem } from "./types";
   import RImg from "./RImg.svelte";
+  import { theme } from "./theme.svelte";
+  import { ambient } from "./ambient.svelte";
 
   let title = $state("");
   let igdb = $state("");
@@ -13,6 +15,10 @@
   let adding = $state(false);
 
   onMount(() => store.loadWishlist());
+  $effect(() => {
+    const cover = store.wishlist.find((w) => w.cover_url)?.cover_url;
+    if (theme.graphite && cover) ambient.src = cover;
+  });
 
   const toNum = (s: string) => (s.trim() && Number.isFinite(+s) ? Math.trunc(+s) : null);
 
@@ -98,15 +104,15 @@
   h1 { font-size: 26px; }
   .manual { margin-bottom: 18px; }
   .manual summary { cursor: pointer; color: var(--muted); padding: 4px 0 10px; }
-  .thumb { width: 54px; aspect-ratio: 342 / 482; flex: none; border-radius: 6px; overflow: hidden; background: linear-gradient(160deg, #0c4a6e, #0b1320); border: 1px solid var(--line); display: grid; place-items: center; }
+  .thumb { width: 54px; aspect-ratio: 342 / 482; flex: none; border-radius: calc(6px * var(--rs)); overflow: hidden; background: linear-gradient(160deg, var(--art-deep), var(--bg)); border: 1px solid var(--line); display: grid; place-items: center; }
   .ph { font-weight: 700; font-size: 20px; color: var(--accent); }
   .store { font-size: 12px; color: var(--accent); text-decoration: none; justify-self: start; }
   .store:hover { text-decoration: underline; }
-  .add { display: flex; gap: 10px; align-items: end; margin-bottom: 22px; padding: 14px; background: #0b1424aa; border: 1px solid var(--line); border-radius: 12px; }
+  .add { display: flex; gap: 10px; align-items: end; margin-bottom: 22px; padding: 14px; background: rgb(var(--well-rgb) / .66666667); border: 1px solid var(--line); border-radius: calc(12px * var(--rs)); }
   .add .field { width: 120px; }
   .add .grow { flex: 1; width: auto; }
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-  li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: calc(10px * var(--rs)); }
   li.empty { justify-content: center; padding: 40px; flex-direction: column; }
   .winfo { flex: 1; display: grid; gap: 2px; min-width: 0; }
   .t { font-weight: 600; }
