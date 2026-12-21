@@ -298,6 +298,9 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
     if let Err(e) = state.detect_launch_for(Some(&changed_ids)).await {
         tracing::warn!(error = %format!("{e:#}"), "launch detection failed");
     }
+    if let Err(e) = state.refresh_override_schemas().await {
+        tracing::warn!(error = %format!("{e:#}"), "achievement overrides failed");
+    }
 
     let fulfilled = fulfil_wishlist(pool).await?;
     for item in &fulfilled {

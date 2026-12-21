@@ -39,6 +39,13 @@ zips, GOG installers) on your server and install them on any device as easily as
   (name, Steam id, title, install dir). For games it does not know, the first play session
   detects the save folders and every other device reuses them. `plume.toml` `[saves]` is only an
   override.
+- **Play time, Steam style.** Every launch is timed (sleep excluded, launchers that exit early
+  still counted) and added up across devices: total, last two weeks, last played, per device and
+  platform, and "playing now on…". Offline sessions upload later.
+- **Achievements without accounts.** GOG builds report to a local stand-in for the Galaxy
+  service, and Steam API emulator setups you configured yourself (`steam_settings/`) are found and
+  read automatically. Unlocks sync between devices and show Steam rarity. Plume never signs in to
+  a store and never touches `steam_api` files. See [docs/ACHIEVEMENTS.md](docs/ACHIEVEMENTS.md).
 - **Metadata and art.** The server fetches descriptions, genres and cover/hero/logo/header art
   from IGDB (optional Twitch credentials) or, with no setup, the Steam store. Wrong match? Fix it
   from the dashboard, the desktop app or `plume meta`. Local `.plume/*` images always win.
@@ -144,6 +151,8 @@ plume games | info <id> | status | scan
 plume install <id> | verify <id> | uninstall <id> [--prefix]
 plume play <id> [--skip-sync] [--dry-run]
 plume sync <id> | saves <id>
+plume playtime [id]              # play time across devices (all games, or one in detail)
+plume achievements <id> [--all]  # definitions, unlocks, rarity and where they come from
 plume paths <id>                 # alias: saves-paths; source, templates and folders of a game's saves
 plume meta search <query>
 plume meta match <id> (--igdb N | --steam N | --search TITLE)
@@ -172,7 +181,8 @@ Global flags: `--config <file>` (env `PLUME_CLIENT_CONFIG`) and `-y/--yes` (non-
 when offline, abort on save conflicts). Config keys for `config set`: `server_url`, `token`,
 `device_name`, `library_dir`, `prefixes_dir`, `data_dir`, `umu_run`, `default_proton`,
 `ludusavi_manifest` (optional offline fallback; normally unneeded because the server owns the
-Ludusavi manifest), `download_concurrency`, `remote_manage` (`true`/`false`, default `false`).
+Ludusavi manifest), `download_concurrency`, `remote_manage` (`true`/`false`, default `false`),
+`galaxy_stand_in` (`true`/`false`: capture achievements of GOG builds, default `true`).
 The config file lives in the platform config dir
 (`~/.config/plume/config.toml` on Linux); data (games, prefixes, `save-backups/`, `state.json`)
 in `~/.local/share/plume/`.
@@ -262,6 +272,7 @@ Done:
 - Controller / SteamOS Big Picture mode, `--play` launch screen and Steam shortcuts with grid art
 - IGDB and Steam metadata and art, with match fixing
 - Automatic save detection: server-side Ludusavi matching plus client detection for unknown games
+- Play time across devices and achievements from GOG Galaxy builds and Steam API emulator setups
 
 Not yet done:
 

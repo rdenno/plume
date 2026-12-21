@@ -63,6 +63,13 @@ Non-2xx responses carry an `ApiError` body:
 | GET | `/games/{id}/saves/latest` | `SaveRevision`, or 404 `no_saves` |
 | GET | `/games/{id}/saves/{rev}` | bundle, `application/zstd` |
 | PUT | `/games/{id}/saves` | `SaveUploadResponse` (200 or 201) |
+| GET | `/games/{id}/playtime` | `Playtime` (totals, per device, per platform, recent sessions) |
+| POST | `/games/{id}/playtime/sessions` | `PlaytimeSummary` (upload finished sessions) |
+| PUT | `/games/{id}/playtime/now` | 204 ("now playing" heartbeat) |
+| DELETE | `/games/{id}/playtime/now` | 204 (clear this device's heartbeat) |
+| GET | `/games/{id}/achievements` | `GameAchievements` (SDK, definitions, progress) |
+| POST | `/games/{id}/achievements` | `GameAchievements` (merge captured progress) |
+| GET | `/games/{id}/achievements/{key}/icon` | image, 307 redirect, or 404 |
 | GET | `/discover` | `DiscoverHome` (store front page) |
 | GET | `/discover/browse` | `BrowsePage` |
 | GET | `/discover/categories` | `DiscoverCategory[]` |
@@ -276,6 +283,48 @@ uploads; `curl` is for debugging.
    `{"status":"restored"}`. Otherwise the blob and row are stored: 201 `{"status":"created"}`.
    Revisions beyond `save_retention` are pruned (never the head). `save.uploaded` webhook fires.
 
+### Play time
+
+Clients upload finished sessions; the server only adds them up. Session ids are client
+UUIDs, so re-uploading is harmless.
+
+```sh
+curl -s -X POST -H "$AUTH" -H 'content-type: application/json' \
+  "$PLUME/api/v1/games/celeste/playtime/sessions" -d '[{"id":"3f0c…","device_id":"deck-1",
+  "device_name":"Steam Deck","platform":"proton","started_at":1760000000,
+  "ended_at":1760003600,"secs":3540}]'
+# {"total_secs":3540,"last_two_weeks_secs":3540,"last_played_at":1760003600,"sessions":1,"now_playing":[]}
+
+curl -s -H "$AUTH" "$PLUME/api/v1/games/celeste/playtime"
+# {"total_secs":…,"by_device":[{"device_id":"deck-1","device_name":"Steam Deck","total_secs":3540,…}],
+#  "by_platform":{"proton":3540},"recent":[…]}
+```
+
+`PUT /playtime/now` takes a `NowPlaying` (`session_id`, `device_id`, `device_name`,
+`platform`, `started_at`, `secs`); heartbeats older than 180 s are dropped from
+`now_playing`. `DELETE /playtime/now` reads the device from `x-plume-device-id`. Every
+`GameInfo` carries the summary as `playtime`.
+
+### Achievements
+
+`GET` returns the detected SDK (`goldberg`, `galaxy`, `steam`, `epic`, `none`), the
+definitions with their origin (`override`, `library`, `client`, `steam`) and Steam rarity when
+known, and the merged progress. `POST` merges a client's capture; unlocks are a union
+(earliest time wins), so uploads in any order converge.
+
+```sh
+curl -s -X POST -H "$AUTH" -H 'x-plume-device-id: deck-1' -H 'content-type: application/json' \
+  "$PLUME/api/v1/games/celeste/achievements" \
+  -d '{"source":"goldberg","state":{"unlocks":[{"key":"ACH_WIN","unlocked_at":1760003000}],"stats":[]}}'
+# {"sdk":"goldberg","schema":{"origin":"library","achievements":[…],"stats":[]},
+#  "state":{"unlocks":[{"key":"ACH_WIN","unlocked_at":1760003000}],"stats":[]}}
+```
+
+A client may include `schema` (definitions it found in its install); it is stored only when
+the server has none or only another client's. Every `GameInfo` carries an
+`achievements` summary (`sdk`, `total`, `unlocked`, `schema_origin`, `last_unlocked_at`).
+See [ACHIEVEMENTS.md](ACHIEVEMENTS.md) for how capture works.
+
 ### Discover
 
 Store-like browsing of games you do not own, from the GOG catalogue and the Steam store, cached by
@@ -463,7 +512,8 @@ retries and backoff. Make receivers idempotent.
 ```
 
 Events: `wishlist.added`, `wishlist.removed`, `wishlist.updated`, `library.game_added`,
-`library.game_updated`, `library.game_removed`, `save.uploaded`, `metadata.updated`. See
+`library.game_updated`, `library.game_removed`, `save.uploaded`, `metadata.updated`,
+`playtime.session`, `achievement.unlocked`. See
 [INTEGRATIONS.md](INTEGRATIONS.md) for what `data` contains per event.
 
 ### Verifying the signature

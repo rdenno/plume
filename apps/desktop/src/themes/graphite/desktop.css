@@ -185,3 +185,12 @@
 :root[data-theme="graphite"] .devices progress { -webkit-appearance: none; appearance: none; height: 4px; border: 0; background: rgb(255 255 255 / .12); }
 :root[data-theme="graphite"] .devices progress::-webkit-progress-bar { background: rgb(255 255 255 / .12); }
 :root[data-theme="graphite"] .devices progress::-webkit-progress-value { background: linear-gradient(to right, var(--accent-dim), var(--accent)); }
+
+/* Achievements sit in the narrow side column here, so date and rarity go on their own line. */
+:root[data-theme="graphite"] .ach li { flex-wrap: wrap; border-radius: 2px; }
+:root[data-theme="graphite"] .ach .icon { border-radius: 2px; }
+:root[data-theme="graphite"] .ach .meta { width: 100%; display: flex; justify-content: space-between; padding-left: 46px; }
+:root[data-theme="graphite"] .ach .name,
+:root[data-theme="graphite"] .ach .text .small { white-space: normal; }
+:root[data-theme="graphite"] .ach .track,
+:root[data-theme="graphite"] .ach .fill { border-radius: 0; }

@@ -116,6 +116,22 @@ pub trait SyncUi: Send + Sync {
     async fn resolve_conflict(&self, conflict: &ConflictInfo) -> ConflictChoice;
     /// Informational status line ("Downloading cloud save...").
     fn on_status(&self, _game_id: &str, _message: &str) {}
+    /// An achievement was unlocked while the game runs (or just before it exited).
+    fn on_achievement(&self, _notice: &AchievementNotice) {}
+}
+
+/// An achievement unlocked during play, for a notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AchievementNotice {
+    pub game_id: String,
+    pub key: String,
+    pub name: String,
+    pub description: String,
+    pub unlocked_at: i64,
+    /// Unlocked achievements of the game, this one included.
+    pub unlocked: u32,
+    /// Defined achievements (0 when unknown).
+    pub total: u32,
 }
 
 /// A [`SyncUi`] that answers every question with fixed values. Used for `--yes`.
@@ -197,6 +213,9 @@ pub struct PlayReport {
     pub exit_code: Option<i32>,
     pub played_secs: u64,
     pub post_sync: Option<SyncOutcome>,
+    /// Achievement keys unlocked during the session.
+    #[serde(default)]
+    pub achievements_unlocked: Vec<String>,
 }
 
 /// Effective save path templates of a game on this device and where they came from.

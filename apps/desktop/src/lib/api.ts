@@ -5,6 +5,7 @@ import type {
   MetadataMatchRequest, SavePathReport, SteamStatus, SteamShortcutResult, LaunchArgs,
   BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
   CommandAction, Device, DeviceCommand,
+  Playtime, GameAchievements,
 } from "./types";
 
 export const api = {
@@ -21,6 +22,10 @@ export const api = {
   syncSaves: (id: string) => invoke<SyncOutcome>("sync_saves", { id }),
   saveHistory: (id: string) => invoke<SaveRevision[]>("save_history", { id }),
   art: (id: string, kind: ArtKind) => invoke<string | null>("art", { id, kind }),
+  playtime: (id: string) => invoke<Playtime>("playtime", { id }),
+  achievements: (id: string) => invoke<GameAchievements>("achievements", { id }),
+  achievementIcon: (id: string, key: string, locked: boolean) =>
+    invoke<string | null>("achievement_icon", { id, key, locked }),
   metadataSearch: (q: string) => invoke<MetadataCandidate[]>("metadata_search", { q }),
   metadataMatch: (id: string, req: MetadataMatchRequest) => invoke<GameInfo>("metadata_match", { id, req }),
   metadataRefresh: (id: string) => invoke<GameInfo>("metadata_refresh", { id }),

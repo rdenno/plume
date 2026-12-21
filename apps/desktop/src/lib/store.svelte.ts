@@ -4,7 +4,7 @@ import { api, errMsg } from "./api";
 import { configure, start as startNav } from "./nav";
 import type {
   Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, LaunchArgs,
-  LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem,
+  LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem, AchievementNotice,
   DeviceCommand,
 } from "./types";
 
@@ -107,6 +107,10 @@ class Store {
     await listen<DeviceCommand>("remote-command", (e) => this.remoteCommand(e.payload));
     await listen<ConflictEvent>("sync-conflict", (e) => (this.conflict = e.payload));
     await listen<OfflineEvent>("sync-offline", (e) => (this.offline = e.payload));
+    await listen<AchievementNotice>("achievement-unlocked", (e) => {
+      const n = e.payload;
+      this.toast("success", `Achievement unlocked: ${n.name}${n.total ? ` (${n.unlocked}/${n.total})` : ""}`);
+    });
     await listen<SyncStatusEvent>("sync-status", (e) => {
       const { game_id, message } = e.payload;
       const cur = this.activity[game_id];

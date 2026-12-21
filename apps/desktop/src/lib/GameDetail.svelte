@@ -6,6 +6,7 @@
   import { platformLabel } from "./icons";
   import Art from "./Art.svelte";
   import { theme } from "./theme.svelte";
+  import Achievements from "./Achievements.svelte";
 
   let { game, onclose }: { game: GameView; onclose: () => void } = $props();
   const info = $derived(game.info);
@@ -22,6 +23,9 @@
   const summary = $derived(info.meta.description ?? md?.summary ?? null);
   const backdrop = $derived(hasArt(info, "hero") ? "hero" : hasArt(info, "header") ? "header" : hasArt(info, "cover") ? "cover" : null);
   const shots = $derived(info.art?.screenshots ?? []);
+  const pt = $derived(info.playtime);
+  const totalSecs = $derived(Math.max(pt?.total_secs ?? 0, game.install?.playtime_secs ?? 0));
+  const lastPlayed = $derived(pt?.last_played_at ?? game.install?.last_played_at ?? null);
   let menuOpen = $state(false);
   let savePaths = $state<SavePathReport | null>(null);
   const pct = $derived(
@@ -123,8 +127,8 @@
       {#if theme.graphite}
         <dl class="g-stats">
           {#if game.install}
-            <div><dt>Last played</dt><dd>{ago(game.install.last_played_at)}</dd></div>
-            <div><dt>Play time</dt><dd>{duration(game.install.playtime_secs)}</dd></div>
+            <div><dt>Last played</dt><dd>{ago(lastPlayed)}</dd></div>
+            <div><dt>Play time</dt><dd>{duration(totalSecs)}</dd></div>
             <div><dt>Cloud saves</dt><dd>{game.pending_upload ? "Upload pending" : game.install.last_synced_rev ? `Synced ${ago(game.install.last_synced_at)}` : "Not synced yet"}</dd></div>
           {:else}
             <div><dt>Download</dt><dd>{bytes(info.total_size)}</dd></div>
@@ -199,10 +203,18 @@
       <dt>Download size</dt><dd>{bytes(info.total_size)} · {info.file_count} files</dd>
       {#if game.install}
         <dt>Installed at</dt><dd class="path" title={game.install.install_dir}>{game.install.install_dir}</dd>
-        <dt>Last played</dt><dd>{ago(game.install.last_played_at)}</dd>
-        <dt>Play time</dt><dd>{duration(game.install.playtime_secs)}</dd>
       {/if}
+      {#if totalSecs || lastPlayed}
+        <dt>Play time</dt>
+        <dd>{duration(totalSecs)}{#if pt?.last_two_weeks_secs}<span class="muted">{` · ${duration(pt.last_two_weeks_secs)} past two weeks`}</span>{/if}</dd>
+        <dt>Last played</dt><dd>{ago(lastPlayed)}</dd>
+      {/if}
+      {#each pt?.now_playing ?? [] as np (np.session_id)}
+        <dt>Playing now</dt><dd><span class="chip ok">on {np.device_name ?? "another device"}</span></dd>
+      {/each}
     </dl>
+
+    <Achievements {info} />
 
     <section>
       <h3>Cloud saves</h3>

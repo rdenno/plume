@@ -1,11 +1,13 @@
 //! HTTP routing.
 
+mod achievements;
 mod dashboard;
 mod devices;
 mod discover;
 mod games;
 mod launch;
 mod metadata;
+mod playtime;
 mod saves;
 mod wishlist;
 
@@ -50,6 +52,20 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/saves", get(saves::history).put(saves::upload))
         .route("/games/{id}/saves/latest", get(saves::latest))
         .route("/games/{id}/saves/{rev}", get(saves::download))
+        .route("/games/{id}/playtime", get(playtime::get))
+        .route("/games/{id}/playtime/sessions", post(playtime::sessions))
+        .route(
+            "/games/{id}/playtime/now",
+            put(playtime::put_now).delete(playtime::delete_now),
+        )
+        .route(
+            "/games/{id}/achievements",
+            get(achievements::get).post(achievements::sync),
+        )
+        .route(
+            "/games/{id}/achievements/{key}/icon",
+            get(achievements::icon),
+        )
         .route("/discover", get(discover::home))
         .route("/discover/browse", get(discover::browse))
         .route("/discover/categories", get(discover::categories))

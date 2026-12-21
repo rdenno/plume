@@ -39,6 +39,9 @@ pub(crate) struct State {
     /// back in `save_paths`).
     #[serde(default)]
     pub detected: BTreeMap<String, Vec<DetectedSavePaths>>,
+    /// Finished play sessions not uploaded yet, per game id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_sessions: BTreeMap<String, Vec<plume_core::playtime::PlaySession>>,
 }
 
 /// `State` plus its file location.

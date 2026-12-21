@@ -37,6 +37,12 @@ pub struct Config {
     /// Opt in to remote management: other devices signed in to the same server may queue
     /// installs and uninstalls that this device executes. Off by default.
     pub remote_manage: bool,
+    /// Answer the GOG Galaxy SDK of GOG builds locally (on `127.0.0.1:9977`) to capture
+    /// achievements. Needs achievement definitions on the server and downloads GOG's
+    /// "GalaxyPeer" library from GOG's public CDN (no account).
+    pub galaxy_stand_in: bool,
+    /// Where the GalaxyPeer component manifest is downloaded from.
+    pub galaxy_peer_url: String,
     /// Overrides the user's home directory when expanding save path templates.
     /// Intended for tests and sandboxes.
     #[doc(hidden)]
@@ -60,6 +66,8 @@ impl Default for Config {
             ludusavi_manifest: None,
             download_concurrency: 4,
             remote_manage: false,
+            galaxy_stand_in: true,
+            galaxy_peer_url: crate::galaxy::peer::COMPONENT_BASE.into(),
             home_override: None,
         }
     }
@@ -191,11 +199,19 @@ impl Config {
                     _ => return Err(Error::Config(format!("'{value}' is not true or false"))),
                 };
             }
+            "galaxy_stand_in" => {
+                self.galaxy_stand_in = match value.trim().to_ascii_lowercase().as_str() {
+                    "true" | "1" | "yes" | "on" => true,
+                    "false" | "0" | "no" | "off" => false,
+                    _ => return Err(Error::Config(format!("'{value}' is not true or false"))),
+                }
+            }
             _ => {
                 return Err(Error::Config(format!(
                     "unknown config key '{key}' (valid: server_url, token, device_name, \
                      library_dir, prefixes_dir, data_dir, umu_run, default_proton, \
-                     ludusavi_manifest, download_concurrency, remote_manage)"
+                     ludusavi_manifest, download_concurrency, remote_manage, \
+                     galaxy_stand_in)"
                 )))
             }
         }
@@ -240,6 +256,9 @@ mod tests {
         let mut c = Config::default();
         c.set_key("download_concurrency", "8").unwrap();
         assert_eq!(c.download_concurrency, 8);
+        c.set_key("galaxy_stand_in", "off").unwrap();
+        assert!(!c.galaxy_stand_in);
+        assert!(c.set_key("galaxy_stand_in", "maybe").is_err());
         assert!(c.set_key("download_concurrency", "0").is_err());
         assert!(c.set_key("bogus", "x").is_err());
         c.set_key("token", "none").unwrap();

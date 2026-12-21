@@ -105,8 +105,31 @@ function mkInfo(s: Seed): GameInfo {
     save_paths: { source: s.src ?? "none", windows: s.src && s.src !== "none" ? ["<winAppData>/LanternWorks/" + s.title] : [], linux: [], macos: [] },
     latest_save: s.installed ? { game_id: s.id, revision_id: "9f3c2a71beef", parent_rev: null, device_id: "d1", device_name: "Living room PC", created_at: now - 7200, size_bytes: 40000, content_size: 52000, file_count: 4 } : null,
     updated_at: now,
+    playtime: s.installed ? { total_secs: s.installed * 3600 + 1260, last_two_weeks_secs: s.id === "nebula-drifter" ? 4 * 3600 + 900 : 0, last_played_at: s.played ? now - s.played : null, sessions: s.installed * 2, now_playing: s.id === "tidal-run" ? [{ session_id: "np1", device_id: "d1", device_name: "Living room PC", platform: "windows", started_at: now - 1800, secs: 1800, heartbeat_at: now - 30 }] : [] } : undefined,
+    achievements: achSummary(s.id),
   };
 }
+function achSummary(id: string): GameInfo["achievements"] {
+  if (id === "nebula-drifter") return { sdk: "galaxy", total: mockAchievements.length, unlocked: 5, schema_origin: "override", last_unlocked_at: now - 3700 };
+  if (id === "ember-keep") return { sdk: "goldberg", total: 0, unlocked: 0, schema_origin: null, last_unlocked_at: null };
+  if (id === "mossglade") return { sdk: "steam", total: 0, unlocked: 0, schema_origin: null, last_unlocked_at: null };
+  return { sdk: "none", total: 0, unlocked: 0, schema_origin: null, last_unlocked_at: null };
+}
+const mockAchievements = [
+  ["FIRST_JUMP", "First Jump", "Complete your first warp jump.", 92.4],
+  ["SALVAGER", "Salvager", "Strip 25 derelicts for parts.", 61.0],
+  ["TUNED", "Fine Tuned", "Upgrade an engine to level 5.", 44.7],
+  ["DIPLOMAT", "Diplomat", "Settle a dispute without firing a shot.", 28.3],
+  ["CARTOGRAPHER", "Cartographer", "Chart every sector of the Rim.", 12.9],
+  ["IRONMAN", "Iron Hull", "Finish a run without repairs.", 4.1],
+  ["FRONTIER", "Home on the Frontier", "See the true ending.", 2.2],
+  ["SECRET_DOG", "Good Boy", "Find the station dog.", 7.5],
+].map(([key, name, description, pct], i) => ({ key: key as string, name: name as string, description: description as string, hidden: i === 7, icon: `icons/${key}.png`, icon_locked: null, global_percent: pct as number }));
+const achIcon = (key: string, locked: boolean) => {
+  const n = [...key].reduce((x, c) => x + c.charCodeAt(0), 0);
+  const hue = (n * 47) % 360;
+  return svg(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="10" fill="hsl(${hue} 60% ${locked ? 18 : 32}%)"/><circle cx="32" cy="28" r="14" fill="hsl(${hue} 80% ${locked ? 40 : 65}%)"/><rect x="22" y="44" width="20" height="6" rx="3" fill="hsl(${hue} 80% ${locked ? 40 : 70}%)"/></svg>`);
+};
 const games: GameView[] = seeds.map((s) => ({
   info: mkInfo(s),
   install: s.installed ? { game_id: s.id, title: s.title, install_dir: `/home/deck/Games/${s.id}`, version: "1.4.2", manifest_hash: "ab", installed_at: now - 86400 * 20, size_bytes: 3e9, last_synced_rev: "9f3c2a71beef", last_synced_at: now - 7200, pending_upload: !!s.pending, last_played_at: s.played ? now - s.played : null, playtime_secs: s.installed * 3600 } : null,
@@ -114,7 +137,7 @@ const games: GameView[] = seeds.map((s) => ({
   pending_upload: !!s.pending,
 }));
 
-const config: Config = { server_url: "http://192.168.1.10:7878", token: "t", device_id: "6f1c0a52-aaaa-bbbb-cccc-111122223333", device_name: "Steam Deck", library_dir: "/home/deck/Games", prefixes_dir: "/home/deck/Games/prefixes", data_dir: "/home/deck/.local/share/plume", umu_run: "umu-run", default_proton: null, ludusavi_manifest: null, download_concurrency: 4, remote_manage: true };
+const config: Config = { server_url: "http://192.168.1.10:7878", token: "t", device_id: "6f1c0a52-aaaa-bbbb-cccc-111122223333", device_name: "Steam Deck", library_dir: "/home/deck/Games", prefixes_dir: "/home/deck/Games/prefixes", data_dir: "/home/deck/.local/share/plume", umu_run: "umu-run", default_proton: null, ludusavi_manifest: null, download_concurrency: 4, remote_manage: true, galaxy_stand_in: true };
 
 // ---- devices -------------------------------------------------------------------------------
 const onDevice = (...ids: string[]) => ids.map((id) => ({ game_id: id, manifest_hash: id === "ember-keep" ? "old" : "ab", size_bytes: 3e9 }));
@@ -243,6 +266,16 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
       if (!info.art?.[k as "cover"]) return null;
       return k === "cover" ? coverArt(info.id, info.title) : k === "hero" ? heroArt(info.id) : k === "logo" ? logoArt(info.id, info.title) : headerArt(info.id);
     }
+    case "playtime": {
+      const p = g?.info.playtime;
+      return { ...(p ?? { total_secs: 0, last_two_weeks_secs: 0, last_played_at: null, sessions: 0, now_playing: [] }), by_device: p ? [{ device_id: "d0", device_name: "Steam Deck", total_secs: Math.round(p.total_secs * 0.6), last_played_at: p.last_played_at }, { device_id: "d1", device_name: "Living room PC", total_secs: Math.round(p.total_secs * 0.4), last_played_at: now - 86400 * 4 }] : [], by_platform: p ? { proton: p.total_secs } : {}, recent: [] };
+    }
+    case "achievements": {
+      const sum = g?.info.achievements;
+      if (!sum || sum.sdk !== "galaxy") return { sdk: sum?.sdk ?? "none", schema: null, state: { unlocks: [], stats: [] } };
+      return { sdk: "galaxy", schema: { origin: "override", achievements: mockAchievements, stats: [] }, state: { unlocks: mockAchievements.slice(0, 5).map((m, i) => ({ key: m.key, unlocked_at: now - 3700 - i * 86400 * 3 })), stats: [] } };
+    }
+    case "achievement_icon": return achIcon(a.key as string, !!a.locked);
     case "save_history": return g?.install ? [{ game_id: g.info.id, revision_id: "9f3c2a71beef", parent_rev: null, device_id: "d1", device_name: "Living room PC", created_at: now - 7200, size_bytes: 40000, content_size: 52000, file_count: 4 }] : [];
     case "save_paths": return { game_id: a.id, source: g?.info.save_paths?.source ?? "none", platform: "windows", templates: g?.info.save_paths?.windows ?? [], roots: [] };
     case "devices": return structuredClone(devices);
@@ -337,6 +370,7 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
         if (choice === "abort") return { game_id: a.id, pre_sync: { outcome: "cancelled" }, command: [], exit_code: null, played_secs: 0, post_sync: null };
       }
       emit("sync-status", { game_id: a.id, message: "Running" });
+      if (g?.info.achievements?.total) setTimeout(() => emit("achievement-unlocked", { game_id: a.id, key: "IRONMAN", name: "Iron Hull", description: "Finish a run without repairs.", unlocked_at: now, unlocked: 6, total: 8 }), 700);
       await sleep(q.has("running") ? 600000 : 1200);
       return { game_id: a.id, pre_sync: { outcome: "pulled", revision: "x" }, command: [], exit_code: 0, played_secs: 2520, post_sync: { outcome: "pushed", revision: "y" } };
     }

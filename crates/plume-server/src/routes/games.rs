@@ -143,7 +143,7 @@ pub fn validate_template(t: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn serve_file(abs: std::path::PathBuf, req: Request) -> AppResult<Response> {
+pub(crate) async fn serve_file(abs: std::path::PathBuf, req: Request) -> AppResult<Response> {
     let resp = ServeFile::new(abs)
         .oneshot(req)
         .await

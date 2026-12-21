@@ -78,6 +78,12 @@ pub struct GameInfo {
     /// ready to install. Only `ready` games can be installed.
     #[serde(default)]
     pub source: GameSource,
+    /// Play time across all devices (from the server's session log).
+    #[serde(default)]
+    pub playtime: crate::playtime::PlaytimeSummary,
+    /// Achievement SDK found in the build and unlock counts.
+    #[serde(default)]
+    pub achievements: crate::achievements::AchievementSummary,
     /// Unix seconds of last (re)scan that changed this game.
     pub updated_at: i64,
 }
@@ -439,6 +445,10 @@ pub mod events {
     pub const LIBRARY_GAME_REMOVED: &str = "library.game_removed";
     pub const SAVE_UPLOADED: &str = "save.uploaded";
     pub const METADATA_UPDATED: &str = "metadata.updated";
+    /// A play session was uploaded (`game_id`, `device_name`, `secs`, `total_secs`).
+    pub const PLAYTIME_SESSION: &str = "playtime.session";
+    /// Achievements were unlocked for the first time (`game_id`, `keys`, `names`).
+    pub const ACHIEVEMENT_UNLOCKED: &str = "achievement.unlocked";
     pub const ALL: &[&str] = &[
         WISHLIST_ADDED,
         WISHLIST_REMOVED,
@@ -448,6 +458,8 @@ pub mod events {
         LIBRARY_GAME_REMOVED,
         SAVE_UPLOADED,
         METADATA_UPDATED,
+        PLAYTIME_SESSION,
+        ACHIEVEMENT_UNLOCKED,
     ];
 }
 

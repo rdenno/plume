@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use dialoguer::{Confirm, Select};
 use indicatif::{ProgressBar, ProgressStyle};
 use plume_client::fmt::{format_timestamp, human_bytes, human_duration, item_marks, relative_time};
+use plume_client::plume_core::achievements::{AchievementSdk, AchievementSummary, SchemaOrigin};
 use plume_client::{
     default_launcher, BrowseQuery, CommandAction, CommandStatus, Config, ConflictChoice,
     ConflictInfo, Device, DeviceCommand, DiscoverItem, Error, FixedUi, GameInfo, GameView,
@@ -78,6 +79,15 @@ enum Cmd {
     Sync { id: String },
     /// Show the cloud save history of a game.
     Saves { id: String },
+    /// Play time across devices: one game in detail, or every game you played.
+    Playtime { id: Option<String> },
+    /// Achievements of a game: definitions, unlocks and where they come from.
+    Achievements {
+        id: String,
+        /// Also list hidden achievements that are still locked.
+        #[arg(long)]
+        all: bool,
+    },
     /// Show where a game's saves are (source, templates, resolved folders on this device).
     #[command(name = "saves-paths", alias = "paths")]
     SavesPaths { id: String },
@@ -294,6 +304,8 @@ async fn run(cli: Cli) -> Result<(), Error> {
         Cmd::Devices { action } => devices(&plume, action.unwrap_or(DevicesCmd::List)).await,
         Cmd::Games => games(&plume).await,
         Cmd::Info { id } => info(&plume, &id).await,
+        Cmd::Playtime { id } => playtime_cmd(&plume, id.as_deref()).await,
+        Cmd::Achievements { id, all } => achievements_cmd(&plume, &id, all).await,
         Cmd::Install { id } => {
             let bar = Arc::new(CliProgress::new("Installing"));
             let r = plume.install(&id, bar.clone()).await;
@@ -356,6 +368,12 @@ async fn run(cli: Cli) -> Result<(), Error> {
             );
             if let Some(post) = &report.post_sync {
                 println!("Save upload: {}", describe_outcome(post));
+            }
+            if !report.achievements_unlocked.is_empty() {
+                println!(
+                    "Achievements unlocked: {}",
+                    report.achievements_unlocked.join(", ")
+                );
             }
             Ok(())
         }
@@ -566,6 +584,26 @@ async fn info(plume: &Plume, id: &str) -> Result<(), Error> {
         ),
         None => println!("  cloud save: none"),
     }
+    let pt = &i.playtime;
+    if pt.sessions > 0 || !pt.now_playing.is_empty() {
+        println!(
+            "  playtime:   {} total, {} in the last two weeks{}",
+            human_duration(pt.total_secs),
+            human_duration(pt.last_two_weeks_secs),
+            pt.last_played_at
+                .map(|t| format!(", last played {}", relative_time(now(), t)))
+                .unwrap_or_default()
+        );
+        for np in &pt.now_playing {
+            println!(
+                "  playing:    now on {}",
+                np.device_name.as_deref().unwrap_or(&np.device_id)
+            );
+        }
+    } else {
+        println!("  playtime:   never played");
+    }
+    println!("  achievements: {}", describe_achievements(&i.achievements));
     match &g.install {
         Some(r) => {
             println!(
@@ -573,9 +611,179 @@ async fn info(plume: &Plume, id: &str) -> Result<(), Error> {
                 r.install_dir.display(),
                 game_state(&g)
             );
-            println!("  playtime:   {}", human_duration(r.playtime_secs));
         }
         None => println!("  installed:  no"),
+    }
+    Ok(())
+}
+
+fn sdk_name(sdk: AchievementSdk) -> &'static str {
+    match sdk {
+        AchievementSdk::None => "none",
+        AchievementSdk::Goldberg => "Steam API emulator (steam_settings)",
+        AchievementSdk::Galaxy => "GOG Galaxy SDK",
+        AchievementSdk::Steam => "Steamworks (not capturable without a Steam API emulator)",
+        AchievementSdk::Epic => "Epic Online Services (not capturable)",
+    }
+}
+
+fn describe_achievements(a: &AchievementSummary) -> String {
+    match (a.sdk, a.total) {
+        (AchievementSdk::None, 0) => "none".into(),
+        (sdk, 0) if sdk.capturable() => format!(
+            "{} - no definitions yet (see docs/ACHIEVEMENTS.md)",
+            sdk_name(sdk)
+        ),
+        (sdk, 0) => sdk_name(sdk).to_string(),
+        (sdk, total) => format!(
+            "{}/{} unlocked ({}{})",
+            a.unlocked,
+            total,
+            sdk_name(sdk),
+            a.schema_origin
+                .filter(|o| *o == SchemaOrigin::Steam)
+                .map(|_| ", names guessed from Steam")
+                .unwrap_or_default()
+        ),
+    }
+}
+
+async fn playtime_cmd(plume: &Plume, id: Option<&str>) -> Result<(), Error> {
+    let Some(id) = id else {
+        let mut games: Vec<GameView> = plume
+            .list_games()
+            .await?
+            .into_iter()
+            .filter(|g| g.info.playtime.sessions > 0)
+            .collect();
+        games.sort_by_key(|g| std::cmp::Reverse(g.info.playtime.total_secs));
+        if games.is_empty() {
+            println!("No play time recorded yet.");
+        }
+        for g in games {
+            let pt = &g.info.playtime;
+            println!(
+                "{:<40} {:>10} total  {:>10} two weeks  {}",
+                g.info.title,
+                human_duration(pt.total_secs),
+                human_duration(pt.last_two_weeks_secs),
+                pt.last_played_at
+                    .map(|t| relative_time(now(), t))
+                    .unwrap_or_default()
+            );
+        }
+        return Ok(());
+    };
+    let p = plume.playtime(id).await?;
+    let s = &p.summary;
+    println!(
+        "{}: {} total, {} in the last two weeks, {} session(s)",
+        id,
+        human_duration(s.total_secs),
+        human_duration(s.last_two_weeks_secs),
+        s.sessions
+    );
+    for np in &s.now_playing {
+        println!(
+            "Playing now on {} ({} so far)",
+            np.device_name.as_deref().unwrap_or(&np.device_id),
+            human_duration(np.secs)
+        );
+    }
+    if !p.by_device.is_empty() {
+        println!("By device:");
+        for d in &p.by_device {
+            println!(
+                "  {:<30} {:>10}  {}",
+                d.device_name.as_deref().unwrap_or(&d.device_id),
+                human_duration(d.total_secs),
+                d.last_played_at
+                    .map(|t| format!("last {}", relative_time(now(), t)))
+                    .unwrap_or_default()
+            );
+        }
+    }
+    if !p.by_platform.is_empty() {
+        let parts: Vec<String> = p
+            .by_platform
+            .iter()
+            .map(|(k, v)| format!("{k} {}", human_duration(*v)))
+            .collect();
+        println!("By platform: {}", parts.join(", "));
+    }
+    if !p.recent.is_empty() {
+        println!("Recent sessions:");
+        for r in p.recent.iter().take(10) {
+            println!(
+                "  {}  {:>10}  {}",
+                format_timestamp(r.started_at),
+                human_duration(r.secs),
+                r.device_name.as_deref().unwrap_or(&r.device_id)
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn achievements_cmd(plume: &Plume, id: &str, all: bool) -> Result<(), Error> {
+    let g = plume.achievements(id).await?;
+    let Some(schema) = g.schema.as_ref().filter(|s| !s.achievements.is_empty()) else {
+        println!("{id}: {}", sdk_name(g.sdk));
+        if g.sdk.capturable() {
+            println!(
+                "No achievement definitions yet. For GOG builds, put them in \
+                 .plume/achievements.json in the game's library folder (docs/ACHIEVEMENTS.md)."
+            );
+        }
+        if !g.state.unlocks.is_empty() {
+            println!("{} unlock(s) recorded.", g.state.unlocks.len());
+        }
+        return Ok(());
+    };
+    let unlocked = schema
+        .achievements
+        .iter()
+        .filter(|a| g.state.is_unlocked(&a.key))
+        .count();
+    println!(
+        "{id}: {unlocked}/{} unlocked - {} (definitions: {})",
+        schema.achievements.len(),
+        sdk_name(g.sdk),
+        schema.origin.as_str()
+    );
+    let mut hidden = 0;
+    for a in &schema.achievements {
+        let u = g.state.unlock(&a.key);
+        if a.hidden && u.is_none() && !all {
+            hidden += 1;
+            continue;
+        }
+        let mark = if u.is_some() { "[x]" } else { "[ ]" };
+        let when = u
+            .map(|u| {
+                if u.unlocked_at > 0 {
+                    format!("  {}", format_timestamp(u.unlocked_at))
+                } else {
+                    "  (time unknown)".into()
+                }
+            })
+            .unwrap_or_default();
+        let rarity = a
+            .global_percent
+            .map(|p| format!("  {p:.1}% of Steam players"))
+            .unwrap_or_default();
+        println!("{mark} {}{when}{rarity}", a.name);
+        if !a.description.is_empty() {
+            println!("      {}", a.description);
+        }
+    }
+    if hidden > 0 {
+        println!("... and {hidden} hidden achievement(s) (--all to show)");
+    }
+    for s in &schema.stats {
+        if let Some(v) = g.state.stat(&s.key) {
+            println!("stat {} = {v}", s.key);
+        }
     }
     Ok(())
 }
@@ -1490,5 +1698,16 @@ impl SyncUi for CliUi {
 
     fn on_status(&self, _game_id: &str, message: &str) {
         eprintln!("{message}");
+    }
+
+    fn on_achievement(&self, n: &plume_client::AchievementNotice) {
+        if n.total > 0 {
+            eprintln!(
+                "Achievement unlocked: {} ({}/{})",
+                n.name, n.unlocked, n.total
+            );
+        } else {
+            eprintln!("Achievement unlocked: {}", n.name);
+        }
     }
 }

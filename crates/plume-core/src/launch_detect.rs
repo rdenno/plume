@@ -5,7 +5,8 @@
 //! constants below document each contribution. The function is deterministic: candidates
 //! are sorted by score (descending), then platform, then path.
 //!
-//! Disk access is limited to: `goggame-*.info` (JSON), `steam_appid.txt`, and the first
+//! Disk access is limited to: `goggame-*.info` (JSON), `steam_appid.txt` (also inside a
+//! Goldberg-style `steam_settings/`), and the first
 //! 4 bytes of at most [`MAX_MAGIC_READS`] candidate files (PE `MZ` / ELF `\x7fELF`).
 //! Missing or unreadable files never cause a failure.
 
@@ -121,6 +122,8 @@ pub struct DetectedLaunch {
     pub candidates: Vec<LaunchCandidate>,
     pub gog_id: Option<u64>,
     pub steam_appid: Option<u64>,
+    /// Achievement SDKs in the build ([`crate::achievements::detect_sdk`]).
+    pub achievements: crate::achievements::SdkDetection,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -158,10 +161,28 @@ pub fn detect_launch(input: &DetectInput) -> DetectedLaunch {
     let mut out = DetectedLaunch::default();
     let mut cands: Vec<Cand> = Vec::new();
 
-    // steam_appid.txt
-    if by_lower.contains_key("steam_appid.txt") {
-        if let Ok(s) = std::fs::read_to_string(input.root.join("steam_appid.txt")) {
+    out.achievements = crate::achievements::detect_sdk(input.files.iter().map(|f| f.path.as_str()));
+
+    // steam_appid.txt at the root, then next to / inside a Goldberg-style `steam_settings/`.
+    let mut appid_files = vec!["steam_appid.txt".to_string()];
+    for dir in &out.achievements.goldberg_dirs {
+        let pre = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        appid_files.push(format!("{pre}steam_settings/steam_appid.txt"));
+        appid_files.push(format!("{pre}steam_appid.txt"));
+    }
+    for rel in appid_files {
+        let Some(entry) = by_lower.get(&rel.to_lowercase()) else {
+            continue;
+        };
+        if let Ok(s) = std::fs::read_to_string(input.root.join(&entry.path)) {
             out.steam_appid = s.trim().trim_start_matches('\u{feff}').parse::<u64>().ok();
+            if out.steam_appid.is_some() {
+                break;
+            }
         }
     }
 
@@ -851,6 +872,28 @@ mod tests {
         let out = run(r, "Celeste", "celeste", &[]);
         assert_eq!(out.steam_appid, Some(504230));
         assert_eq!(out.gog_id, None);
+    }
+
+    #[test]
+    fn goldberg_appid_and_sdk() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        write(r, "Game.exe", &pe(100), false);
+        write(r, "bin/steam_api64.dll", b"x", false);
+        write(
+            r,
+            "bin/steam_settings/steam_appid.txt",
+            b"\xef\xbb\xbf440\n",
+            false,
+        );
+        write(r, "bin/steam_settings/achievements.json", b"[]", false);
+        let out = run(r, "Game", "game", &[]);
+        assert_eq!(out.steam_appid, Some(440));
+        assert_eq!(
+            out.achievements.sdk,
+            crate::achievements::AchievementSdk::Goldberg
+        );
+        assert_eq!(out.achievements.goldberg_dirs, vec!["bin".to_string()]);
     }
 
     #[test]

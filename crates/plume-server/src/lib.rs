@@ -3,6 +3,7 @@
 //! Embed it with [`build_app`] (returns an `axum::Router` plus [`AppState`]) or run it with
 //! [`serve`].
 
+pub mod achievements;
 pub mod auth;
 pub mod config;
 pub mod db;
@@ -13,6 +14,7 @@ pub mod gameinfo;
 pub mod launch;
 pub mod ludusavi;
 pub mod metadata;
+pub mod playtime;
 pub mod routes;
 pub mod savepaths;
 pub mod scan;
@@ -45,6 +47,7 @@ struct Inner {
     enrich_queue: enrich::Queue,
     discover: Option<Arc<discover::Discover>>,
     unpack: unpack::Shared,
+    rarity_wake: tokio::sync::Notify,
 }
 
 /// Shared, cheaply clonable server state.
@@ -82,6 +85,9 @@ impl AppState {
     }
     pub(crate) fn unpack(&self) -> &unpack::Shared {
         &self.inner.unpack
+    }
+    pub(crate) fn rarity_wake(&self) -> &tokio::sync::Notify {
+        &self.inner.rarity_wake
     }
     pub(crate) fn scan_lock(&self) -> &Mutex<()> {
         &self.inner.scan_lock
@@ -155,6 +161,7 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
             enrich_queue: enrich::Queue::default(),
             discover,
             unpack: unpack::Shared::default(),
+            rarity_wake: tokio::sync::Notify::new(),
             config,
             db: pool,
             scan_lock: Mutex::new(()),
@@ -165,6 +172,7 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
     // Background work: never delays startup or scans.
     state.spawn_enrichment();
     state.spawn_unpack_worker();
+    state.spawn_rarity_worker();
     tokio::spawn(state.clone().ludusavi_task());
     state.scan().await.context("initial library scan")?;
     let router = routes::router(state.clone());
