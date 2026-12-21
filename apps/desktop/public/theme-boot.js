@@ -8,4 +8,6 @@
     /* storage unavailable: keep the default */
   }
   document.documentElement.dataset.theme = theme;
+  // Touch layout (themes/mobile.css). Set before first paint; the app confirms it at start.
+  if (/Android/.test(navigator.userAgent)) document.documentElement.dataset.mobile = "";
 })();

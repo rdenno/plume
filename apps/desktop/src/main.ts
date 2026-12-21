@@ -6,6 +6,8 @@ import "./themes/graphite/desktop.css";
 import "./themes/graphite/discover.css";
 import "./themes/graphite/overlays.css";
 import "./themes/graphite/bigpicture.css";
+// Last, so its rules win over both themes on phones and tablets.
+import "./themes/mobile.css";
 import App from "./App.svelte";
 
 // Browser preview harness (dev server only; tree-shaken from production builds).

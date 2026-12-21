@@ -71,6 +71,7 @@ pub fn run() {
             commands::resolve_sync_prompt,
             commands::platform_info,
             commands::android_status,
+            commands::save_reach,
             commands::android_request_storage,
             commands::android_request_install_permission,
         ])

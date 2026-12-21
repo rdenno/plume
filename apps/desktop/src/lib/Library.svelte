@@ -108,7 +108,7 @@
             <div class="g-capsule" data-recent={g.info.id}>
               <button class="open" onclick={() => (store.selectedId = g.info.id)}>
                 <RImg src={store.artUrl(g.info.id, wide(g.info))} alt="" eager />
-                <span class="cap"><b>{g.info.title}</b><small>{ago(g.install!.last_played_at)} · {duration(g.install!.playtime_secs)} played</small></span>
+                <span class="cap"><b>{g.info.title}</b><small>{ago(g.install!.last_played_at)}{#if !store.android || g.install!.playtime_secs}{` · ${duration(g.install!.playtime_secs)} played`}{/if}</small></span>
               </button>
               <button class="btn primary play" aria-label="Play {g.info.title}" disabled={!!store.activity[g.info.id] || !isReady(g)} onclick={() => store.play(g.info.id)}>Play</button>
             </div>

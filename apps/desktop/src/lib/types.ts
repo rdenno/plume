@@ -372,6 +372,9 @@ export interface PlayReport {
   handoff?: string;
 }
 
+/** Whether this device can read a game's saves. */
+export type SaveReach = "reachable" | "sandboxed" | "none";
+
 export interface AndroidStatus {
   storage_access: boolean;
   can_install_packages: boolean;

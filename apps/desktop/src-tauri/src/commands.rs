@@ -8,8 +8,8 @@ use plume_client::{
     default_launcher, BrowsePage, BrowseQuery, CommandAction, Config, Device, DeviceCommand,
     DiscoverCategory, DiscoverDetail, DiscoverHome, GameInfo, GameView, InstallProgress,
     LaunchCandidate, LaunchPin, MetadataCandidate, MetadataMatchRequest, PlayOptions, PlayReport,
-    Plume, ProgressSink, SavePathReport, SteamLauncher, SteamShortcutResult, SteamStatus,
-    SyncOutcome,
+    Plume, ProgressSink, SavePathReport, SaveReach, SteamLauncher, SteamShortcutResult,
+    SteamStatus, SyncOutcome,
 };
 use plume_core::api::{NewWishlistItem, SaveRevision, ScanReport, ServerInfo, WishlistItem};
 use plume_core::sync::ConflictChoice;
@@ -658,6 +658,12 @@ pub async fn android_status(
     state: State<'_, AppState>,
 ) -> CmdResult<android::AndroidStatus> {
     android::status(&app, &state.plume()?).await
+}
+
+/// Android: whether the launcher can read a game's saves.
+#[tauri::command]
+pub async fn save_reach(state: State<'_, AppState>, id: String) -> CmdResult<SaveReach> {
+    state.plume()?.save_reach(&id).await.map_err(err)
 }
 
 #[tauri::command]

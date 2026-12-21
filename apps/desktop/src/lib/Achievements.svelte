@@ -3,6 +3,7 @@
   import { api } from "./api";
   import type { AchievementDef, GameAchievements, GameInfo } from "./types";
   import { when } from "./format";
+  import { store } from "./store.svelte";
 
   let { info }: { info: GameInfo } = $props();
   const summary = $derived(info.achievements);
@@ -95,12 +96,12 @@
     {:else if data && (data.sdk === "galaxy" || data.sdk === "goldberg")}
       <p class="muted">
         {sdkText[data.sdk]} found, but Plume has no achievement definitions for this game yet.
-        {#if data.sdk === "galaxy"}Add them as <span class="mono">.plume/achievements.json</span> in the game's library folder on the server.{/if}
+        {#if data.sdk === "galaxy" && !store.android}Add them as <span class="mono">.plume/achievements.json</span> in the game's library folder on the server.{/if}
       </p>
     {:else if data}
       <p class="muted">
         {sdkText[data.sdk] ?? "This build"} reports achievements to its store only, so Plume can't track them.
-        {#if data.sdk === "steam"}A Steam API emulator you set up yourself (with <span class="mono">steam_settings/</span>) is picked up automatically.{/if}
+        {#if data.sdk === "steam" && !store.android}A Steam API emulator you set up yourself (with <span class="mono">steam_settings/</span>) is picked up automatically.{/if}
       </p>
     {/if}
   </section>

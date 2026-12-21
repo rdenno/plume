@@ -15,6 +15,7 @@
   import MetadataMatch from "./lib/MetadataMatch.svelte";
   import Toasts from "./lib/Toasts.svelte";
   import Ambient from "./lib/Ambient.svelte";
+  import AndroidBack from "./lib/AndroidBack.svelte";
   import { theme } from "./lib/theme.svelte";
 
   onMount(() => {
@@ -53,6 +54,7 @@
 {#if store.conflict}<ConflictDialog />{/if}
 {#if store.offline}<OfflineDialog />{/if}
 <Toasts />
+{#if store.android && store.ready}<AndroidBack />{/if}
 
 <style>
   .shell { display: grid; grid-template-columns: 208px 1fr; height: 100%; }

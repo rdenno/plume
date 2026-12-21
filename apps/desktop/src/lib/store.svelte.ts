@@ -2,6 +2,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errMsg } from "./api";
 import { configure, start as startNav } from "./nav";
+import { enableBack } from "./back";
+import { prefs } from "./prefs.svelte";
 import type {
   Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, LaunchArgs,
   LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem, AchievementNotice,
@@ -43,6 +45,11 @@ class Store {
   private artPending = new Set<string>();
   private static ART_LIMIT = 320;
 
+  /** The start screen; on Android it follows the "primary behavior" setting. */
+  get home(): View {
+    return this.android && prefs.primary === "manage" ? "devices" : "library";
+  }
+
   /** Controller-friendly chrome (Big Picture or `--play` launch screen). */
   get consoleUi(): boolean {
     return this.bp || !!this.launch?.play;
@@ -52,6 +59,7 @@ class Store {
   }
 
   async setBigPicture(on: boolean) {
+    if (on && this.android) return; // a TV layout, not a phone one
     this.bp = on;
     try { localStorage.setItem("plume.bigpicture", on ? "1" : "0"); } catch { /* ignore */ }
     configure({ consoleMode: on || !!this.playId });
@@ -85,6 +93,15 @@ class Store {
   }
 
   async init() {
+    try {
+      this.android = (await api.platformInfo()).android;
+    } catch {
+      // browser preview
+    }
+    if (this.android) {
+      document.documentElement.dataset.mobile = "";
+      enableBack();
+    }
     let launch: LaunchArgs;
     try {
       launch = await api.getLaunchArgs();
@@ -92,7 +109,7 @@ class Store {
       launch = { big_picture: false, forced: false, play: null };
     }
     const pref = (() => { try { return localStorage.getItem("plume.bigpicture"); } catch { return null; } })();
-    const wantBp = !launch.play && (launch.forced || (pref !== null ? pref === "1" : launch.big_picture));
+    const wantBp = !this.android && !launch.play && (launch.forced || (pref !== null ? pref === "1" : launch.big_picture));
     configure({
       consoleMode: wantBp || !!launch.play,
       onSelect: () => this.toggleBigPicture(),
@@ -122,11 +139,6 @@ class Store {
       else if (cur && cur.kind !== "installing") this.activity[game_id] = { kind: "syncing", message };
     });
     try {
-      this.android = (await api.platformInfo()).android;
-    } catch {
-      // browser preview
-    }
-    try {
       this.config = await api.getConfig();
     } catch (e) {
       this.fail(e);
@@ -140,6 +152,7 @@ class Store {
       this.view = "settings";
       if (this.bp) await this.setBigPicture(false);
     } else {
+      this.view = this.home;
       this.ready = true;
       await this.refresh();
     }

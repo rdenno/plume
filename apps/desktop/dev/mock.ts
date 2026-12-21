@@ -250,9 +250,34 @@ const candidatesFor = (g: GameView): LaunchCandidate[] => {
   return out.filter((c, i, a) => a.findIndex((o) => o.exe === c.exe && o.platform === c.platform) === i);
 };
 
+// ---- Android (an Android user agent, or `?android`) ------------------------------------------
+const android = q.has("android") || /Android/.test(navigator.userAgent);
+if (android) {
+  config.device_name = "Pixel 8a";
+  config.library_dir = "/storage/emulated/0/Download/Plume";
+  const self = devices.find((d) => d.id === config.device_id)!;
+  Object.assign(self, { name: config.device_name, platform: "android", accepts_commands: false, commands: [] });
+  devices = devices.filter((d) => d.id !== "phone");
+  const sep = (p: string) => p.replace("/home/deck/Games", config.library_dir);
+  // Play time is not measured for games handed to another app.
+  for (const g of games) if (g.install) Object.assign(g.install, { install_dir: sep(g.install.install_dir), playtime_secs: 0 });
+}
+const androidStatus = {
+  storage_access: true, can_install_packages: false, library_dir: config.library_dir,
+  apps: [
+    { id: "winlator-cmod", name: "Winlator (cmod)", installed: false, direct: false },
+    { id: "gamenative", name: "GameNative", installed: true, direct: true },
+    { id: "gamehub", name: "GameHub", installed: true, direct: false },
+  ],
+};
+
 async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
   const g = games.find((x) => x.info.id === a.id);
   switch (cmd) {
+    case "platform_info": return { android };
+    case "android_status": return androidStatus;
+    case "android_request_storage": case "android_request_install_permission": return null;
+    case "save_reach": return a.id === "nebula-drifter" ? "sandboxed" : "reachable";
     case "get_launch_args":
       return { big_picture: q.has("bp"), forced: q.has("bp"), play: q.get("play") };
     case "get_config": return q.has("setup") ? { ...config, server_url: "", token: null } : config;

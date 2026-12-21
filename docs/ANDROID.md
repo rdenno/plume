@@ -3,9 +3,10 @@
 The Android app is the desktop launcher built for Android (Tauri 2): the same library, Discover,
 wishlist and settings screens, plus an Android layer for running games on the device.
 
-**Status: early.** The APK builds in CI. The install and launch paths below have not been tested
-on a physical device or with any of the third-party apps; the way each app is started was read
-from its source code. Expect rough edges, and expect many Windows games not to run well at all.
+**Status: early.** The install and launch paths below have not been tested on a physical device
+or with any of the third-party apps; the way each app is started was read from its source code.
+The phone layout was checked in a desktop browser with sample data. Expect rough edges, and
+expect many Windows games not to run well at all.
 
 ## Install
 
@@ -25,6 +26,38 @@ Requirements: Android 7 or newer on a 64-bit ARM device.
 | Install unknown apps | Installing native Android games | Asked at the first APK install; Android also confirms each install |
 
 Managing your library needs neither.
+
+## Using it on a phone or tablet
+
+The app asks at first run what it is mainly for on this device, and you can change the answer
+under Settings → On this device:
+
+| Choice | Start screen | Main button on a game page |
+| --- | --- | --- |
+| Play on this device | Library | Install on this device |
+| Manage my other devices | Devices | Install on your other device |
+
+The other action is always there: every game page offers both this device and another one. With
+more than one other device, pick it from the list next to the button; Plume remembers the choice.
+A device is listed only when remote management is on there.
+
+**Back** closes whatever is on top (screenshot viewer, dialog, menu, game page, store page),
+then returns to the start screen, and leaves the app from there. Big Picture mode and Steam
+shortcuts are desktop features and are hidden on Android. Both themes have a phone layout;
+Graphite, the default, is the one it was designed for.
+
+### Letting other devices install onto this one
+
+Settings → Remote management, off by default. Requests run **only while Plume is open**: there is
+no background service, so a request stays queued until you open the app, and Android may
+interrupt a download when you switch away. The interrupted request is picked up again the next
+time; if it shows as failed, send it again. Also:
+
+- Grant file access here first; a request cannot ask for it and fails without it.
+- A native Android game is downloaded, but press **Play** here to install the app. Android needs
+  someone to confirm it.
+- A remote uninstall removes the downloaded files, not an installed Android app.
+- An update or uninstall is refused while saves that Plume syncs cannot be uploaded.
 
 ## What runs
 
@@ -64,6 +97,13 @@ saves.
 Good candidates are light, older or 2D games without DRM or anti-cheat. Compatibility depends
 on the compatibility app, its settings and your GPU (Adreno fares best); Plume changes none of
 that.
+
+## Play time and achievements
+
+Neither is recorded for games run on this device. They run in other apps, which Plume cannot
+watch: it notes when you last started a game, not for how long, and the
+[GOG Galaxy stand-in](CONTRACTS.md) and Goldberg capture are desktop-only. A game's page still
+shows the play time and achievements earned on your other devices.
 
 ## Cloud saves
 

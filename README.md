@@ -55,8 +55,9 @@ zips, GOG installers) on your server and install them on any device as easily as
 - **Controller / SteamOS mode.** A fullscreen Big Picture layout (auto-enabled on Steam Deck),
   and one-command "add to Steam" shortcuts that keep cloud saves working in Gaming Mode. See
   [docs/STEAMOS.md](docs/STEAMOS.md).
-- **Android app.** Installs games onto a phone or tablet: native APKs directly, Windows games
-  handed to an app such as GameNative or Winlator. Early and not yet tested on devices; see
+- **Android app.** Manages the games on your other devices, or installs them onto the phone or
+  tablet: native APKs directly, Windows games handed to an app such as GameNative or Winlator.
+  Early and not yet tested on devices; see
   [docs/ANDROID.md](docs/ANDROID.md) for what does and does not work.
 - **Wishlist and webhooks.** A small REST API plus HMAC-signed webhooks let tools such as
   Questarr hand finished downloads to Plume. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).

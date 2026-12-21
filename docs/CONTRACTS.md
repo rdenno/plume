@@ -651,8 +651,25 @@ Games run inside other apps, so Plume can read only their install folder. A game
 if **every** effective save template is inside `<base>`; otherwise it is not synced at all. A
 partial save set must never be uploaded.
 
-### 8.3 Desktop-app commands
+### 8.3 Play time and achievements
+A handed-off launch never goes through `Plume::play`: no play session, "now playing" heartbeat or
+achievement capture happens, and `achievements_unlocked` is empty. The app only records when the
+game was last started and hides the `galaxy_stand_in` setting.
+
+### 8.4 Desktop-app commands
 `platform_info` → `{android}`; `android_status` → `{storage_access, can_install_packages,
 library_dir, apps: [{id, name, installed, direct}]}`; `android_request_storage`;
-`android_request_install_permission`. On Android `play` also returns `handoff: string`, what was
-started in another app. Kotlin side: `gen/android/app/src/main/java/dev/plume/launcher/`.
+`android_request_install_permission`; `save_reach(id)` → `"reachable"|"sandboxed"|"none"`. On
+Android `play` also returns `handoff: string`, what was started in another app. Kotlin side:
+`gen/android/app/src/main/java/dev/plume/launcher/`.
+
+### 8.5 Remote commands on a sandboxed device
+On top of section 6: an update, like an uninstall, first uploads changed saves and fails if it
+cannot. A downloaded APK is not installed until someone presses Play there, and a remote
+uninstall leaves an installed app in place; the command message says both. Commands run only
+while the app is open.
+
+### 8.6 UI preferences
+Kept in the web view's `localStorage`, not in `config.json`: `plume.primary` (`play|manage`, the
+start screen and main install button on Android) and `plume.remoteDevice` (last install target).
+The Android layout is keyed on `html[data-mobile]`.

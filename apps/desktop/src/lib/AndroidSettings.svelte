@@ -65,6 +65,7 @@
     <label class="field"><span>Winlator container number</span>
       <input type="number" min="1" bind:value={draft.winlator_container} />
     </label>
+    <p class="note">Play time and achievements are not recorded for games run on this device: they run in other apps, which Plume cannot watch.</p>
   {:else}
     <p class="hint">Checking this device…</p>
   {/if}
@@ -76,4 +77,5 @@
   .row { display: flex; gap: 14px; align-items: center; justify-content: space-between; }
   .row .hint { display: block; }
   p { margin: 0; }
+  .note { font-size: 12px; color: var(--muted); }
 </style>

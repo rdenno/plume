@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use plume_client::{
-    Config, ConflictChoice, ConflictInfo, NullProgress, Plume, SaveReach, SyncOutcome, SyncUi,
+    CommandAction, CommandStatus, Config, ConflictChoice, ConflictInfo, NullProgress, Plume,
+    SaveReach, SyncOutcome, SyncUi,
 };
 
 struct NoPrompts;
@@ -110,4 +111,53 @@ async fn only_complete_save_sets_are_synced() {
     );
     assert!(!phone.has_unsynced_saves("outside").await.unwrap());
     assert!(phone.save_history("outside").await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_update_waits_for_saves_that_cannot_be_uploaded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let library = tmp.path().join("library");
+    write(
+        &library.join("game/plume.toml"),
+        "[launch.windows]\nexe = \"Game.exe\"\n[saves]\nwindows = [\"<base>/saves\"]\n",
+    );
+    write(&library.join("game/Game.exe"), "version 1");
+    let server_cfg = plume_server::Config::for_dirs(&library, tmp.path().join("server"));
+    let (app, state) = plume_server::build_app(server_cfg).await.unwrap();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let phone = device(tmp.path(), "phone", &url);
+    let pc = device(tmp.path(), "pc", &url);
+    phone.install("game", NullProgress::arc()).await.unwrap();
+    pc.install("game", NullProgress::arc()).await.unwrap();
+    let mut config = phone.config();
+    config.remote_manage = true;
+    phone.set_config(config).unwrap();
+    phone.device_sync(NullProgress::arc()).await.unwrap();
+
+    // Both played: the phone's saves conflict with the cloud.
+    write(
+        &tmp.path().join("pc/games/game/saves/slot.sav"),
+        "from the pc",
+    );
+    pc.sync_saves("game", Arc::new(NoPrompts)).await.unwrap();
+    let slot = tmp.path().join("phone/games/game/saves/slot.sav");
+    write(&slot, "from the phone");
+    write(&library.join("game/Game.exe"), "version 2, longer");
+    state.scan().await.unwrap();
+
+    pc.send_device_command("device-phone", CommandAction::Install, "game")
+        .await
+        .unwrap();
+    let report = phone.device_sync(NullProgress::arc()).await.unwrap();
+
+    let command = &report.executed[0];
+    assert_eq!(command.status, CommandStatus::Failed, "{command:?}");
+    let exe = tmp.path().join("phone/games/game/Game.exe");
+    assert_eq!(std::fs::read_to_string(exe).unwrap(), "version 1");
+    assert_eq!(std::fs::read_to_string(slot).unwrap(), "from the phone");
 }
