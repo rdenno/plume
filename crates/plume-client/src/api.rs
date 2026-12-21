@@ -264,6 +264,118 @@ impl ApiClient {
             .map_err(|e| Error::Http(format!("invalid upload response: {}", error_chain(&e))))
     }
 
+    /// Upload finished play sessions (idempotent).
+    pub async fn post_sessions(
+        &self,
+        id: &str,
+        sessions: &[plume_core::playtime::PlaySession],
+    ) -> Result<plume_core::playtime::PlaytimeSummary> {
+        let url = self.url(&["api", "v1", "games", id, "playtime", "sessions"])?;
+        let resp = self
+            .send(
+                self.req(Method::POST, url)
+                    .timeout(JSON_TIMEOUT)
+                    .json(sessions),
+            )
+            .await?;
+        json_body(resp).await
+    }
+
+    /// Heartbeat of a running session.
+    pub async fn put_now_playing(
+        &self,
+        id: &str,
+        np: &plume_core::playtime::NowPlaying,
+    ) -> Result<()> {
+        let url = self.url(&["api", "v1", "games", id, "playtime", "now"])?;
+        self.send(self.req(Method::PUT, url).timeout(JSON_TIMEOUT).json(np))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_now_playing(&self, id: &str) -> Result<()> {
+        let url = self.url(&["api", "v1", "games", id, "playtime", "now"])?;
+        self.send(
+            self.req(Method::DELETE, url)
+                .timeout(JSON_TIMEOUT)
+                .header(HDR_DEVICE_ID, &self.device_id),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn playtime(&self, id: &str) -> Result<plume_core::playtime::Playtime> {
+        self.get_json(&["api", "v1", "games", id, "playtime"]).await
+    }
+
+    pub async fn achievements(
+        &self,
+        id: &str,
+    ) -> Result<plume_core::achievements::GameAchievements> {
+        self.get_json(&["api", "v1", "games", id, "achievements"])
+            .await
+    }
+
+    /// Merge captured progress on the server; returns the merged state.
+    pub async fn sync_achievements(
+        &self,
+        id: &str,
+        body: &plume_core::achievements::AchievementSync,
+    ) -> Result<plume_core::achievements::GameAchievements> {
+        let url = self.url(&["api", "v1", "games", id, "achievements"])?;
+        let resp = self
+            .send(
+                self.req(Method::POST, url)
+                    .timeout(JSON_TIMEOUT)
+                    .header(HDR_DEVICE_ID, &self.device_id)
+                    .json(body),
+            )
+            .await?;
+        json_body(resp).await
+    }
+
+    pub async fn achievement_icon(
+        &self,
+        id: &str,
+        key: &str,
+        locked: bool,
+    ) -> Result<Option<(String, Vec<u8>)>> {
+        let mut url = self.url(&["api", "v1", "games", id, "achievements", key, "icon"])?;
+        if locked {
+            url.set_query(Some("locked=true"));
+        }
+        match self
+            .send(self.req(Method::GET, url).timeout(JSON_TIMEOUT))
+            .await
+        {
+            Ok(resp) => {
+                let ct = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("application/octet-stream")
+                    .to_string();
+                let bytes = resp.bytes().await.map_err(map_send_error)?;
+                Ok(Some((ct, bytes.to_vec())))
+            }
+            Err(Error::NotFound(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Raw bytes of any URL (achievement icons on a CDN). Not authenticated.
+    pub async fn fetch_url(&self, url: &str) -> Result<Vec<u8>> {
+        let resp = self
+            .http
+            .get(url)
+            .timeout(BUNDLE_TIMEOUT)
+            .send()
+            .await
+            .map_err(map_send_error)?;
+        let resp = check(resp).await?;
+        Ok(resp.bytes().await.map_err(map_send_error)?.to_vec())
+    }
+
     pub async fn wishlist(&self) -> Result<Vec<WishlistItem>> {
         self.get_json(&["api", "v1", "wishlist"]).await
     }

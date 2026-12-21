@@ -20,6 +20,7 @@ pub mod error;
 pub mod fmt;
 mod install;
 pub mod launch;
+mod playtime;
 pub mod saves;
 mod savesync;
 mod state;
@@ -65,6 +66,10 @@ pub(crate) struct Inner {
     state: Mutex<StateStore>,
     busy: Mutex<HashSet<String>>,
     ludusavi: Mutex<Option<(PathBuf, Arc<saves::LudusaviIndex>)>>,
+    /// Running-session checkpoints (`playtime-active.json`).
+    active: playtime::ActiveFile,
+    /// Ids of sessions this process is running right now.
+    live_sessions: Mutex<HashSet<String>>,
 }
 
 impl Inner {
@@ -323,6 +328,7 @@ impl Plume {
     fn build(config: Config, config_path: Option<PathBuf>) -> Result<Plume> {
         let api = ApiClient::new(&config)?;
         let state = StateStore::open(&config.data_dir)?;
+        let active = playtime::ActiveFile::new(&config.data_dir);
         Ok(Plume {
             inner: Arc::new(Inner {
                 config: RwLock::new(config),
@@ -331,6 +337,8 @@ impl Plume {
                 state: Mutex::new(state),
                 busy: Mutex::new(HashSet::new()),
                 ludusavi: Mutex::new(None),
+                active,
+                live_sessions: Mutex::new(HashSet::new()),
             }),
         })
     }
@@ -360,6 +368,7 @@ impl Plume {
 
     /// All library games, merged with local install state.
     pub async fn list_games(&self) -> Result<Vec<GameView>> {
+        self.flush_playtime().await;
         let infos = self.inner.api().games().await?;
         Ok(infos.into_iter().map(|i| self.view(i)).collect())
     }
@@ -370,7 +379,31 @@ impl Plume {
         Ok(self.view(info))
     }
 
-    fn view(&self, info: GameInfo) -> GameView {
+    /// Recover play sessions interrupted by a crash and upload queued ones. Never fails:
+    /// whatever cannot be uploaded stays queued.
+    pub async fn flush_playtime(&self) {
+        self.inner.recover_stale_sessions();
+        self.inner.flush_sessions(None).await;
+    }
+
+    /// Play time across all devices with per-device and per-platform totals.
+    pub async fn playtime(&self, id: &str) -> Result<plume_core::playtime::Playtime> {
+        self.inner.flush_sessions(Some(id)).await;
+        self.inner.api().playtime(id).await
+    }
+
+    fn view(&self, mut info: GameInfo) -> GameView {
+        // Sessions still waiting for upload count already (Steam shows offline play too).
+        self.inner.read_state(|s| {
+            for p in s.pending_sessions.get(&info.id).into_iter().flatten() {
+                let pt = &mut info.playtime;
+                pt.total_secs += p.secs;
+                pt.sessions += 1;
+                pt.last_two_weeks_secs +=
+                    p.secs_since(now_secs() - plume_core::playtime::TWO_WEEKS_SECS);
+                pt.last_played_at = pt.last_played_at.max(Some(p.ended_at));
+            }
+        });
         let install = self.inner.read_state(|s| s.games.get(&info.id).cloned());
         let update_available = install
             .as_ref()
@@ -585,9 +618,15 @@ impl Plume {
             None => None,
         };
         ui.on_status(id, "Launching game...");
-        let (exit_code, played_secs) = launch::run(&cmd, || ui.on_status(id, "Running")).await?;
+        let mut tracker = playtime::Tracker::new(self.inner.clone(), id, cmd.mode);
+        let (exit_code, played_secs) = launch::run(&cmd, || {
+            tracker.started();
+            ui.on_status(id, "Running");
+        })
+        .await?;
         report.exit_code = exit_code;
         report.played_secs = played_secs;
+        tracker.finish(played_secs).await;
         if let (Some(plan), Some(before)) = (&plan, before) {
             if ctx.templates.is_empty() || roots_empty(&ctx.roots).await {
                 ui.on_status(id, "Detecting save locations...");

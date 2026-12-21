@@ -146,22 +146,110 @@ pub fn program_exists(program: &str) -> bool {
 }
 
 /// Run the command to completion. Returns `(exit_code, seconds played)`.
+///
+/// The game is started in its own process group. On Linux the session lasts until no
+/// process of that group is left (helpers such as `wineserver` aside), so launchers that
+/// start the real game and exit right away are still timed correctly, like Steam does with
+/// its process reaper. Elsewhere the session ends with the started process. Seconds come
+/// from a monotonic clock, which does not advance while the machine sleeps.
 pub(crate) async fn run(
     cmd: &LaunchCommand,
     on_spawn: impl FnOnce(),
 ) -> Result<(Option<i32>, u64)> {
     let mut c = tokio::process::Command::new(&cmd.program);
     c.args(&cmd.args).envs(&cmd.env).current_dir(&cmd.cwd);
+    #[cfg(unix)]
+    c.process_group(0);
     let started = Instant::now();
     let mut child = c
         .spawn()
         .map_err(|e| Error::LaunchFailed(format!("{}: {e}", cmd.program)))?;
+    let pgid = child.id();
     on_spawn();
     let status = child
         .wait()
         .await
         .map_err(|e| Error::LaunchFailed(format!("waiting for {}: {e}", cmd.program)))?;
+    if let Some(pgid) = pgid {
+        let mut logged = false;
+        while group_alive(pgid).await {
+            if !logged {
+                tracing::info!(
+                    "{} exited; waiting for the rest of its process group",
+                    cmd.program
+                );
+                logged = true;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+    }
     Ok((status.code(), started.elapsed().as_secs()))
+}
+
+/// Processes that outlive a game without being part of it (Wine/Proton services, the
+/// Steam Runtime container helpers). Names as in `/proc/<pid>/comm` (15 bytes max).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const HELPER_PROCESSES: &[&str] = &[
+    "wineserver",
+    "wineserver64",
+    "winedevice.exe",
+    "services.exe",
+    "plugplay.exe",
+    "explorer.exe",
+    "rpcss.exe",
+    "svchost.exe",
+    "winedbg",
+    "conhost.exe",
+    "start.exe",
+    "tabtip.exe",
+    "rundll32.exe",
+    "pressure-vessel",
+    "pv-adverb",
+    "srt-bwrap",
+    "bwrap",
+    "steam-runtime-l",
+    "reaper",
+];
+
+/// From `/proc/<pid>/stat`: `(comm, state, pgrp)`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn parse_proc_stat(stat: &str) -> Option<(&str, char, u32)> {
+    let open = stat.find('(')?;
+    let close = stat.rfind(')')?;
+    let comm = stat.get(open + 1..close)?;
+    let mut rest = stat.get(close + 1..)?.split_whitespace();
+    let state = rest.next()?.chars().next()?;
+    let _ppid = rest.next()?;
+    let pgrp = rest.next()?.parse().ok()?;
+    Some((comm, state, pgrp))
+}
+
+/// Is any non-helper, non-zombie process of group `pgid` still running?
+#[cfg(target_os = "linux")]
+async fn group_alive(pgid: u32) -> bool {
+    tokio::task::spawn_blocking(move || {
+        let Ok(dir) = std::fs::read_dir("/proc") else {
+            return false;
+        };
+        dir.flatten().any(|e| {
+            let name = e.file_name();
+            let Some(pid) = name.to_str().and_then(|n| n.parse::<u32>().ok()) else {
+                return false;
+            };
+            let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+                return false;
+            };
+            matches!(parse_proc_stat(&stat), Some((comm, state, pgrp))
+                if pgrp == pgid && state != 'Z' && state != 'X' && !HELPER_PROCESSES.contains(&comm))
+        })
+    })
+    .await
+    .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn group_alive(_pgid: u32) -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -270,5 +358,30 @@ PROTON_NO_ESYNC = "1"
         ));
         let m = meta("[launch.linux]\nexe = \"../evil\"\n");
         assert!(build_launch_command(&cfg(), "g", &m, Path::new("/l"), Platform::Linux).is_err());
+    }
+
+    #[test]
+    fn proc_stat_parsing() {
+        let s = "1234 (Game (x64).exe) S 1 1200 1200 0 -1 4194304";
+        assert_eq!(parse_proc_stat(s), Some(("Game (x64).exe", 'S', 1200)));
+        assert_eq!(parse_proc_stat("garbage"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn waits_for_children_that_outlive_the_launcher() {
+        // The "launcher" starts the "game" in the background and exits immediately.
+        let cmd = LaunchCommand {
+            mode: RunMode::Native(Platform::Linux),
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "sleep 3 & exit 0".into()],
+            env: BTreeMap::new(),
+            cwd: std::env::temp_dir(),
+        };
+        let started = Instant::now();
+        let (code, secs) = run(&cmd, || {}).await.unwrap();
+        assert_eq!(code, Some(0));
+        assert!(started.elapsed().as_secs_f32() >= 2.9, "returned too early");
+        assert!(secs >= 2);
     }
 }

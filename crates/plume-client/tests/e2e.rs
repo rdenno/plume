@@ -517,6 +517,12 @@ async fn full_scenario() {
     assert!(a.record().pending_upload);
     assert!(a.plume.list_games().await.unwrap_err().is_unreachable());
     assert_eq!(a.plume.installed().len(), 1, "installed() works offline");
+    assert!(
+        std::fs::read_to_string(root.join("a/data/state.json"))
+            .unwrap()
+            .contains("pending_sessions"),
+        "offline play session must be queued"
+    );
 
     // Server comes back (same port, same data): pending upload is pushed on next launch.
     let _server = TestServer::start(&library, &server_data, port);
@@ -529,6 +535,23 @@ async fn full_scenario() {
     assert_eq!(a.record().last_synced_rev.as_deref(), Some(pushed.as_str()));
     let hist = a.plume.save_history(GAME).await.unwrap();
     assert_eq!(hist[0].revision_id, pushed);
+
+    // --- play time: every real launch is one session, offline ones included -----------
+    // A: A1, A2, A3, A4, pre-offline, offline, after restart. B: first, B2, B3, B4.
+    let pt = a.plume.playtime(GAME).await.unwrap();
+    assert_eq!(pt.summary.sessions, 11, "{pt:?}");
+    let per = |dev: &str| pt.recent.iter().filter(|s| s.device_id == dev).count();
+    assert_eq!(per("device-a"), 7);
+    assert_eq!(per("device-b"), 4);
+    assert!(pt.summary.last_played_at.is_some());
+    assert!(pt.summary.now_playing.is_empty(), "{pt:?}");
+    assert_eq!(pt.by_platform.len(), 1);
+    assert!(!std::fs::read_to_string(root.join("a/data/state.json"))
+        .unwrap()
+        .contains("pending_sessions"));
+    assert!(!root.join("a/data/playtime-active.json").exists());
+    let view = a.plume.game(GAME).await.unwrap();
+    assert_eq!(view.info.playtime.sessions, 11);
 
     // --- uninstall -------------------------------------------------------------------
     b.plume.uninstall(GAME, true).await.unwrap();
