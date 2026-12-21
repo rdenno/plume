@@ -188,11 +188,18 @@ impl Config {
                 }
                 self.download_concurrency = n;
             }
+            "galaxy_stand_in" => {
+                self.galaxy_stand_in = match value.trim().to_ascii_lowercase().as_str() {
+                    "true" | "1" | "yes" | "on" => true,
+                    "false" | "0" | "no" | "off" => false,
+                    _ => return Err(Error::Config(format!("'{value}' is not true or false"))),
+                }
+            }
             _ => {
                 return Err(Error::Config(format!(
                     "unknown config key '{key}' (valid: server_url, token, device_name, \
                      library_dir, prefixes_dir, data_dir, umu_run, default_proton, \
-                     ludusavi_manifest, download_concurrency)"
+                     ludusavi_manifest, download_concurrency, galaxy_stand_in)"
                 )))
             }
         }
@@ -237,6 +244,9 @@ mod tests {
         let mut c = Config::default();
         c.set_key("download_concurrency", "8").unwrap();
         assert_eq!(c.download_concurrency, 8);
+        c.set_key("galaxy_stand_in", "off").unwrap();
+        assert!(!c.galaxy_stand_in);
+        assert!(c.set_key("galaxy_stand_in", "maybe").is_err());
         assert!(c.set_key("download_concurrency", "0").is_err());
         assert!(c.set_key("bogus", "x").is_err());
         c.set_key("token", "none").unwrap();

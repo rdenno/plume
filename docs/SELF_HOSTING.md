@@ -290,6 +290,29 @@ hide_adult = true    # leave out adult-only games (GOG nsfw/hentai tags)
 needs outbound HTTPS to `catalog.gog.com`, `api.gog.com` and `store.steampowered.com` when enabled (the apps also fetch
 images from the stores' CDNs). API: [API.md](API.md#discover).
 
+## Play time and achievements
+
+Nothing to set up for play time: clients upload sessions and the server adds them up
+([API](API.md#play-time)).
+
+Achievements are captured on the clients ([ACHIEVEMENTS.md](ACHIEVEMENTS.md)); the server
+stores definitions and merged progress. It can show how rare each achievement is, using
+Steam's public global unlock percentages (no key, no account). Only games whose files show a
+capturable SDK and that have a Steam app id (from `plume.toml`, `steam_appid.txt` or metadata)
+are looked up.
+
+```toml
+[achievements]
+steam_rarity = true   # fetch Steam's public unlock percentages (api.steampowered.com)
+refresh_days = 7      # how often they are refetched
+```
+
+With `steam_rarity = false` the server makes no achievement-related requests. For a GOG build
+whose achievement keys are not otherwise known, the Steam list also serves as a names-only
+guess (marked as such); to give exact definitions, put a Goldberg-format
+`achievements.json` (and optionally `stats.json`) into `<game>/.plume/`. Icons referenced
+there are relative to `.plume/`.
+
 ## Library layout
 
 ```text
@@ -297,6 +320,7 @@ images from the stores' CDNs). API: [API.md](API.md#discover).
   celeste/
     plume.toml            optional metadata (excluded from the manifest)
     .plume/cover.png      optional art override: cover/hero/logo/header, png/jpg/jpeg/webp (excluded)
+    .plume/achievements.json  optional achievement definitions (Goldberg format, excluded)
     Celeste.exe
     Content/...
   hello-plume/

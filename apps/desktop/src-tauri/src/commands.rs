@@ -132,6 +132,54 @@ pub async fn save_history(state: State<'_, AppState>, id: String) -> CmdResult<V
     state.plume()?.save_history(&id).await.map_err(err)
 }
 
+#[tauri::command]
+pub async fn playtime(
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<plume_core::playtime::Playtime> {
+    state.plume()?.playtime(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn achievements(
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<plume_core::achievements::GameAchievements> {
+    state.plume()?.achievements(&id).await.map_err(err)
+}
+
+/// An achievement icon as a `data:` URL (cached like art), or `None`.
+#[tauri::command]
+pub async fn achievement_icon(
+    state: State<'_, AppState>,
+    id: String,
+    key: String,
+    locked: bool,
+) -> CmdResult<Option<String>> {
+    let slot = format!("achievement:{key}:{locked}");
+    if let Some(hit) = state.art.lock().map_err(err)?.get(&id, &slot) {
+        return Ok(Some(hit));
+    }
+    let Some((content_type, bytes)) = state
+        .plume()?
+        .achievement_icon(&id, &key, locked)
+        .await
+        .map_err(err)?
+    else {
+        return Ok(None);
+    };
+    let url = format!(
+        "data:{content_type};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    );
+    state
+        .art
+        .lock()
+        .map_err(err)?
+        .insert(&id, &slot, url.clone());
+    Ok(Some(url))
+}
+
 /// Returns art (`cover`, `hero`, `logo` or `header`) as a `data:` URL (cached in a bounded
 /// in-memory LRU), or `None` if the game has none.
 #[tauri::command]

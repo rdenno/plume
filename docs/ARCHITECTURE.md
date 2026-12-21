@@ -154,6 +154,22 @@ gamescope) and a compact `--play <id>` launch screen used by Steam shortcuts. `p
 writes the shortcuts (`steam.rs`, binary `shortcuts.vdf` plus grid art). See
 [STEAMOS.md](STEAMOS.md).
 
+## Play time and achievements
+
+The client times each launch (monotonic clock; on Linux the game's whole process group,
+ignoring Wine helpers), checkpoints running sessions to `playtime-active.json` and queues
+finished ones in `state.json` until the server accepts them (`plume-client/src/playtime.rs`).
+The server keeps an append-only session log and derives Steam-style totals
+(`plume-server/src/playtime.rs`).
+
+Achievements use a store-agnostic model in `plume_core::achievements`: definitions
+(`AchievementSchema`, with an origin), progress (`AchievementState`) and a conflict-free merge.
+Capture happens on the client (`plume-client/src/achievements/`): Goldberg-style setups are
+found on disk and their files read and merged; GOG Galaxy builds talk to a local stand-in for
+the Galaxy service (`plume-client/src/galaxy/`, a small hand-written protobuf codec). The server
+stores schemas and merged progress and fetches Steam's public rarity data
+(`plume-server/src/achievements.rs`). See [ACHIEVEMENTS.md](ACHIEVEMENTS.md).
+
 ## Save sync
 
 The protocol is a Git-style fast-forward check without Git concepts in the UI. Full user and

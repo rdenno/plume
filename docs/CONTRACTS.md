@@ -465,3 +465,102 @@ CLI: `plume discover [--section ID]`, `plume discover browse [--category C] [--s
 `plume discover want <key>`, `plume launch <id>` (candidates + current),
 `plume launch <id> --pin <exe> [--platform P] [-- args]`, `plume launch <id> --unpin [--platform P]`.
 `plume games` shows `source.status` for non-ready games.
+
+## 6. Round 4: play time and achievements
+
+Store-agnostic: nothing signs in to GOG, Steam or any other account, and Plume never installs,
+downloads or modifies a Steam API library. Shared types live in `plume_core::playtime` and
+`plume_core::achievements` (+ `achievements::goldberg`, `achievements::steam`).
+
+### 6.1 Play time
+* A session is `PlaySession { id (client UUID), device_id, device_name, platform
+  (windows|linux|macos|proton), started_at, ended_at, secs }`. `secs` is measured with a
+  monotonic clock (sleep/suspend is not counted), not `ended_at - started_at`.
+* The server keeps an append-only log (`play_sessions`, primary key `id`, so uploads are
+  idempotent) and derives `PlaytimeSummary { total_secs, last_two_weeks_secs, last_played_at,
+  sessions, now_playing }` (embedded in every `GameInfo` as `playtime`) and `Playtime`
+  (summary + `by_device`, `by_platform`, `recent` (50)). A session that straddles the two-week
+  cutoff counts proportionally.
+* "Now playing": the client `PUT`s a `NowPlaying` heartbeat every 60 s; entries older than
+  `NOW_PLAYING_STALE_SECS` (180) are not reported. Uploading the session (or `DELETE`) clears it.
+* Client: the game runs in its own process group (Linux) and the session lasts until no
+  non-helper process of that group is left (launchers that exit early are still timed; Wine/
+  Proton helpers such as `wineserver` are ignored). Elsewhere only the direct child is timed.
+  `<data_dir>/playtime-active.json` is rewritten every 60 s; a checkpoint left by a Plume that
+  died becomes a session at the next start (at most one interval is lost). Finished sessions
+  are queued in `state.json` (`pending_sessions`) and uploaded from there, so offline play is
+  uploaded later; `GameView` already counts queued sessions.
+
+### 6.2 Achievements model
+* `AchievementSdk` (from the file list, `detect_sdk`, stored per game as part of launch
+  detection): `goldberg` (a `steam_settings/` folder next to a `steam_api`/`steamclient`
+  library) > `galaxy` (`Galaxy.dll`/`Galaxy64.dll`/`libGalaxy*`/`Galaxy.framework`) > `steam`
+  > `epic` > `none`. Only `goldberg` and `galaxy` are capturable. A game whose server files
+  show `steam` but for which a client uploaded definitions (`origin = client`) is reported as
+  `goldberg`.
+* `AchievementSchema { origin, achievements: Vec<AchievementDef>, stats: Vec<StatDef> }`.
+  Origins, strongest first: `override` (`<game>/.plume/achievements.json` + optional
+  `stats.json`, Goldberg format, icons relative to `.plume/`), `library` (`steam_settings/` in
+  the server's copy), `client` (`steam_settings/` found in a client's install and uploaded;
+  only replaces another `client` schema), `steam` (API names only, from Steam's public global
+  percentages; a guess for GOG builds).
+* `AchievementState { unlocks: [{key, unlocked_at}], stats: [{key, value, updated_at}] }`.
+  `merge_state` is commutative and idempotent: unlocks are a union (earliest known time wins,
+  0 = unknown), increment-only stats keep the maximum, other stats the newest `updated_at`.
+  Clearing an achievement is therefore local to one device.
+* Rarity: with `[achievements] steam_rarity = true` (default) the server fetches
+  `ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2` (no key) for capturable games with
+  a Steam app id (plume.toml, launch detection or metadata), every `refresh_days` (7), and
+  fills `AchievementDef.global_percent`. Failures are retried after a day; old values are kept.
+
+### 6.3 Achievements API
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/v1/games/{id}/playtime` | `Playtime` |
+| POST | `/api/v1/games/{id}/playtime/sessions` | `Vec<PlaySession>` (≤ 500) → `PlaytimeSummary`; duplicates ignored; fires `playtime.session` per new session |
+| PUT | `/api/v1/games/{id}/playtime/now` | `NowPlaying` heartbeat → 204 |
+| DELETE | `/api/v1/games/{id}/playtime/now` | clears the heartbeat of `x-plume-device-id` → 204 |
+| GET | `/api/v1/games/{id}/achievements` | `GameAchievements { sdk, schema, state }` |
+| POST | `/api/v1/games/{id}/achievements` | `AchievementSync { source, state, schema? }` → merged `GameAchievements`; fires `achievement.unlocked` for first unlocks |
+| GET | `/api/v1/games/{id}/achievements/{key}/icon[?locked=true]` | icon file from the library, 307 to an icon URL, or 404 |
+
+`GameInfo` gains `playtime: PlaytimeSummary` and `achievements: AchievementSummary { sdk,
+total, unlocked, schema_origin, last_unlocked_at }` (both `#[serde(default)]`).
+Config: `[achievements] steam_rarity = true, refresh_days = 7, steam_api_base_url`.
+
+### 6.4 Client capture
+* Goldberg-style setups are found on disk at each launch (so a setup added after install
+  counts), with the emulator's own rules: app id from `steam_settings/steam_appid.txt`, then
+  `steam_appid.txt` next to the library or in the install root, then `SteamAppId`/`SteamGameId`;
+  save base from `GseSavePath`, `[user::saves] local_save_path` in `steam_settings/configs.*.ini`,
+  the original Goldberg's `local_save.txt`, then `%APPDATA%` (inside the prefix under Proton) or
+  `$XDG_DATA_HOME`/`~/.local/share`, with `saves_folder_name`, `GSE Saves` or
+  `Goldberg SteamEmu Saves`. Without an app id, numeric folders whose keys are all defined are
+  used. Before launch, known unlocks are added to the progress file (only defined keys, never
+  removing anything); during play it is polled every 3 s; after exit its unlocks (plus the
+  definitions) are uploaded. Stats are not read from Goldberg.
+* GOG Galaxy builds (Windows builds natively or under Proton, macOS builds): when
+  `Config::galaxy_stand_in` (default true) and the server has a schema, the client listens on
+  `127.0.0.1:9977` for the session and answers the SDK as a local user: library info (the
+  GalaxyPeer directory, `Z:\…` under Proton), auth, achievements (stable 48-bit ids from the
+  keys), unlock/clear/delete, stats get/update/delete, time played, game session, webbroker
+  subscriptions; leaderboards are answered as absent. The peer is downloaded from
+  `Config::galaxy_peer_url` (GOG's public component CDN), SHA-256 checked, rechecked daily. If
+  the port is taken (GOG Galaxy running) or the peer is unavailable, the game runs without it.
+* Captured progress is merged into `<data_dir>/achievements/<id>.pending.json` and uploaded
+  from there; the last server answer is cached in `<id>.json` for offline launches.
+
+### 6.5 Client facade additions
+```rust
+impl Plume {
+    pub async fn flush_pending(&self);   // queued sessions + achievements (list_games calls it)
+    pub async fn playtime(&self, id: &str) -> Result<Playtime>;
+    pub async fn achievements(&self, id: &str) -> Result<GameAchievements>;
+    pub async fn achievement_icon(&self, id: &str, key: &str, locked: bool)
+        -> Result<Option<(String, Vec<u8>)>>;
+}
+trait SyncUi { fn on_achievement(&self, _: &AchievementNotice) {} }  // default no-op
+```
+`PlayReport.achievements_unlocked: Vec<String>`. CLI: `plume playtime [id]`,
+`plume achievements <id> [--all]`; `plume info` shows both. Desktop: Tauri commands
+`playtime`, `achievements`, `achievement_icon`; event `achievement-unlocked`.

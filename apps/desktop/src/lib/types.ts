@@ -10,6 +10,9 @@ export interface Config {
   default_proton: string | null;
   ludusavi_manifest: string | null;
   download_concurrency: number;
+  /** Answer the GOG Galaxy SDK locally to capture achievements of GOG builds. */
+  galaxy_stand_in?: boolean;
+  galaxy_peer_url?: string;
 }
 
 export interface ServerInfo {
@@ -169,6 +172,110 @@ export interface GameInfo {
   source?: GameSource;
   latest_save: SaveRevision | null;
   updated_at: number;
+  playtime?: PlaytimeSummary;
+  achievements?: AchievementSummary;
+}
+
+export type PlayPlatform = "windows" | "linux" | "macos" | "proton";
+
+export interface NowPlaying {
+  session_id: string;
+  device_id: string;
+  device_name: string | null;
+  platform: PlayPlatform;
+  started_at: number;
+  secs: number;
+  heartbeat_at: number;
+}
+
+/** Play time across all devices (`GameInfo.playtime`). */
+export interface PlaytimeSummary {
+  total_secs: number;
+  last_two_weeks_secs: number;
+  last_played_at: number | null;
+  sessions: number;
+  now_playing: NowPlaying[];
+}
+
+export interface PlaySession {
+  id: string;
+  device_id: string;
+  device_name: string | null;
+  platform: PlayPlatform;
+  started_at: number;
+  ended_at: number;
+  secs: number;
+}
+
+export interface DevicePlaytime {
+  device_id: string;
+  device_name: string | null;
+  total_secs: number;
+  last_played_at: number | null;
+}
+
+export interface Playtime extends PlaytimeSummary {
+  by_device: DevicePlaytime[];
+  by_platform: Record<string, number>;
+  recent: PlaySession[];
+}
+
+export type AchievementSdk = "none" | "goldberg" | "galaxy" | "steam" | "epic";
+export type SchemaOrigin = "override" | "library" | "client" | "steam";
+
+export interface AchievementSummary {
+  sdk: AchievementSdk;
+  total: number;
+  unlocked: number;
+  schema_origin: SchemaOrigin | null;
+  last_unlocked_at: number | null;
+}
+
+export interface AchievementDef {
+  key: string;
+  name: string;
+  description: string;
+  hidden: boolean;
+  icon: string | null;
+  icon_locked: string | null;
+  global_percent: number | null;
+}
+
+export interface StatDef {
+  key: string;
+  kind: "int" | "float" | "avg_rate";
+  default: number;
+  min: number | null;
+  max: number | null;
+  increment_only: boolean;
+}
+
+export interface AchievementSchema {
+  origin: SchemaOrigin;
+  achievements: AchievementDef[];
+  stats: StatDef[];
+}
+
+export interface AchievementState {
+  unlocks: { key: string; unlocked_at: number }[];
+  stats: { key: string; value: number; updated_at: number }[];
+}
+
+export interface GameAchievements {
+  sdk: AchievementSdk;
+  schema: AchievementSchema | null;
+  state: AchievementState;
+}
+
+/** `achievement-unlocked` event: unlocked while the game runs. */
+export interface AchievementNotice {
+  game_id: string;
+  key: string;
+  name: string;
+  description: string;
+  unlocked_at: number;
+  unlocked: number;
+  total: number;
 }
 
 export interface InstallRecord {
@@ -254,6 +361,7 @@ export interface PlayReport {
   exit_code: number | null;
   played_secs: number;
   post_sync: SyncOutcome | null;
+  achievements_unlocked?: string[];
 }
 
 export type WishlistStatus = "wanted" | "downloading" | "available";

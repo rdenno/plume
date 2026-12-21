@@ -20,6 +20,7 @@
   const genres = $derived(info?.meta.genres?.length ? info.meta.genres : (md?.genres ?? []));
   const summary = $derived(info?.meta.description ?? md?.summary ?? null);
   const shots = $derived((info?.art?.screenshots ?? []).slice(0, 5));
+  const played = $derived(Math.max(info?.playtime?.total_secs ?? 0, game?.install?.playtime_secs ?? 0));
   const backdrop = $derived<ArtKind | null>(
     !info ? null : hasArt(info, "hero") ? "hero" : hasArt(info, "header") ? "header" : hasArt(info, "cover") ? "cover" : null,
   );
@@ -75,7 +76,8 @@
           {#if developer}<span>{developer}</span>{/if}
           {#if genres.length}<span>{genres.slice(0, 3).join(" · ")}</span>{/if}
           <span>{bytes(info.total_size)}</span>
-          {#if game.install}<span>{duration(game.install.playtime_secs)} played · {ago(game.install.last_played_at)}</span>{/if}
+          {#if played}<span>{duration(played)} played · {ago(info.playtime?.last_played_at ?? game.install?.last_played_at)}</span>{/if}
+          {#if info.achievements?.total}<span>🏆 {info.achievements.unlocked}/{info.achievements.total}</span>{/if}
         </p>
         {#if summary}<p class="summary">{summary}</p>{/if}
         {#if !ready}<p class="notice {st}"><b>{statusLabel(st)}</b> {statusMessage(game)}</p>{/if}

@@ -131,6 +131,17 @@
       </fieldset>
 
       <fieldset>
+        <legend>Achievements</legend>
+        <label class="toggle">
+          <input type="checkbox" checked={draft.galaxy_stand_in ?? true} onchange={(e) => (draft!.galaxy_stand_in = e.currentTarget.checked)} />
+          <span>
+            <strong>Capture achievements of GOG builds</strong>
+            <span class="hint">Plume answers the GOG Galaxy SDK inside the game on this computer, without a GOG account. It needs the game's achievement definitions on the server and downloads GOG's Galaxy peer library from GOG's public servers the first time. Steam API emulator setups (<code>steam_settings/</code>) are always picked up.</span>
+          </span>
+        </label>
+      </fieldset>
+
+      <fieldset>
         <legend>Interface</legend>
         <div class="row">
           <div>
@@ -195,4 +206,7 @@
   .path { font-family: ui-monospace, monospace; }
   .warnbox { margin: 0; background: #2a1d09; border: 1px solid #78350f; color: var(--warn); border-radius: 8px; padding: 8px 12px; font-size: 13px; }
   .adv summary { cursor: pointer; color: var(--muted); margin-bottom: 10px; }
+  .toggle { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+  .toggle input { width: auto; margin-top: 3px; }
+  .toggle > span { display: grid; gap: 4px; }
 </style>

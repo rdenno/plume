@@ -2,7 +2,7 @@
 
 use std::sync::atomic::Ordering;
 
-use plume_client::{ConflictInfo, SyncUi};
+use plume_client::{AchievementNotice, ConflictInfo, SyncUi};
 use plume_core::sync::ConflictChoice;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -97,5 +97,9 @@ impl SyncUi for TauriSyncUi {
         let _ = self
             .app
             .emit("sync-status", StatusEvent { game_id, message });
+    }
+
+    fn on_achievement(&self, notice: &AchievementNotice) {
+        let _ = self.app.emit("achievement-unlocked", notice);
     }
 }
