@@ -502,3 +502,212 @@ pub async fn delete_detected(pool: &SqlitePool, id: &str, platform: &str) -> sql
         .await?;
     Ok(())
 }
+
+// ---------------------------------------------------------------- devices
+
+/// Finished commands returned per device.
+const RECENT_COMMANDS: i64 = 20;
+
+#[derive(Debug, Clone, FromRow)]
+pub struct DeviceRow {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub accepts_commands: bool,
+    pub installed_json: String,
+    pub free_bytes: Option<i64>,
+    pub last_seen_at: i64,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct CommandRow {
+    pub id: i64,
+    pub device_id: String,
+    pub action: String,
+    pub game_id: String,
+    pub status: String,
+    pub message: Option<String>,
+    pub progress: Option<f64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+const DEVICE_COLS: &str =
+    "id, name, platform, accepts_commands, installed_json, free_bytes, last_seen_at";
+const COMMAND_COLS: &str =
+    "id, device_id, action, game_id, status, message, progress, created_at, updated_at";
+const OPEN_COMMAND: &str = "status IN ('pending', 'running')";
+
+pub async fn list_devices(pool: &SqlitePool) -> sqlx::Result<Vec<DeviceRow>> {
+    sqlx::query_as(&format!(
+        "SELECT {DEVICE_COLS} FROM devices ORDER BY lower(name), id"
+    ))
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn get_device(pool: &SqlitePool, id: &str) -> sqlx::Result<Option<DeviceRow>> {
+    sqlx::query_as(&format!("SELECT {DEVICE_COLS} FROM devices WHERE id = ?"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+}
+
+pub async fn upsert_device(pool: &SqlitePool, row: &DeviceRow) -> sqlx::Result<()> {
+    sqlx::query(&format!(
+        "INSERT INTO devices ({DEVICE_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, platform = excluded.platform, \
+         accepts_commands = excluded.accepts_commands, installed_json = excluded.installed_json, \
+         free_bytes = excluded.free_bytes, last_seen_at = excluded.last_seen_at"
+    ))
+    .bind(&row.id)
+    .bind(&row.name)
+    .bind(&row.platform)
+    .bind(row.accepts_commands)
+    .bind(&row.installed_json)
+    .bind(row.free_bytes)
+    .bind(row.last_seen_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn touch_device(pool: &SqlitePool, id: &str, now: i64) -> sqlx::Result<()> {
+    sqlx::query("UPDATE devices SET last_seen_at = ? WHERE id = ?")
+        .bind(now)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Delete a device and its commands; false if it did not exist.
+pub async fn delete_device(pool: &SqlitePool, id: &str) -> sqlx::Result<bool> {
+    sqlx::query("DELETE FROM device_commands WHERE device_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    let r = sqlx::query("DELETE FROM devices WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// Unfinished commands plus the most recent finished ones, oldest first.
+pub async fn device_commands(pool: &SqlitePool, device_id: &str) -> sqlx::Result<Vec<CommandRow>> {
+    sqlx::query_as(&format!(
+        "SELECT {COMMAND_COLS} FROM device_commands WHERE device_id = ?1 AND ({OPEN_COMMAND} \
+         OR id IN (SELECT id FROM device_commands WHERE device_id = ?1 AND NOT {OPEN_COMMAND} \
+                   ORDER BY updated_at DESC, id DESC LIMIT ?2)) \
+         ORDER BY id"
+    ))
+    .bind(device_id)
+    .bind(RECENT_COMMANDS)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn get_command(
+    pool: &SqlitePool,
+    device_id: &str,
+    id: i64,
+) -> sqlx::Result<Option<CommandRow>> {
+    sqlx::query_as(&format!(
+        "SELECT {COMMAND_COLS} FROM device_commands WHERE device_id = ? AND id = ?"
+    ))
+    .bind(device_id)
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// The pending or running command for this exact action and game, if any.
+pub async fn open_command(
+    pool: &SqlitePool,
+    device_id: &str,
+    action: &str,
+    game_id: &str,
+) -> sqlx::Result<Option<CommandRow>> {
+    sqlx::query_as(&format!(
+        "SELECT {COMMAND_COLS} FROM device_commands \
+         WHERE device_id = ? AND action = ? AND game_id = ? AND {OPEN_COMMAND}"
+    ))
+    .bind(device_id)
+    .bind(action)
+    .bind(game_id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Cancel pending commands of a device: all of them, or those of one action on one game.
+pub async fn cancel_pending_commands(
+    pool: &SqlitePool,
+    device_id: &str,
+    only: Option<(&str, &str)>,
+    message: &str,
+    now: i64,
+) -> sqlx::Result<()> {
+    let filter = if only.is_some() {
+        " AND action = ? AND game_id = ?"
+    } else {
+        ""
+    };
+    let sql = format!(
+        "UPDATE device_commands SET status = 'cancelled', message = ?, updated_at = ? \
+         WHERE device_id = ? AND status = 'pending'{filter}"
+    );
+    let mut q = sqlx::query(&sql).bind(message).bind(now).bind(device_id);
+    if let Some((action, game_id)) = only {
+        q = q.bind(action).bind(game_id);
+    }
+    q.execute(pool).await?;
+    Ok(())
+}
+
+/// Insert a pending command and drop finished ones that are no longer shown.
+pub async fn insert_command(
+    pool: &SqlitePool,
+    device_id: &str,
+    action: &str,
+    game_id: &str,
+    now: i64,
+) -> sqlx::Result<i64> {
+    let id = sqlx::query(
+        "INSERT INTO device_commands (device_id, action, game_id, status, created_at, updated_at) \
+         VALUES (?, ?, ?, 'pending', ?, ?)",
+    )
+    .bind(device_id)
+    .bind(action)
+    .bind(game_id)
+    .bind(now)
+    .bind(now)
+    .execute(pool)
+    .await?
+    .last_insert_rowid();
+    sqlx::query(&format!(
+        "DELETE FROM device_commands WHERE device_id = ?1 AND NOT {OPEN_COMMAND} \
+         AND id NOT IN (SELECT id FROM device_commands WHERE device_id = ?1 \
+                        AND NOT {OPEN_COMMAND} ORDER BY updated_at DESC, id DESC LIMIT ?2)"
+    ))
+    .bind(device_id)
+    .bind(RECENT_COMMANDS)
+    .execute(pool)
+    .await?;
+    Ok(id)
+}
+
+pub async fn update_command(pool: &SqlitePool, row: &CommandRow) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE device_commands SET status = ?, message = ?, progress = ?, updated_at = ? \
+         WHERE id = ?",
+    )
+    .bind(&row.status)
+    .bind(&row.message)
+    .bind(row.progress)
+    .bind(row.updated_at)
+    .bind(row.id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}

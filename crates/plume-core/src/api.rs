@@ -452,6 +452,214 @@ pub mod events {
 }
 
 // ---------------------------------------------------------------------------------------
+// Devices (manage installs on your other devices)
+// ---------------------------------------------------------------------------------------
+
+/// Seconds after the last heartbeat during which a device counts as online.
+pub const DEVICE_ONLINE_SECS: i64 = 90;
+
+/// Operating system of a device. Separate from [`Platform`] (which describes game builds)
+/// because a device can be an Android phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DevicePlatform {
+    Windows,
+    Linux,
+    Macos,
+    Android,
+}
+
+impl DevicePlatform {
+    /// The platform this code was compiled for.
+    pub fn current() -> Self {
+        if cfg!(target_os = "android") {
+            DevicePlatform::Android
+        } else {
+            match Platform::current() {
+                Platform::Windows => DevicePlatform::Windows,
+                Platform::Linux => DevicePlatform::Linux,
+                Platform::Macos => DevicePlatform::Macos,
+            }
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DevicePlatform::Windows => "windows",
+            DevicePlatform::Linux => "linux",
+            DevicePlatform::Macos => "macos",
+            DevicePlatform::Android => "android",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "windows" => Some(Self::Windows),
+            "linux" => Some(Self::Linux),
+            "macos" => Some(Self::Macos),
+            "android" => Some(Self::Android),
+            _ => None,
+        }
+    }
+}
+
+/// A game installed on a device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstalledGame {
+    pub game_id: String,
+    pub manifest_hash: String,
+    pub size_bytes: u64,
+}
+
+/// `PUT /api/v1/devices/{device_id}` — a device's heartbeat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceReport {
+    pub name: String,
+    pub platform: DevicePlatform,
+    /// The device's owner opted in to remote installs and uninstalls.
+    pub accepts_commands: bool,
+    #[serde(default)]
+    pub installed: Vec<InstalledGame>,
+    /// Free space where games are installed, when known.
+    #[serde(default)]
+    pub free_bytes: Option<u64>,
+}
+
+/// A device known to the server (`GET /api/v1/devices`, heartbeat response).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub platform: DevicePlatform,
+    pub accepts_commands: bool,
+    pub installed: Vec<InstalledGame>,
+    pub free_bytes: Option<u64>,
+    /// Unix seconds of the last heartbeat or command update.
+    pub last_seen_at: i64,
+    /// Seen within [`DEVICE_ONLINE_SECS`].
+    pub online: bool,
+    /// Pending and running commands plus the most recent finished ones, oldest first.
+    pub commands: Vec<DeviceCommand>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CommandAction {
+    Install,
+    Uninstall,
+}
+
+impl CommandAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CommandAction::Install => "install",
+            CommandAction::Uninstall => "uninstall",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "install" => Some(Self::Install),
+            "uninstall" => Some(Self::Uninstall),
+            _ => None,
+        }
+    }
+
+    pub fn opposite(self) -> Self {
+        match self {
+            CommandAction::Install => CommandAction::Uninstall,
+            CommandAction::Uninstall => CommandAction::Install,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CommandStatus {
+    Pending,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl CommandStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CommandStatus::Pending => "pending",
+            CommandStatus::Running => "running",
+            CommandStatus::Done => "done",
+            CommandStatus::Failed => "failed",
+            CommandStatus::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pending" => Some(Self::Pending),
+            "running" => Some(Self::Running),
+            "done" => Some(Self::Done),
+            "failed" => Some(Self::Failed),
+            "cancelled" => Some(Self::Cancelled),
+            _ => None,
+        }
+    }
+
+    /// Done, failed and cancelled commands never change again.
+    pub fn is_finished(self) -> bool {
+        matches!(
+            self,
+            CommandStatus::Done | CommandStatus::Failed | CommandStatus::Cancelled
+        )
+    }
+
+    /// Whether the device may move a command from `self` to `next`. A device claims a
+    /// pending command (`running`) before it acts on it, so a command cancelled in the
+    /// meantime is never executed. `running` -> `running` updates progress.
+    pub fn can_become(self, next: CommandStatus) -> bool {
+        use CommandStatus::*;
+        matches!(
+            (self, next),
+            (Pending, Running | Failed | Cancelled)
+                | (Running, Running | Done | Failed | Cancelled)
+        )
+    }
+}
+
+/// An install or uninstall queued for a device.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceCommand {
+    pub id: i64,
+    pub device_id: String,
+    pub action: CommandAction,
+    pub game_id: String,
+    pub status: CommandStatus,
+    /// Result or error reported by the device.
+    pub message: Option<String>,
+    /// 0..=1 while running.
+    pub progress: Option<f64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// `POST /api/v1/devices/{id}/commands`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewDeviceCommand {
+    pub action: CommandAction,
+    pub game_id: String,
+}
+
+/// `PATCH /api/v1/devices/{id}/commands/{cmd_id}` — sent by the device executing it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceCommandPatch {
+    pub status: CommandStatus,
+    #[serde(default)]
+    pub message: Option<String>,
+    #[serde(default)]
+    pub progress: Option<f64>,
+}
+
+// ---------------------------------------------------------------------------------------
 // Discover (store browsing for games you don't own)
 // ---------------------------------------------------------------------------------------
 

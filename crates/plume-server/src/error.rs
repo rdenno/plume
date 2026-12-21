@@ -21,6 +21,9 @@ pub enum AppError {
     Conflict(Option<Box<SaveRevision>>),
     #[error("{0}")]
     PayloadTooLarge(String),
+    /// A device command cannot make this status change; `409 invalid_state`.
+    #[error("{0}")]
+    InvalidState(String),
     /// The game is still being unpacked (or unpacking failed); `409 not_ready`.
     #[error("{0}")]
     NotReady(String),
@@ -43,7 +46,9 @@ impl AppError {
             AppError::Unauthorized => StatusCode::UNAUTHORIZED,
             AppError::NotFound(_) | AppError::NoSaves => StatusCode::NOT_FOUND,
             AppError::BadRequest(_) | AppError::RevisionMismatch { .. } => StatusCode::BAD_REQUEST,
-            AppError::Conflict(_) | AppError::NotReady(_) => StatusCode::CONFLICT,
+            AppError::Conflict(_) | AppError::NotReady(_) | AppError::InvalidState(_) => {
+                StatusCode::CONFLICT
+            }
             AppError::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             AppError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -59,6 +64,7 @@ impl AppError {
             AppError::Conflict(_) => "conflict",
             AppError::PayloadTooLarge(_) => "payload_too_large",
             AppError::NotReady(_) => "not_ready",
+            AppError::InvalidState(_) => "invalid_state",
             AppError::Internal(_) => "internal",
         }
     }
