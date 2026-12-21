@@ -260,3 +260,21 @@ pub struct SteamShortcutResult {
     /// Grid art files written (`<appid>p.jpg`, ...).
     pub art_written: Vec<String>,
 }
+
+/// An installed game with its launch metadata.
+#[derive(Debug, Clone)]
+pub struct LocalGame {
+    pub record: InstallRecord,
+    pub meta: plume_core::meta::GameMeta,
+}
+
+/// Whether a game's saves can be read on this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveReach {
+    Reachable,
+    /// The game saves outside its folder, inside an app Plume cannot read.
+    Sandboxed,
+    /// No save locations are known.
+    None,
+}

@@ -28,6 +28,8 @@ class Store {
   /** Big Picture (controller) mode. */
   bp = $state(false);
   lastInput = $state<"keyboard" | "gamepad">("keyboard");
+  /** Running as the Android app. */
+  android = $state(false);
   focusedId = $state<string | null>(null);
   steam = $state<SteamStatus | null>(null);
   /** Dialog targets (shared by desktop and Big Picture). */
@@ -60,10 +62,10 @@ class Store {
     void this.setBigPicture(!this.bp);
   }
 
-  toast(kind: Toast["kind"], text: string) {
+  toast(kind: Toast["kind"], text: string, ms = kind === "error" ? 8000 : 4000) {
     const id = ++this.toastSeq;
     this.toasts.push({ id, kind, text });
-    setTimeout(() => this.dismiss(id), kind === "error" ? 8000 : 4000);
+    setTimeout(() => this.dismiss(id), ms);
   }
   dismiss(id: number) {
     this.toasts = this.toasts.filter((t) => t.id !== id);
@@ -77,7 +79,9 @@ class Store {
   }
 
   needsSetup(): boolean {
-    return !this.config || !this.config.server_url;
+    // A phone is never its own server, so Android's untouched default means "not set up".
+    const unset = this.android && this.config?.server_url === "http://localhost:7878";
+    return !this.config || !this.config.server_url || unset;
   }
 
   async init() {
@@ -117,6 +121,11 @@ class Store {
       if (message === "Running") this.activity[game_id] = { kind: "running" };
       else if (cur && cur.kind !== "installing") this.activity[game_id] = { kind: "syncing", message };
     });
+    try {
+      this.android = (await api.platformInfo()).android;
+    } catch {
+      // browser preview
+    }
     try {
       this.config = await api.getConfig();
     } catch (e) {
@@ -325,6 +334,7 @@ class Store {
       const r = await api.play(id);
       const pre = r.pre_sync.outcome;
       if (pre === "cancelled") this.toast("info", "Launch cancelled");
+      else if (r.handoff) this.toast("info", r.handoff, 12000);
       else this.toast("success", `Session ended${r.played_secs ? ` after ${Math.round(r.played_secs / 60)} min` : ""}`);
     } catch (e) {
       this.fail(e);

@@ -1,0 +1,103 @@
+name: Android
+
+# Builds an installable arm64 APK and uploads it as an artifact (see docs/ANDROID.md).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  NDK_VERSION: 28.2.13676358
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: apps/desktop/src-tauri/gen/android/**/*.gradle*
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" "platform-tools" "platforms;android-37.0" "build-tools;36.0.0" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          key: android
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Frontend
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+      - name: Lint the Android-only Rust code
+        working-directory: apps/desktop/src-tauri
+        run: |
+          toolchain="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$toolchain/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$toolchain/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$toolchain/aarch64-linux-android24-clang"
+          cargo clippy --target aarch64-linux-android -- -D warnings
+
+      # A stable signature lets a newer APK update the installed one. With the repository
+      # secrets set, the release key is used; otherwise a cached debug key.
+      - name: Keep the debug signing key between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: plume-android-debug-keystore
+      - name: Prepare signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "PLUME_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          elif [ ! -f "$HOME/.android/debug.keystore" ]; then
+            mkdir -p "$HOME/.android"
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build APK
+        working-directory: apps/desktop
+        env:
+          PLUME_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PLUME_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PLUME_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: npm run tauri android build -- --apk --target aarch64
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk out/plume-arm64.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs out/plume-arm64.apk
+          sha256sum out/plume-arm64.apk | tee out/plume-arm64.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plume-android-arm64
+          path: out/
+          if-no-files-found: error

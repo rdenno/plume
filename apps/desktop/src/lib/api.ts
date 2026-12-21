@@ -3,12 +3,16 @@ import type {
   Config, ServerInfo, GameView, SaveRevision, WishlistItem, NewWishlistItem,
   ScanReport, ConflictChoice, PlayReport, SyncOutcome, ArtKind, GameInfo, MetadataCandidate,
   MetadataMatchRequest, SavePathReport, SteamStatus, SteamShortcutResult, LaunchArgs,
-  BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
+  AndroidStatus, BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
   CommandAction, Device, DeviceCommand,
   Playtime, GameAchievements,
 } from "./types";
 
 export const api = {
+  platformInfo: () => invoke<{ android: boolean }>("platform_info"),
+  androidStatus: () => invoke<AndroidStatus>("android_status"),
+  androidRequestStorage: () => invoke<void>("android_request_storage"),
+  androidRequestInstallPermission: () => invoke<void>("android_request_install_permission"),
   getConfig: () => invoke<Config>("get_config"),
   saveConfig: (config: Config) => invoke<ServerInfo>("save_config", { config }),
   testConnection: (config: Config) => invoke<ServerInfo>("test_connection", { config }),

@@ -6,6 +6,10 @@ license = "AGPL-3.0-or-later"
 description = "Plume desktop launcher"
 publish = false
 
+# A standalone project (the root workspace excludes it). The empty table also keeps Cargo
+# from walking up into a parent workspace when the repository is nested in another checkout.
+[workspace]
+
 [lib]
 name = "plume_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]

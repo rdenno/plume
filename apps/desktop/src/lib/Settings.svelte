@@ -4,6 +4,7 @@
   import type { Config, ServerInfo } from "./types";
   import logo from "./logo.svg";
   import ThemePicker from "./ThemePicker.svelte";
+  import AndroidSettings from "./AndroidSettings.svelte";
 
   let draft = $state<Config | null>(null);
   let token = $state("");
@@ -15,7 +16,7 @@
   const installedIds = $derived(store.games.filter((g) => g.install).map((g) => g.info.id));
 
   $effect(() => {
-    if (!store.needsSetup()) void store.loadSteam();
+    if (!store.needsSetup() && !store.android) void store.loadSteam();
   });
 
   $effect(() => {
@@ -105,6 +106,9 @@
         </div>
       </fieldset>
 
+      {#if store.android}
+      <AndroidSettings bind:draft={draft} />
+      {:else}
       <fieldset>
         <legend>Storage</legend>
         <label class="field"><span>Library directory (installed games)</span><input bind:value={draft.library_dir} required /></label>
@@ -112,6 +116,9 @@
         <label class="field"><span>Data directory (state, save backups)</span><input bind:value={draft.data_dir} required /></label>
       </fieldset>
 
+      {/if}
+
+      {#if !store.android}
       <fieldset>
         <legend>Compatibility &amp; saves</legend>
         <label class="field"><span>umu-run command</span><input bind:value={draft.umu_run} /></label>
@@ -194,6 +201,8 @@
           </div>
         </div>
       </fieldset>
+
+      {/if}
 
       <div class="actions">
         <button class="btn primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Save & connect"}</button>

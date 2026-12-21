@@ -1,0 +1,763 @@
+//! Running games on an Android device.
+//!
+//! Android has no Wine of its own that another app can call into, so Plume knows two runners:
+//!
+//! * **APK**: a native Android game (`.apk` files in the game's library folder), installed with
+//!   Android's package installer and started by package name.
+//! * **Windows via a compatibility app**: the files are downloaded into shared storage and an
+//!   installed app that bundles Wine + Box64/FEXCore (GameNative, Winlator and forks, GameHub)
+//!   is asked to run them, or at least opened.
+//!
+//! This module is pure logic plus the small helper files those apps read; it builds on every
+//! platform so it can be tested on a desktop. The Android calls themselves (installing,
+//! starting activities) live in the app's Kotlin plugin.
+//!
+//! What each compatibility app accepts was taken from its source code; see `docs/ANDROID.md`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use plume_core::manifest::safe_join;
+use plume_core::meta::{GameMeta, LaunchTarget};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::error::{Error, Result};
+
+/// How Plume can start a compatibility app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompatLaunch {
+    /// GameNative's `app.gamenative.LAUNCH_GAME` intent for a folder added as a custom game.
+    GameNative,
+    /// The exported `XServerDisplayActivity` of the Winlator forks, given a `.desktop` file.
+    WinlatorShortcut,
+    /// No usable way to pass a game: Plume can only open the app.
+    OpenOnly,
+}
+
+/// An Android app that can run Windows games.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct CompatApp {
+    /// Stable key, stored in [`crate::Config::android_compat_app`].
+    pub id: &'static str,
+    pub name: &'static str,
+    pub package: &'static str,
+    /// Activity to start for a direct launch (checked at runtime: it must be exported).
+    pub activity: Option<&'static str>,
+    pub launch: CompatLaunch,
+}
+
+const GAMENATIVE_ACTIVITY: &str = "app.gamenative.MainActivity";
+const GAMENATIVE_ACTION: &str = "app.gamenative.LAUNCH_GAME";
+const WINLATOR_ACTIVITY: &str = "com.winlator.cmod.XServerDisplayActivity";
+
+const fn winlator_fork(id: &'static str, name: &'static str, package: &'static str) -> CompatApp {
+    CompatApp {
+        id,
+        name,
+        package,
+        activity: Some(WINLATOR_ACTIVITY),
+        launch: CompatLaunch::WinlatorShortcut,
+    }
+}
+
+const fn open_only(id: &'static str, name: &'static str, package: &'static str) -> CompatApp {
+    CompatApp {
+        id,
+        name,
+        package,
+        activity: None,
+        launch: CompatLaunch::OpenOnly,
+    }
+}
+
+const fn gamenative(id: &'static str, name: &'static str, package: &'static str) -> CompatApp {
+    CompatApp {
+        id,
+        name,
+        package,
+        activity: Some(GAMENATIVE_ACTIVITY),
+        launch: CompatLaunch::GameNative,
+    }
+}
+
+/// Known compatibility apps, in the order Plume prefers them when the user has not chosen one.
+///
+/// Forks are told apart by package name, and a direct launch is only attempted when the
+/// installed package really exports [`CompatApp::activity`], so a wrong or renamed entry here
+/// degrades to "not found" or "open the app" rather than to a broken launch.
+pub const COMPAT_APPS: &[CompatApp] = &[
+    winlator_fork(
+        "winlator-cmod",
+        "Winlator (Cmod / Bionic)",
+        "com.winlator.cmod",
+    ),
+    winlator_fork(
+        "winlator-vanilla",
+        "Winlator Bionic (vanilla)",
+        "com.winlator.vanilla",
+    ),
+    winlator_fork(
+        "winlator-ludashi",
+        "Winlator Bionic (Ludashi)",
+        "com.ludashi.benchmark",
+    ),
+    gamenative("gamenative", "GameNative", "app.gamenative"),
+    gamenative("gamenative-gold", "GameNative Gold", "app.gamenative.gold"),
+    open_only("winlator", "Winlator", "com.winlator"),
+    open_only("gamehub-lite", "GameHub Lite", "gamehub.lite"),
+    open_only("gamehub", "GameHub", "com.xiaoji.egggame"),
+];
+
+pub fn compat_app(id: &str) -> Option<&'static CompatApp> {
+    COMPAT_APPS.iter().find(|a| a.id == id)
+}
+
+/// Which installed app to use: the user's choice when installed, otherwise the first installed
+/// one that can be launched directly, otherwise the first installed one.
+///
+/// `installed` holds `(id, can_launch_directly)` as reported by the device.
+pub fn pick_compat_app(
+    preferred: Option<&str>,
+    installed: &[(String, bool)],
+) -> Option<(&'static CompatApp, bool)> {
+    let find = |id: &str| {
+        installed
+            .iter()
+            .find(|(i, _)| i == id)
+            .and_then(|(_, direct)| compat_app(id).map(|a| (a, *direct)))
+    };
+    if let Some(hit) = preferred.and_then(find) {
+        return Some(hit);
+    }
+    let in_order = || COMPAT_APPS.iter().filter_map(|a| find(a.id));
+    in_order()
+        .find(|(a, direct)| *direct && a.launch != CompatLaunch::OpenOnly)
+        .or_else(|| in_order().next())
+}
+
+/// An Android intent, as data. With neither `activity` nor `action` the app's normal launcher
+/// entry is started.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntentSpec {
+    #[serde(rename = "packageName")]
+    pub package: String,
+    pub activity: Option<String>,
+    pub action: Option<String>,
+    pub string_extras: BTreeMap<String, String>,
+    pub int_extras: BTreeMap<String, i32>,
+}
+
+/// What to start, and what to tell the user about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandOff {
+    pub intent: IntentSpec,
+    /// The app was asked to start this game (not merely opened).
+    pub direct: bool,
+    pub message: String,
+}
+
+/// An installed Windows game about to be handed to a compatibility app.
+#[derive(Debug, Clone)]
+pub struct WindowsGame<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    pub install_dir: &'a Path,
+    pub target: &'a LaunchTarget,
+}
+
+/// Device facts the hand-off depends on.
+#[derive(Debug, Clone)]
+pub struct HandOffOptions<'a> {
+    /// The public `Download` folder (`/storage/emulated/0/Download`).
+    pub downloads_dir: &'a Path,
+    /// Winlator container to run in.
+    pub winlator_container: u32,
+}
+
+/// Prepare the files `app` needs and say what to start. `can_launch_direct` is the device's
+/// answer to "is the activity there and exported".
+pub fn prepare_handoff(
+    app: &CompatApp,
+    can_launch_direct: bool,
+    game: &WindowsGame<'_>,
+    opts: &HandOffOptions<'_>,
+) -> Result<HandOff> {
+    let exe = safe_join(game.install_dir, &game.target.exe)?;
+    if !exe.is_file() {
+        return Err(Error::NoLaunchTarget(format!(
+            "'{}' is not in the installed files; reinstall or pick another launch target",
+            game.target.exe
+        )));
+    }
+    let folder = display_path(game.install_dir, opts.downloads_dir);
+    let exe_rel = &game.target.exe;
+    let open = |message: String| HandOff {
+        intent: IntentSpec {
+            package: app.package.to_string(),
+            ..IntentSpec::default()
+        },
+        direct: false,
+        message,
+    };
+    Ok(match app.launch {
+        CompatLaunch::GameNative if can_launch_direct => {
+            let app_id = gamenative_app_id(game.install_dir, game.id)?;
+            HandOff {
+                intent: IntentSpec {
+                    package: app.package.to_string(),
+                    activity: app.activity.map(str::to_string),
+                    action: Some(GAMENATIVE_ACTION.to_string()),
+                    string_extras: BTreeMap::from([(
+                        "game_source".to_string(),
+                        "CUSTOM_GAME".to_string(),
+                    )]),
+                    int_extras: BTreeMap::from([("app_id".to_string(), app_id)]),
+                },
+                direct: true,
+                message: format!(
+                    "Asked {name} to start {title}. The first time, add the folder {folder} in \
+                     {name} as a custom game (and pick {exe_rel} if it asks), then press Play \
+                     again.",
+                    name = app.name,
+                    title = game.title,
+                ),
+            }
+        }
+        CompatLaunch::WinlatorShortcut if can_launch_direct => {
+            match winlator_exec(&exe, game.target, opts.downloads_dir) {
+                Some(exec) => {
+                    let shortcut = write_winlator_shortcut(game, opts.winlator_container, &exec)?;
+                    HandOff {
+                        intent: IntentSpec {
+                            package: app.package.to_string(),
+                            activity: app.activity.map(str::to_string),
+                            action: None,
+                            string_extras: BTreeMap::from([(
+                                "shortcut_path".to_string(),
+                                shortcut.to_string_lossy().into_owned(),
+                            )]),
+                            int_extras: BTreeMap::from([(
+                                "container_id".to_string(),
+                                i32::try_from(opts.winlator_container).unwrap_or(1),
+                            )]),
+                        },
+                        direct: true,
+                        message: format!(
+                            "Asked {name} to start {title} in container {container}. If nothing \
+                             happens, create a container in {name} first, or set its number in \
+                             Plume's settings.",
+                            name = app.name,
+                            title = game.title,
+                            container = opts.winlator_container,
+                        ),
+                    }
+                }
+                None => open(format!(
+                    "Opened {name}. Plume cannot pass this game to it automatically: open a \
+                     container and run {exe_rel} from {folder}.",
+                    name = app.name,
+                )),
+            }
+        }
+        CompatLaunch::OpenOnly if app.id.starts_with("gamehub") => open(format!(
+            "Opened {}. Plume cannot start games in it: import {exe_rel} from {folder} as a \
+             local game.",
+            app.name
+        )),
+        _ => open(format!(
+            "Opened {}. Plume cannot start games in it: run {exe_rel} from {folder} (the drive \
+             mapped to Download, normally D:).",
+            app.name
+        )),
+    })
+}
+
+/// `Download/Plume/<id>` for messages; the full path when outside `Download`.
+fn display_path(dir: &Path, downloads_dir: &Path) -> String {
+    match dir.strip_prefix(downloads_dir) {
+        Ok(rel) => format!("Download/{}", rel.to_string_lossy()),
+        Err(_) => dir.to_string_lossy().into_owned(),
+    }
+}
+
+/// The GameNative custom-game id of a folder: the one already stored in its `.gamenative` file,
+/// otherwise a stable id derived from the Plume game id, which is written there so GameNative
+/// picks up the same number when the folder is added.
+pub fn gamenative_app_id(install_dir: &Path, game_id: &str) -> Result<i32> {
+    let path = install_dir.join(".gamenative");
+    let existing = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| {
+            let text = text.trim();
+            serde_json::from_str::<serde_json::Value>(text)
+                .ok()
+                .and_then(|v| v.get("appId").unwrap_or(&v).as_i64())
+        })
+        .and_then(|n| i32::try_from(n).ok())
+        .filter(|n| *n > 0);
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    let digest = Sha256::digest(game_id.as_bytes());
+    let mut first = [0u8; 4];
+    first.copy_from_slice(&digest[..4]);
+    let id = i32::try_from(u32::from_be_bytes(first) >> 1)
+        .unwrap_or(1)
+        .max(1);
+    std::fs::write(&path, format!("{{\"appId\":{id}}}")).map_err(|e| Error::io(&path, e))?;
+    Ok(id)
+}
+
+/// The `Exec=` value for a Winlator shortcut, or `None` when the path or arguments cannot be
+/// expressed safely. Winlator maps drive `D:` to `Download`, so only games below it qualify.
+fn winlator_exec(exe: &Path, target: &LaunchTarget, downloads_dir: &Path) -> Option<String> {
+    let rel = exe.strip_prefix(downloads_dir).ok()?.to_str()?;
+    // Winlator takes everything after the last "wine " as the path.
+    if rel.contains("wine ") || rel.contains(['"', '\\']) {
+        return None;
+    }
+    // Its parser strips escaping twice, so a separator is written as four backslashes.
+    let sep = "\\\\\\\\";
+    let mut exec = format!(
+        "wine D:{sep}{}",
+        rel.split('/').collect::<Vec<_>>().join(sep)
+    );
+    if !target.args.is_empty() {
+        // Arguments follow the file name; Winlator finds the split at the first space after
+        // the last dot, so an argument containing a dot would be read as part of the name.
+        let plain = |a: &String| !a.contains(['.', '\\', '"']) && !a.contains("wine ");
+        if !target.args.iter().all(plain) || !rel.contains('.') {
+            return None;
+        }
+        for a in &target.args {
+            exec.push(' ');
+            exec.push_str(a);
+        }
+    }
+    Some(exec)
+}
+
+/// Write `<library>/.shortcuts/<id>.desktop`, keeping anything Winlator added to it as long as
+/// the command is unchanged.
+fn write_winlator_shortcut(game: &WindowsGame<'_>, container: u32, exec: &str) -> Result<PathBuf> {
+    let dir = game
+        .install_dir
+        .parent()
+        .unwrap_or(game.install_dir)
+        .join(".shortcuts");
+    std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
+    let path = dir.join(format!("{}.desktop", game.id));
+    let exec_line = format!("Exec={exec}");
+    // Cmod reads `container_id=`, the Bionic forks read `container_id:`.
+    let container_lines = [
+        format!("container_id={container}"),
+        format!("container_id:{container}"),
+    ];
+    let current = std::fs::read_to_string(&path).unwrap_or_default();
+    let has = |line: &str| current.lines().any(|l| l == line);
+    if has(&exec_line) && container_lines.iter().all(|l| has(l)) {
+        return Ok(path);
+    }
+    let name: String = game.title.chars().filter(|c| !c.is_control()).collect();
+    let text = format!(
+        "[Desktop Entry]\nType=Application\nName={name}\n{exec_line}\n{}\n{}\n",
+        container_lines[0], container_lines[1]
+    );
+    std::fs::write(&path, text).map_err(|e| Error::io(&path, e))?;
+    Ok(path)
+}
+
+/// Remove the helper files [`prepare_handoff`] created outside the game folder.
+pub fn remove_handoff_files(install_dir: &Path, game_id: &str) {
+    if let Some(parent) = install_dir.parent() {
+        let _ = std::fs::remove_file(parent.join(".shortcuts").join(format!("{game_id}.desktop")));
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Native Android games
+// ---------------------------------------------------------------------------------------
+
+/// How an installed game can be run on Android.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AndroidRunner {
+    Apk,
+    Windows,
+    /// Neither an APK nor a Windows build (e.g. a Linux-only game).
+    Unsupported,
+}
+
+/// A declared Windows build wins over stray `.apk` files (companion apps and the like).
+pub fn runner_for(meta: &GameMeta, apks: &[PathBuf]) -> AndroidRunner {
+    if meta.launch.windows.is_some() {
+        AndroidRunner::Windows
+    } else if !apks.is_empty() {
+        AndroidRunner::Apk
+    } else {
+        AndroidRunner::Unsupported
+    }
+}
+
+/// Files with extension `ext` in `dir` and up to two folders below it, sorted.
+pub fn find_files(dir: &Path, ext: &str) -> Vec<PathBuf> {
+    fn walk(dir: &Path, ext: &str, depth: u32, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() && depth > 0 {
+                walk(&path, ext, depth - 1, out);
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+            {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, ext, 2, &mut out);
+    out.sort();
+    out
+}
+
+/// What the device's package parser says about one `.apk` file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ApkInfo {
+    pub path: String,
+    /// `None` when the file cannot be parsed on its own (split APKs often cannot).
+    pub package: Option<String>,
+    pub version_code: i64,
+}
+
+/// The files to install together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApkSet {
+    pub package: String,
+    pub version_code: i64,
+    pub paths: Vec<String>,
+}
+
+/// `split_*.apk` / `config.*.apk`, as written by split-APK export tools.
+fn is_split_name(path: &str) -> bool {
+    Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("split_") || n.starts_with("config."))
+}
+
+/// Choose one app from the APKs of a game: a base APK plus any splits next to it. Of several
+/// full APKs of the same app, the newest is used, preferring arm64 or universal builds.
+pub fn select_apk_set(infos: &[ApkInfo]) -> Result<ApkSet> {
+    let bases: Vec<&ApkInfo> = infos
+        .iter()
+        .filter(|i| i.package.is_some() && !is_split_name(&i.path))
+        .collect();
+    let packages: BTreeSet<&str> = bases.iter().filter_map(|i| i.package.as_deref()).collect();
+    if packages.len() > 1 {
+        return Err(Error::NoLaunchTarget(format!(
+            "this game holds APKs of several apps ({}); keep only one in the library folder",
+            packages.into_iter().collect::<Vec<_>>().join(", ")
+        )));
+    }
+    let abi_rank = |path: &str| {
+        let p = path.to_ascii_lowercase();
+        if p.contains("arm64") || p.contains("universal") {
+            2
+        } else if p.contains("x86") || p.contains("armv7") || p.contains("armeabi") {
+            0
+        } else {
+            1
+        }
+    };
+    let base = bases
+        .into_iter()
+        .max_by_key(|i| (i.version_code, abi_rank(&i.path)))
+        .ok_or_else(|| {
+            Error::NoLaunchTarget("Android cannot read any APK in this game's files".into())
+        })?;
+    let dir = Path::new(&base.path).parent();
+    let mut paths = vec![base.path.clone()];
+    paths.extend(
+        infos
+            .iter()
+            .filter(|i| is_split_name(&i.path) && Path::new(&i.path).parent() == dir)
+            .map(|i| i.path.clone()),
+    );
+    Ok(ApkSet {
+        package: base.package.clone().unwrap_or_default(),
+        version_code: base.version_code,
+        paths,
+    })
+}
+
+// ---------------------------------------------------------------------------------------
+// Save sync safety
+// ---------------------------------------------------------------------------------------
+
+/// Is this template certainly inside the game folder? Only such saves can be seen when the game
+/// runs in another app's sandbox.
+pub fn is_install_dir_template(template: &str) -> bool {
+    let t = template.trim().replace('\\', "/");
+    let Some(rest) = t.strip_prefix("<base>") else {
+        return false;
+    };
+    (rest.is_empty() || rest.starts_with('/'))
+        && rest.split('/').all(|part| {
+            part != ".." && {
+                let literal = part.replace("<storeUserId>", "").replace("<game>", "");
+                !literal.contains(['<', '>'])
+            }
+        })
+}
+
+/// Templates to sync when only the game folder is readable: all of them, or none. Syncing just
+/// the readable part would upload an incomplete save set over the complete one in the cloud.
+pub fn templates_in_install_dir(templates: Vec<String>) -> Vec<String> {
+    if templates.iter().all(|t| is_install_dir_template(t)) {
+        templates
+    } else {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(exe: &str, args: &[&str]) -> LaunchTarget {
+        LaunchTarget {
+            exe: exe.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            ..LaunchTarget::default()
+        }
+    }
+
+    /// Winlator's `StringUtils.unescape`, reproduced to check our quoting against it.
+    fn winlator_unescape(s: &str) -> String {
+        // replaceAll("\\\\([^\\\\]+)", "$1"): drop a backslash that precedes a non-backslash.
+        fn strip(s: &str) -> String {
+            let chars: Vec<char> = s.chars().collect();
+            chars
+                .iter()
+                .enumerate()
+                .filter(|(i, c)| **c != '\\' || chars.get(i + 1).is_none_or(|n| *n == '\\'))
+                .map(|(_, c)| *c)
+                .collect()
+        }
+        strip(&strip(s)).replace("\\\\", "\\").trim().to_string()
+    }
+
+    fn winlator_path(exec: &str) -> String {
+        let at = exec.rfind("wine ").unwrap();
+        winlator_unescape(&exec[at + 4..])
+    }
+
+    fn installed_game(exe: &str) -> (tempfile::TempDir, PathBuf) {
+        let downloads = tempfile::tempdir().unwrap();
+        let dir = downloads.path().join("Plume/my-game");
+        let path = dir.join(exe);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"MZ").unwrap();
+        (downloads, dir)
+    }
+
+    #[test]
+    fn winlator_exec_round_trips_through_its_parser() {
+        let d = Path::new("/sd/Download");
+        let exe = d.join("Plume/my-game/Bin Dir/The Game.exe");
+        let exec = winlator_exec(&exe, &target("", &[]), d).unwrap();
+        assert_eq!(
+            winlator_path(&exec),
+            "D:\\Plume\\my-game\\Bin Dir\\The Game.exe"
+        );
+        let exec = winlator_exec(&exe, &target("", &["-windowed"]), d).unwrap();
+        assert!(winlator_path(&exec).ends_with("The Game.exe -windowed"));
+        assert!(winlator_exec(&exe, &target("", &["-scale=1.5"]), d).is_none());
+        assert!(winlator_exec(Path::new("/elsewhere/a.exe"), &target("", &[]), d).is_none());
+    }
+
+    #[test]
+    fn winlator_handoff_writes_a_shortcut_and_passes_the_container() {
+        let (downloads, dir) = installed_game("Game.exe");
+        let t = target("Game.exe", &[]);
+        let game = WindowsGame {
+            id: "my-game",
+            title: "My Game",
+            install_dir: &dir,
+            target: &t,
+        };
+        let opts = HandOffOptions {
+            downloads_dir: downloads.path(),
+            winlator_container: 3,
+        };
+        let app = compat_app("winlator-cmod").unwrap();
+        let h = prepare_handoff(app, true, &game, &opts).unwrap();
+        assert!(h.direct);
+        assert_eq!(h.intent.int_extras["container_id"], 3);
+        let path = PathBuf::from(&h.intent.string_extras["shortcut_path"]);
+        assert_eq!(
+            path,
+            downloads.path().join("Plume/.shortcuts/my-game.desktop")
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("container_id=3\ncontainer_id:3\n"), "{text}");
+
+        // Settings Winlator adds survive the next launch.
+        std::fs::write(&path, format!("{text}[Extra Data]\nfoo=1\n")).unwrap();
+        prepare_handoff(app, true, &game, &opts).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("foo=1"));
+
+        remove_handoff_files(&dir, "my-game");
+        assert!(!path.exists());
+
+        // Not exported on this device: just open the app and say what to do.
+        let h = prepare_handoff(app, false, &game, &opts).unwrap();
+        assert!(!h.direct && h.intent.activity.is_none() && h.intent.action.is_none());
+        assert!(
+            h.message.contains("Download/Plume/my-game"),
+            "{}",
+            h.message
+        );
+    }
+
+    #[test]
+    fn gamenative_handoff_uses_the_folders_own_id() {
+        let (downloads, dir) = installed_game("Game.exe");
+        let t = target("Game.exe", &[]);
+        let game = WindowsGame {
+            id: "my-game",
+            title: "My Game",
+            install_dir: &dir,
+            target: &t,
+        };
+        let opts = HandOffOptions {
+            downloads_dir: downloads.path(),
+            winlator_container: 1,
+        };
+        let app = compat_app("gamenative").unwrap();
+        let h = prepare_handoff(app, true, &game, &opts).unwrap();
+        assert_eq!(h.intent.action.as_deref(), Some(GAMENATIVE_ACTION));
+        assert_eq!(h.intent.string_extras["game_source"], "CUSTOM_GAME");
+        let id = h.intent.int_extras["app_id"];
+        assert!(id > 0);
+        assert_eq!(gamenative_app_id(&dir, "my-game").unwrap(), id);
+        // GameNative may renumber a folder; its file wins.
+        std::fs::write(dir.join(".gamenative"), r#"{"appId":42,"releaseDate":1}"#).unwrap();
+        assert_eq!(gamenative_app_id(&dir, "my-game").unwrap(), 42);
+    }
+
+    #[test]
+    fn missing_executable_is_an_error() {
+        let (downloads, dir) = installed_game("Game.exe");
+        let t = target("Other.exe", &[]);
+        let game = WindowsGame {
+            id: "my-game",
+            title: "My Game",
+            install_dir: &dir,
+            target: &t,
+        };
+        let opts = HandOffOptions {
+            downloads_dir: downloads.path(),
+            winlator_container: 1,
+        };
+        assert!(prepare_handoff(&COMPAT_APPS[0], true, &game, &opts).is_err());
+    }
+
+    #[test]
+    fn picks_preferred_then_direct_then_any() {
+        let installed = vec![
+            ("gamehub".to_string(), false),
+            ("gamenative".to_string(), true),
+        ];
+        assert_eq!(
+            pick_compat_app(None, &installed).unwrap().0.id,
+            "gamenative"
+        );
+        assert_eq!(
+            pick_compat_app(Some("gamehub"), &installed).unwrap().0.id,
+            "gamehub"
+        );
+        assert_eq!(
+            pick_compat_app(Some("winlator-cmod"), &installed)
+                .unwrap()
+                .0
+                .id,
+            "gamenative"
+        );
+        assert_eq!(
+            pick_compat_app(None, &installed[..1]).unwrap().0.id,
+            "gamehub"
+        );
+        assert!(pick_compat_app(None, &[]).is_none());
+    }
+
+    fn apk(path: &str, package: Option<&str>, version_code: i64) -> ApkInfo {
+        ApkInfo {
+            path: path.into(),
+            package: package.map(str::to_string),
+            version_code,
+        }
+    }
+
+    #[test]
+    fn apk_sets_hold_one_base_and_its_splits() {
+        let set = select_apk_set(&[
+            apk("/g/base.apk", Some("a.b"), 7),
+            apk("/g/split_config.arm64_v8a.apk", None, 0),
+            apk("/g/other/split_x.apk", None, 0),
+        ])
+        .unwrap();
+        assert_eq!(set.package, "a.b");
+        assert_eq!(
+            set.paths,
+            vec!["/g/base.apk", "/g/split_config.arm64_v8a.apk"]
+        );
+        let set = select_apk_set(&[
+            apk("/g/game-armv7.apk", Some("a.b"), 7),
+            apk("/g/game-arm64.apk", Some("a.b"), 7),
+            apk("/g/old.apk", Some("a.b"), 6),
+        ])
+        .unwrap();
+        assert_eq!(set.paths, vec!["/g/game-arm64.apk"]);
+        assert!(select_apk_set(&[
+            apk("/g/a.apk", Some("a.a"), 1),
+            apk("/g/b.apk", Some("b.b"), 1)
+        ])
+        .is_err());
+        assert!(select_apk_set(&[apk("/g/broken.apk", None, 0)]).is_err());
+    }
+
+    #[test]
+    fn only_saves_wholly_inside_the_game_folder_are_synced() {
+        for ok in [
+            "<base>",
+            "<base>/Saves",
+            "<base>\\save\\<storeUserId>\\*.sav",
+        ] {
+            assert!(is_install_dir_template(ok), "{ok}");
+        }
+        for bad in [
+            "<winAppData>/Game",
+            "<root>/x",
+            "<base>/../x",
+            "<base>x",
+            "<base>/<home>",
+            "C:/x",
+        ] {
+            assert!(!is_install_dir_template(bad), "{bad}");
+        }
+        let mixed = vec!["<base>/a".to_string(), "<winDocuments>/b".to_string()];
+        assert!(templates_in_install_dir(mixed).is_empty());
+    }
+}

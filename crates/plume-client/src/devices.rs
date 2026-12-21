@@ -22,7 +22,7 @@ use crate::fmt::human_bytes;
 use crate::saves;
 use crate::state::FileStamp;
 use crate::types::{DeviceSyncReport, InstallPhase, InstallProgress, ProgressSink, SyncOutcome};
-use crate::{BusyGuard, Inner, Plume};
+use crate::{BusyGuard, Plume};
 
 /// How often a running command's progress is reported.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
@@ -356,7 +356,7 @@ impl Plume {
         if meta.saves.disabled {
             return Ok(None);
         }
-        let mode = Inner::mode_for(&meta);
+        let mode = self.inner.mode_for(&meta);
         let ctx = self
             .inner
             .game_ctx(id, title, install_dir, &meta, &set, mode)

@@ -33,8 +33,8 @@ pub(crate) struct GameCtx {
 }
 
 /// Snapshot of the save files currently on disk.
-struct LocalSaves {
-    revision: String,
+pub(crate) struct LocalSaves {
+    pub(crate) revision: String,
     file_count: u64,
     size: u64,
     newest_mtime: Option<i64>,
@@ -51,7 +51,7 @@ fn now() -> i64 {
 }
 
 impl Inner {
-    async fn local_saves(&self, g: &GameCtx) -> Result<LocalSaves> {
+    pub(crate) async fn local_saves(&self, g: &GameCtx) -> Result<LocalSaves> {
         let roots = g.roots.clone();
         blocking(move || {
             let files = collect_save_files(&roots)?;

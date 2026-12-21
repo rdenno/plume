@@ -622,3 +622,37 @@ trait SyncUi { fn on_achievement(&self, _: &AchievementNotice) {} }  // default 
 `PlayReport.achievements_unlocked: Vec<String>`. CLI: `plume playtime [id]`,
 `plume achievements <id> [--all]`; `plume info` shows both. Desktop: Tauri commands
 `playtime`, `achievements`, `achievement_icon`; event `achievement-unlocked`.
+
+## 8. Android
+
+The desktop app also builds for Android ([ANDROID.md](ANDROID.md)).
+
+### 8.1 Client additions
+```rust
+pub struct Config { /* … */
+    pub android_compat_app: Option<String>, // id from `android::COMPAT_APPS`; None = automatic
+    pub winlator_container: u32,            // 1
+}
+impl Config { pub fn load_or_create(path: &Path, default: impl FnOnce() -> Config) -> Result<Config>; }
+impl Plume {
+    pub fn open_or_create(path: impl Into<PathBuf>, default: impl FnOnce() -> Config) -> Result<Plume>;
+    pub fn set_sandboxed_saves(&self, on: bool);   // default: true on Android
+    pub async fn local_game(&self, id: &str) -> Result<LocalGame>;        // record + meta
+    pub async fn save_reach(&self, id: &str) -> Result<SaveReach>;        // reachable|sandboxed|none
+    pub async fn has_unsynced_saves(&self, id: &str) -> Result<bool>;
+    pub fn mark_played(&self, id: &str) -> Result<()>;
+}
+```
+`plume_client::android` holds the pure parts: runner choice, the compatibility app table, launch
+intents, Winlator shortcut files and APK set selection.
+
+### 8.2 Sandboxed saves
+Games run inside other apps, so Plume can read only their install folder. A game is synced only
+if **every** effective save template is inside `<base>`; otherwise it is not synced at all. A
+partial save set must never be uploaded.
+
+### 8.3 Desktop-app commands
+`platform_info` → `{android}`; `android_status` → `{storage_access, can_install_packages,
+library_dir, apps: [{id, name, installed, direct}]}`; `android_request_storage`;
+`android_request_install_permission`. On Android `play` also returns `handoff: string`, what was
+started in another app. Kotlin side: `gen/android/app/src/main/java/dev/plume/launcher/`.
