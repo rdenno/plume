@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use plume_core::api::{GameInfo, SavePathSource};
+use plume_core::api::{DeviceCommand, GameInfo, SavePathSource};
 use plume_core::meta::Platform;
 use plume_core::sync::ConflictChoice;
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,9 @@ pub struct InstallRecord {
 /// Receives install / verify progress. Calls are throttled and may come from any thread.
 pub trait ProgressSink: Send + Sync {
     fn on_progress(&self, p: &InstallProgress);
+    /// A remote command started (`running`) or stopped during `device_sync`. Any other
+    /// status means this device is no longer working on it (`pending`: it will retry).
+    fn on_command(&self, _command: &DeviceCommand) {}
 }
 
 /// A [`ProgressSink`] that ignores everything.
@@ -91,6 +94,17 @@ pub struct InstallReport {
     pub downloaded_bytes: u64,
     pub removed_files: usize,
     pub up_to_date_files: usize,
+}
+
+/// What one [`crate::Plume::device_sync`] pass did.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DeviceSyncReport {
+    /// This device is opted in (`remote_manage`).
+    pub accepts_commands: bool,
+    /// Commands this pass executed, in their final state.
+    pub executed: Vec<DeviceCommand>,
+    /// Commands left queued because their game was busy (playing, installing, ...).
+    pub deferred: usize,
 }
 
 /// User interaction needed by save sync.

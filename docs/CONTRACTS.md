@@ -41,7 +41,7 @@ incremental (rehash only files whose size/mtime changed).
 Auth: `Authorization: Bearer <token>` (or `?token=`) on every route except `GET /api/v1/info`
 and the dashboard `GET /`. Errors are JSON `plume_core::api::ApiError` with `code` one of
 `unauthorized`, `not_found`, `no_saves`, `bad_request`, `revision_mismatch`, `conflict`,
-`payload_too_large`, `internal`.
+`payload_too_large`, `internal` (later rounds add `not_ready` and `invalid_state`).
 
 | Method | Path | Notes |
 | --- | --- | --- |
@@ -465,3 +465,61 @@ CLI: `plume discover [--section ID]`, `plume discover browse [--category C] [--s
 `plume discover want <key>`, `plume launch <id>` (candidates + current),
 `plume launch <id> --pin <exe> [--platform P] [-- args]`, `plume launch <id> --unpin [--platform P]`.
 `plume games` shows `source.status` for non-ready games.
+
+## 6. Round 4: managing installs on other devices
+
+Types in `plume_core::api`: `DevicePlatform` (`windows|linux|macos|android`, separate from the
+game-build `Platform`), `InstalledGame`, `DeviceReport`, `Device`, `CommandAction`, `CommandStatus`
+(`can_become` is the state machine), `DeviceCommand`, `NewDeviceCommand`, `DeviceCommandPatch`,
+`DEVICE_ONLINE_SECS` (90). Routes, status codes and transitions: [API.md](API.md#devices-and-remote-installs).
+Server tables `devices` and `device_commands` (migration `0005`).
+
+### 6.1 Client
+
+Config key `remote_manage` (bool, default `false`): the opt-in, sent as `accepts_commands`.
+
+```rust
+impl Plume {
+    pub async fn devices(&self) -> Result<Vec<Device>>;
+    pub async fn send_device_command(&self, device_id: &str, action: CommandAction, game_id: &str)
+        -> Result<DeviceCommand>;
+    pub async fn cancel_device_command(&self, device_id: &str, cmd_id: i64) -> Result<()>;
+    pub async fn forget_device(&self, id: &str) -> Result<()>;
+    pub fn device_report(&self) -> DeviceReport;
+    pub async fn device_sync(&self, progress: Arc<dyn ProgressSink>) -> Result<DeviceSyncReport>;
+}
+pub struct DeviceSyncReport { pub accepts_commands: bool, pub executed: Vec<DeviceCommand>,
+                              pub deferred: usize }
+pub trait ProgressSink: Send + Sync {
+    fn on_progress(&self, p: &InstallProgress);
+    fn on_command(&self, _command: &DeviceCommand) {}   // a remote command started or stopped
+}
+```
+
+`device_sync` is one pass: heartbeat, then (only with `remote_manage`) claim, execute and report
+each open command, heartbeating while it runs. Call it about every 30 s. A busy game's command
+stays queued. A command interrupted by an unreachable server stays `running` and is resumed.
+
+Every per-game operation also takes an OS file lock (`<data_dir>/locks/`), so the desktop app, the
+CLI and `plume agent` on one machine never work on the same game at once. `state.json` is re-read
+before each write for the same reason.
+
+### 6.2 Remote uninstall
+
+Never removes Wine prefixes or save backups. In order:
+
+1. Upload saves changed since the last sync. If that is not possible (conflict, server error), or
+   the save location is unknown while an upload is pending, fail the command and remove nothing.
+2. Delete only files Plume downloaded whose size and mtime are unchanged, partial downloads and
+   directories that became empty. Saves, settings and other files written into the install folder
+   stay, and the command message says where.
+
+### 6.3 CLI and desktop
+
+`plume devices [list]`, `plume devices install|uninstall <device> <game>` (device id or name),
+`plume devices cancel <device> <command>`, `plume devices forget <device>`,
+`plume agent [--interval SECS] [--once]` (loop for headless machines; 5 to 80 s, default 30).
+
+Desktop: Tauri commands `devices`, `send_device_command`, `cancel_device_command`, `forget_device`;
+`device_sync` runs every 30 s while the app is open (not in `--play` mode) and emits
+`install-progress` and `remote-command` (a `DeviceCommand`).

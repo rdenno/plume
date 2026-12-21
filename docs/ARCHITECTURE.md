@@ -213,6 +213,19 @@ computes `local_rev` and asks the server for the head. `plume_core::sync::decide
 On a conflict the losing side is archived to `save-backups/<id>/` and kept for 30 days. If the
 post-exit upload fails, the game is marked `pending_upload` and handled at the next launch.
 
+## Remote management
+
+One device can install and uninstall games on another. Nothing connects to a device: each one polls.
+It sends a heartbeat (`PUT /api/v1/devices/{id}`) with its installed games, and the reply carries
+the commands queued for it, so this works behind NAT and commands simply wait while it is off. The
+device claims a command before acting (`pending` -> `running`), runs the normal install engine,
+reports progress and finishes with `done` or `failed`.
+
+The device decides whether to obey: `remote_manage` is off by default and is checked before every
+command. A remote uninstall is weaker than a local one: saves are uploaded first (or it refuses),
+prefixes are never touched, and only unchanged downloaded files are deleted. Routes are in
+[API.md](API.md#devices-and-remote-installs), details in [CONTRACTS.md](CONTRACTS.md#62-remote-uninstall).
+
 ## Wishlist and integrations
 
 `/api/v1/wishlist` stores desired games (`wanted`, `downloading`, `available`) with `igdb_id`,
@@ -229,6 +242,10 @@ Static bearer tokens (`tokens` / `PLUME_TOKENS`) are already implemented: every 
 token is configured, auth is disabled and the server warns. TLS is expected to be terminated by a
 reverse proxy ([SELF_HOSTING.md](SELF_HOSTING.md#reverse-proxy)). Paths served from the library are
 validated against the manifest, so traversal is not possible.
+
+Tokens have no scopes, so any token holder can queue installs and uninstalls on every device that
+opted in to [remote management](#remote-management). A command can only name a game and one of those
+two actions; it cannot run a program or choose a path.
 
 ## Deviations from the original design
 

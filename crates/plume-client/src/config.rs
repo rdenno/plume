@@ -34,6 +34,9 @@ pub struct Config {
     pub ludusavi_manifest: Option<PathBuf>,
     /// Parallel file downloads during install.
     pub download_concurrency: usize,
+    /// Opt in to remote management: other devices signed in to the same server may queue
+    /// installs and uninstalls that this device executes. Off by default.
+    pub remote_manage: bool,
     /// Overrides the user's home directory when expanding save path templates.
     /// Intended for tests and sandboxes.
     #[doc(hidden)]
@@ -56,6 +59,7 @@ impl Default for Config {
             default_proton: None,
             ludusavi_manifest: None,
             download_concurrency: 4,
+            remote_manage: false,
             home_override: None,
         }
     }
@@ -180,11 +184,18 @@ impl Config {
                 }
                 self.download_concurrency = n;
             }
+            "remote_manage" => {
+                self.remote_manage = match value.trim().to_ascii_lowercase().as_str() {
+                    "true" | "on" | "yes" | "1" => true,
+                    "false" | "off" | "no" | "0" => false,
+                    _ => return Err(Error::Config(format!("'{value}' is not true or false"))),
+                };
+            }
             _ => {
                 return Err(Error::Config(format!(
                     "unknown config key '{key}' (valid: server_url, token, device_name, \
                      library_dir, prefixes_dir, data_dir, umu_run, default_proton, \
-                     ludusavi_manifest, download_concurrency)"
+                     ludusavi_manifest, download_concurrency, remote_manage)"
                 )))
             }
         }
@@ -233,5 +244,9 @@ mod tests {
         assert!(c.set_key("bogus", "x").is_err());
         c.set_key("token", "none").unwrap();
         assert!(c.token.is_none());
+        assert!(!c.remote_manage, "remote management is opt-in");
+        c.set_key("remote_manage", "on").unwrap();
+        assert!(c.remote_manage);
+        assert!(c.set_key("remote_manage", "maybe").is_err());
     }
 }

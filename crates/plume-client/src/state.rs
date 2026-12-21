@@ -72,6 +72,16 @@ impl StateStore {
         Ok(StateStore { path, state })
     }
 
+    /// Re-read the file, picking up what another Plume process (app, CLI, agent) wrote.
+    /// A missing or unreadable file leaves the in-memory state as it is.
+    pub fn reload(&mut self) {
+        if let Ok(bytes) = std::fs::read(&self.path) {
+            if let Ok(state) = serde_json::from_slice(&bytes) {
+                self.state = state;
+            }
+        }
+    }
+
     /// Write atomically: temp file in the same directory, fsync, rename.
     pub fn save(&self) -> Result<()> {
         use std::io::Write;

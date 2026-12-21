@@ -16,6 +16,7 @@
 mod api;
 pub mod config;
 mod detect;
+mod devices;
 pub mod error;
 pub mod fmt;
 mod install;
@@ -32,12 +33,13 @@ use std::sync::{Arc, Mutex, RwLock};
 
 pub use plume_core;
 pub use plume_core::api::{
-    BrowsePage, BrowseQuery, DetectedSavePaths, DiscoverCategory, DiscoverDetail, DiscoverHome,
-    DiscoverItem, DiscoverSection, GameArt, GameInfo, GameMetadata, GameSource, LaunchCandidate,
-    LaunchPin, LaunchSource, LaunchSources, MetadataCandidate, MetadataMatchRequest,
-    MetadataSource, NewWishlistItem, SavePathSet, SavePathSource, SaveRevision, ScanReport,
-    SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus, VideoLink, WishlistItem,
-    ART_KINDS,
+    BrowsePage, BrowseQuery, CommandAction, CommandStatus, DetectedSavePaths, Device,
+    DeviceCommand, DevicePlatform, DeviceReport, DiscoverCategory, DiscoverDetail, DiscoverHome,
+    DiscoverItem, DiscoverSection, GameArt, GameInfo, GameMetadata, GameSource, InstalledGame,
+    LaunchCandidate, LaunchPin, LaunchSource, LaunchSources, MetadataCandidate,
+    MetadataMatchRequest, MetadataSource, NewWishlistItem, SavePathSet, SavePathSource,
+    SaveRevision, ScanReport, SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus,
+    VideoLink, WishlistItem, ART_KINDS,
 };
 pub use plume_core::meta::Platform;
 pub use plume_core::sync::ConflictChoice;
@@ -46,6 +48,8 @@ pub use crate::config::Config;
 pub use crate::error::{Error, Result};
 pub use crate::steam::default_launcher;
 pub use crate::types::*;
+
+use sha2::{Digest, Sha256};
 
 use crate::api::ApiClient;
 use crate::savesync::GameCtx;
@@ -64,6 +68,8 @@ pub(crate) struct Inner {
     api: RwLock<Arc<ApiClient>>,
     state: Mutex<StateStore>,
     busy: Mutex<HashSet<String>>,
+    /// One `device_sync` pass at a time.
+    device_sync: tokio::sync::Mutex<()>,
     ludusavi: Mutex<Option<(PathBuf, Arc<saves::LudusaviIndex>)>>,
 }
 
@@ -85,9 +91,18 @@ impl Inner {
         f(&g.state)
     }
 
-    /// Mutate state and persist it atomically.
+    pub(crate) fn reload_state(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reload();
+    }
+
+    /// Mutate state and persist it atomically. The file is re-read first, so changes made
+    /// by another process meanwhile are not overwritten.
     pub(crate) fn with_state<R>(&self, f: impl FnOnce(&mut State) -> R) -> Result<R> {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.reload();
         let r = f(&mut g.state);
         g.save()?;
         Ok(r)
@@ -265,10 +280,12 @@ struct DetectPlan {
     manifest: HashSet<String>,
 }
 
-/// Marks a game as busy until dropped.
+/// Marks a game as busy until dropped, in this process and (through a file lock) in every
+/// other Plume process that shares the data directory.
 struct BusyGuard {
     inner: Arc<Inner>,
     id: String,
+    lock: Option<std::fs::File>,
 }
 
 impl BusyGuard {
@@ -277,15 +294,51 @@ impl BusyGuard {
         if !set.insert(id.to_string()) {
             return Err(Error::Busy(id.to_string()));
         }
-        Ok(BusyGuard {
-            inner: inner.clone(),
-            id: id.to_string(),
-        })
+        match lock_game(&inner.cfg().data_dir, id) {
+            Ok(lock) => Ok(BusyGuard {
+                inner: inner.clone(),
+                id: id.to_string(),
+                lock,
+            }),
+            Err(GameLocked) => {
+                set.remove(id);
+                Err(Error::Busy(id.to_string()))
+            }
+        }
+    }
+}
+
+struct GameLocked;
+
+/// Take the OS lock of a game. It is released when the file is closed, also when the process
+/// dies. `Ok(None)` where the filesystem cannot lock: only the in-process guard applies.
+fn lock_game(data_dir: &Path, id: &str) -> Result<Option<std::fs::File>, GameLocked> {
+    let dir = data_dir.join("locks");
+    let name = format!("{}.lock", hex::encode(Sha256::digest(id.as_bytes())));
+    let file = std::fs::create_dir_all(&dir).and_then(|()| {
+        std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(name))
+    });
+    let Ok(file) = file else {
+        return Ok(None);
+    };
+    match fs4::fs_std::FileExt::try_lock_exclusive(&file) {
+        Ok(true) => Ok(Some(file)),
+        Ok(false) => Err(GameLocked),
+        Err(_) => Ok(None),
     }
 }
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
+        // Unlock explicitly: closing is not enough while a child process being spawned on
+        // another thread still holds a duplicate of the descriptor.
+        if let Some(file) = &self.lock {
+            let _ = fs4::fs_std::FileExt::unlock(file);
+        }
         self.inner
             .busy
             .lock()
@@ -330,6 +383,7 @@ impl Plume {
                 api: RwLock::new(Arc::new(api)),
                 state: Mutex::new(state),
                 busy: Mutex::new(HashSet::new()),
+                device_sync: tokio::sync::Mutex::new(()),
                 ludusavi: Mutex::new(None),
             }),
         })
@@ -408,6 +462,16 @@ impl Plume {
         force_rehash: bool,
     ) -> Result<InstallReport> {
         let _guard = BusyGuard::acquire(&self.inner, id)?;
+        self.install_locked(id, progress, force_rehash).await
+    }
+
+    /// [`Plume::install_impl`] for a caller that already holds the game's [`BusyGuard`].
+    async fn install_locked(
+        &self,
+        id: &str,
+        progress: Arc<dyn ProgressSink>,
+        force_rehash: bool,
+    ) -> Result<InstallReport> {
         let cfg = self.inner.cfg();
         let api = self.inner.api();
         let info = api.game(id).await?;

@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use plume_client::{
-    Config, ConflictChoice, ConflictInfo, Error, InstallPhase, InstallProgress, NullProgress,
-    PlayOptions, Plume, ProgressSink, SyncOutcome, SyncUi,
+    CommandAction, CommandStatus, Config, ConflictChoice, ConflictInfo, DeviceCommand, Error,
+    InstallPhase, InstallProgress, NullProgress, PlayOptions, Plume, ProgressSink, SyncOutcome,
+    SyncUi,
 };
 
 const GAME: &str = "testgame";
@@ -826,4 +827,186 @@ async fn wrong_ludusavi_entry_is_corrected_by_detection() {
     // The detected directory (slot1.sav plus the game's own log files inside it) was uploaded.
     let head = &a.plume.save_history(AUTO).await.unwrap()[0];
     assert!(head.file_count >= 1);
+}
+
+// ---------------------------------------------------------------------------------------
+// Remote management: one device queues commands, another executes them.
+// ---------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct CommandLog(Mutex<Vec<CommandStatus>>);
+
+impl ProgressSink for CommandLog {
+    fn on_progress(&self, _: &InstallProgress) {}
+    fn on_command(&self, c: &DeviceCommand) {
+        self.0.lock().unwrap().push(c.status);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_commands_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let library = make_library(tmp.path());
+    let server = TestServer::start(&library, &tmp.path().join("server-data"), 0);
+    let desk = Device::new(tmp.path(), "desk", &server.url());
+    let deck = Device::new(tmp.path(), "deck", &server.url());
+    let deck_id = "device-deck";
+    let sync = |d: &Device| {
+        let plume = d.plume.clone();
+        async move { plume.device_sync(NullProgress::arc()).await.unwrap() }
+    };
+
+    // Not opted in: reports itself, refuses commands.
+    let r = sync(&deck).await;
+    assert!(!r.accepts_commands && r.executed.is_empty());
+    let err = desk
+        .plume
+        .send_device_command(deck_id, CommandAction::Install, GAME)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Api { status: 400, .. }), "{err}");
+
+    let mut cfg = deck.plume.config();
+    cfg.remote_manage = true;
+    deck.plume.set_config(cfg).unwrap();
+    sync(&deck).await;
+
+    // Queued while the device is away, executed on its next pass.
+    let cmd = desk
+        .plume
+        .send_device_command(deck_id, CommandAction::Install, GAME)
+        .await
+        .unwrap();
+    assert_eq!(cmd.status, CommandStatus::Pending);
+    let log = Arc::new(CommandLog::default());
+    let r = deck.plume.device_sync(log.clone()).await.unwrap();
+    assert_eq!(r.executed.len(), 1);
+    assert_eq!(
+        r.executed[0].status,
+        CommandStatus::Done,
+        "{:?}",
+        r.executed
+    );
+    assert_eq!(
+        *log.0.lock().unwrap(),
+        [CommandStatus::Running, CommandStatus::Done]
+    );
+    assert!(deck.install_dir().join("data/big.bin").exists());
+    let devices = desk.plume.devices().await.unwrap();
+    let seen = devices.iter().find(|d| d.id == deck_id).unwrap();
+    assert!(seen.online && seen.free_bytes.is_some());
+    assert_eq!(seen.installed[0].game_id, GAME);
+    assert_eq!(seen.commands.last().unwrap().progress, Some(1.0));
+
+    // Installing what is already current leaves files the game changed alone.
+    let small = deck.install_dir().join("data/small.txt");
+    write(&small, "changed by the game");
+    desk.plume
+        .send_device_command(deck_id, CommandAction::Install, GAME)
+        .await
+        .unwrap();
+    assert_eq!(sync(&deck).await.executed[0].status, CommandStatus::Done);
+    assert_eq!(
+        std::fs::read_to_string(&small).unwrap(),
+        "changed by the game"
+    );
+
+    // A cancelled command never runs.
+    let cmd = desk
+        .plume
+        .send_device_command(deck_id, CommandAction::Uninstall, GAME)
+        .await
+        .unwrap();
+    desk.plume
+        .cancel_device_command(deck_id, cmd.id)
+        .await
+        .unwrap();
+    assert!(sync(&deck).await.executed.is_empty());
+    assert!(deck.install_dir().join("run.sh").exists());
+
+    // Saves that were never uploaded are uploaded before an uninstall; player files and
+    // the prefix stay.
+    deck.script_next_save("from the deck");
+    deck.plume
+        .play(GAME, Arc::new(NoDialogs), PlayOptions::default())
+        .await
+        .unwrap();
+    write(&deck.save_file(), "changed, not uploaded");
+    write(
+        &deck.install_dir().join("data/small.txt"),
+        "edited by the game",
+    );
+    write(&deck.install_dir().join("data/user.cfg"), "settings");
+    let prefix_file = deck.root.join("prefixes").join(GAME).join("marker");
+    write(&prefix_file, "prefix");
+    desk.plume
+        .send_device_command(deck_id, CommandAction::Uninstall, GAME)
+        .await
+        .unwrap();
+    let r = sync(&deck).await;
+    assert_eq!(
+        r.executed[0].status,
+        CommandStatus::Done,
+        "{:?}",
+        r.executed
+    );
+    assert!(deck.plume.installed().is_empty());
+    assert!(!deck.install_dir().join("data/big.bin").exists());
+    assert!(deck.install_dir().join("data/small.txt").exists());
+    assert!(deck.install_dir().join("data/user.cfg").exists());
+    assert!(prefix_file.exists());
+    assert_eq!(deck.read_save(), "changed, not uploaded");
+    assert_eq!(desk.plume.save_history(GAME).await.unwrap().len(), 2);
+
+    // With a save conflict the uninstall is refused and nothing is removed.
+    desk.plume
+        .send_device_command(deck_id, CommandAction::Install, GAME)
+        .await
+        .unwrap();
+    // A command left `running` by an interrupted session is resumed.
+    let queued = desk.plume.devices().await.unwrap();
+    let id = queued
+        .iter()
+        .find(|d| d.id == deck_id)
+        .and_then(|d| d.commands.last())
+        .unwrap()
+        .id;
+    reqwest::Client::new()
+        .patch(format!(
+            "{}/api/v1/devices/{deck_id}/commands/{id}",
+            server.url()
+        ))
+        .bearer_auth(TOKEN)
+        .header("content-type", "application/json")
+        .body(r#"{"status":"running"}"#)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(sync(&deck).await.executed[0].status, CommandStatus::Done);
+    sync_cloud(&deck).await;
+    desk.plume.install(GAME, NullProgress::arc()).await.unwrap();
+    sync_cloud(&desk).await;
+    write(&desk.save_file(), "newer on the desk");
+    sync_cloud(&desk).await;
+    write(&deck.save_file(), "diverged on the deck");
+    desk.plume
+        .send_device_command(deck_id, CommandAction::Uninstall, GAME)
+        .await
+        .unwrap();
+    let r = sync(&deck).await;
+    assert_eq!(r.executed[0].status, CommandStatus::Failed);
+    let why = r.executed[0].message.clone().unwrap();
+    assert!(why.contains("not uploaded"), "{why}");
+    assert!(deck.install_dir().join("data/big.bin").exists());
+    assert_eq!(deck.read_save(), "diverged on the deck");
+
+    desk.plume.forget_device(deck_id).await.unwrap();
+    assert!(desk.plume.devices().await.unwrap().is_empty());
+}
+
+/// Sync a device's saves with the server; no dialog is expected.
+async fn sync_cloud(d: &Device) {
+    d.plume.sync_saves(GAME, Arc::new(NoDialogs)).await.unwrap();
 }
