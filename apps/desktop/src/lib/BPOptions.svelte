@@ -10,9 +10,11 @@
   const busy = $derived(!!store.activity[id]);
   let confirming = $state(false);
 
-  function run(fn: () => void) {
+  // Closing clears the parent's id, which this component reads live, so take it first.
+  function run(fn: (gameId: string) => void) {
+    const gameId = id;
     onclose();
-    fn();
+    fn(gameId);
   }
   function back() {
     if (confirming) confirming = false;
@@ -26,22 +28,22 @@
       <h2>{game.info.title}</h2>
       {#if confirming}
         <p>Remove this game from this device? Cloud saves are not affected.</p>
-        <button class="item danger" data-autofocus onclick={() => run(() => store.uninstall(id, false))}>Uninstall</button>
-        <button class="item danger" onclick={() => run(() => store.uninstall(id, true))}>Uninstall and delete Wine prefix</button>
+        <button class="item danger" data-autofocus onclick={() => run((g) => store.uninstall(g, false))}>Uninstall</button>
+        <button class="item danger" onclick={() => run((g) => store.uninstall(g, true))}>Uninstall and delete Wine prefix</button>
         <button class="item" onclick={() => (confirming = false)}>Keep</button>
       {:else}
         {#if game.install}
-          <button class="item" data-autofocus disabled={busy} onclick={() => run(() => store.play(id))}>Play</button>
-          <button class="item" disabled={busy} onclick={() => run(() => store.syncOnly(id))}>Sync saves</button>
-          <button class="item" disabled={busy} onclick={() => run(() => store.install(id, true))}>Verify files</button>
-          <button class="item" onclick={() => run(() => store.addToSteam([id]))}>Add to Steam</button>
-          <button class="item" onclick={() => run(() => store.removeFromSteam([id]))}>Remove from Steam</button>
+          <button class="item" data-autofocus disabled={busy} onclick={() => run((g) => store.play(g))}>Play</button>
+          <button class="item" disabled={busy} onclick={() => run((g) => store.syncOnly(g))}>Sync saves</button>
+          <button class="item" disabled={busy} onclick={() => run((g) => store.install(g, true))}>Verify files</button>
+          <button class="item" onclick={() => run((g) => store.addToSteam([g]))}>Add to Steam</button>
+          <button class="item" onclick={() => run((g) => store.removeFromSteam([g]))}>Remove from Steam</button>
         {:else}
-          <button class="item" data-autofocus disabled={busy || !ready} onclick={() => run(() => store.install(id))}>{ready ? "Install" : "Install (not ready)"}</button>
+          <button class="item" data-autofocus disabled={busy || !ready} onclick={() => run((g) => store.install(g))}>{ready ? "Install" : "Install (not ready)"}</button>
         {/if}
-        <button class="item" disabled={!ready} onclick={() => run(() => (store.launchFor = id))}>Choose executable…</button>
-        <button class="item" onclick={() => run(() => store.refreshMetadata(id))}>Refresh metadata</button>
-        <button class="item" onclick={() => run(() => (store.matchFor = id))}>Fix metadata match…</button>
+        <button class="item" disabled={!ready} onclick={() => run((g) => (store.launchFor = g))}>Choose executable…</button>
+        <button class="item" onclick={() => run((g) => store.refreshMetadata(g))}>Refresh metadata</button>
+        <button class="item" onclick={() => run((g) => (store.matchFor = g))}>Fix metadata match…</button>
         {#if game.install}
           <button class="item danger" disabled={busy} onclick={() => (confirming = true)}>Uninstall…</button>
         {/if}
