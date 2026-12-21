@@ -78,24 +78,24 @@
 </div>
 
 <style>
-  .backdrop { position: fixed; inset: 0; background: #020617cc; backdrop-filter: blur(4px); display: grid; place-items: center; z-index: 60; }
-  .modal { width: min(620px, 94vw); max-height: 88vh; display: flex; flex-direction: column; gap: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 22px; box-shadow: 0 20px 60px #000a; }
+  .backdrop { position: fixed; inset: 0; background: rgb(var(--scrim-rgb) / .8); backdrop-filter: blur(4px); display: grid; place-items: center; z-index: 60; }
+  .modal { width: min(620px, 94vw); max-height: 88vh; display: flex; flex-direction: column; gap: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: calc(14px * var(--rs)); padding: 22px; box-shadow: 0 20px 60px #000a; }
   h2 { font-size: 18px; }
   .lead { margin: 0; }
   .searchrow { display: flex; gap: 8px; }
   .results { overflow: auto; display: grid; gap: 6px; min-height: 120px; align-content: start; }
-  .cand { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; background: var(--panel); border: 1px solid transparent; }
+  .cand { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: calc(10px * var(--rs)); background: var(--panel); border: 1px solid transparent; }
   .cand:focus-within { border-color: var(--accent); }
-  .cover { width: 42px; aspect-ratio: 342 / 482; border-radius: 5px; overflow: hidden; background: var(--panel-2); display: grid; place-items: center; flex: none; color: var(--muted); }
+  .cover { width: 42px; aspect-ratio: 342 / 482; border-radius: calc(5px * var(--rs)); overflow: hidden; background: var(--panel-2); display: grid; place-items: center; flex: none; color: var(--muted); }
   .cover img { width: 100%; height: 100%; object-fit: cover; }
   .cinfo { flex: 1; min-width: 0; display: grid; gap: 2px; }
   .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .err { color: var(--danger); margin: 0; }
   .pad { padding: 24px; text-align: center; margin: 0; }
   .actions { display: flex; justify-content: flex-end; }
-  .console .modal { width: min(820px, 94vw); padding: 32px; border-radius: 22px; font-size: 20px; }
+  .console .modal { width: min(820px, 94vw); padding: 32px; border-radius: calc(22px * var(--rs)); font-size: 20px; }
   .console h2 { font-size: 30px; }
   .console .cover { width: 60px; }
-  .console .btn { padding: 12px 26px; font-size: 18px; border-radius: 12px; }
+  .console .btn { padding: 12px 26px; font-size: 18px; border-radius: calc(12px * var(--rs)); }
   .console input { font-size: 20px; padding: 12px 14px; }
 </style>

@@ -60,17 +60,17 @@
 <style>
   .cats { display: flex; gap: 8px; padding: 16px 28px 4px; overflow-x: auto; scrollbar-width: none; }
   .cats::-webkit-scrollbar { display: none; }
-  .cat { flex: none; white-space: nowrap; background: var(--panel); border: 1px solid var(--line); color: #cfe3f5; border-radius: 99px; padding: 6px 14px; cursor: pointer; font-size: 13px; transition: background .12s, border-color .12s, color .12s; }
+  .cat { flex: none; white-space: nowrap; background: var(--panel); border: 1px solid var(--line); color: var(--text-soft); border-radius: var(--r-pill); padding: 6px 14px; cursor: pointer; font-size: 13px; transition: background .12s, border-color .12s, color .12s; }
   .cat:hover { background: var(--panel-2); border-color: var(--accent-dim); color: var(--accent); }
-  .cat.all { background: linear-gradient(135deg, var(--accent-dim), #0369a1); border-color: var(--accent); color: white; font-weight: 600; }
+  .cat.all { background: linear-gradient(135deg, var(--accent-dim), var(--accent-strong)); border-color: var(--accent); color: white; font-weight: 600; }
   .cat.tag { background: transparent; color: var(--muted); }
-  .stale { margin: 12px 28px 0; padding: 8px 12px; background: #2a1d09; border: 1px solid #78350f; border-radius: 8px; color: var(--warn); font-size: 12px; }
+  .stale { margin: 12px 28px 0; padding: 8px 12px; background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: calc(8px * var(--rs)); color: var(--warn); font-size: 12px; }
   .state { text-align: center; padding: 100px 20px; display: grid; gap: 12px; justify-items: center; }
   .state h2 { font-size: 22px; }
   .state p { max-width: 460px; margin: 0; }
   .skeleton { padding: 20px 28px; display: grid; gap: 14px; }
-  .sk { background: linear-gradient(100deg, #0f1d33 30%, #17294a 50%, #0f1d33 70%); background-size: 200% 100%; animation: shim 1.4s infinite linear; border-radius: 12px; }
-  .hero { height: 380px; border-radius: 18px; }
+  .sk { background: linear-gradient(100deg, var(--art-base) 30%, var(--art-hi) 50%, var(--art-base) 70%); background-size: 200% 100%; animation: shim 1.4s infinite linear; border-radius: calc(12px * var(--rs)); }
+  .hero { height: 380px; border-radius: calc(18px * var(--rs)); }
   .title { width: 180px; height: 20px; margin-top: 10px; }
   .skrow { display: flex; gap: 16px; overflow: hidden; }
   .card { flex: none; width: 168px; height: 224px; }

@@ -43,12 +43,12 @@
 <style>
   nav { background: var(--bg-deep); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; gap: 14px; }
   .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; padding: 4px 8px; letter-spacing: .03em; }
-  .brand img { border-radius: 8px; }
+  .brand img { border-radius: calc(8px * var(--rs)); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-  li button { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: none; border: 0; padding: 10px 12px; border-radius: 8px; color: var(--muted); cursor: pointer; }
+  li button { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: none; border: 0; padding: 10px 12px; border-radius: calc(8px * var(--rs)); color: var(--muted); cursor: pointer; }
   li button:hover { background: var(--panel); color: var(--text); }
   li button.active { background: var(--panel-2); color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
-  .bpbtn { margin-top: auto; display: flex; align-items: center; gap: 10px; background: none; border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; color: var(--muted); cursor: pointer; }
+  .bpbtn { margin-top: auto; display: flex; align-items: center; gap: 10px; background: none; border: 1px solid var(--line); border-radius: calc(8px * var(--rs)); padding: 9px 12px; color: var(--muted); cursor: pointer; }
   .bpbtn:hover { color: var(--accent); border-color: var(--accent-dim); }
   .status { padding: 8px; font-size: 12px; display: grid; gap: 3px; }
   .small { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

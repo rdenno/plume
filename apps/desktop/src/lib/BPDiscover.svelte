@@ -90,15 +90,15 @@
   h1 { font-size: 40px; line-height: 1.05; text-shadow: 0 4px 24px #000; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chips { display: flex; gap: 8px; align-items: center; }
   .chips .chip { font-size: 13px; padding: 3px 11px; }
-  .meta { margin: 0; display: flex; gap: 16px; color: #b6cde6; font-size: 15px; }
+  .meta { margin: 0; display: flex; gap: 16px; color: var(--text-mid); font-size: 15px; }
   .shelves { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 26px); mask-image: linear-gradient(to bottom, transparent 0, #000 26px); flex: 1; min-height: 0; overflow: hidden; position: relative; padding-bottom: 60px; }
-  .shelf h3 { font-size: 17px; letter-spacing: .1em; text-transform: uppercase; color: #b6cde6; padding: 0 56px; margin-top: 4px; }
+  .shelf h3 { font-size: 17px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-mid); padding: 0 56px; margin-top: 4px; }
   .row { position: relative; display: flex; gap: 24px; overflow-x: hidden; padding: 20px 56px 38px; }
-  .more { flex: none; width: 188px; height: 251px; background: #0b1320aa; border: 2px dashed #38bdf855; border-radius: 14px; color: var(--accent); font-size: 20px; font-weight: 700; display: grid; place-content: center; justify-items: center; gap: 4px; cursor: pointer; transition: transform .16s, border-color .16s, box-shadow .16s; }
+  .more { flex: none; width: 188px; height: 251px; background: rgb(var(--bg-rgb) / .66666667); border: 2px dashed rgb(var(--accent-rgb) / .33333333); border-radius: calc(14px * var(--rs)); color: var(--accent); font-size: 20px; font-weight: 700; display: grid; place-content: center; justify-items: center; gap: 4px; cursor: pointer; transition: transform .16s, border-color .16s, box-shadow .16s; }
   .more .arrow { font-size: 54px; line-height: 1; }
-  .more:focus { outline: none; transform: scale(1.1); border: 2px solid var(--accent); box-shadow: 0 0 0 4px #38bdf866, 0 0 34px #38bdf877; }
+  .more:focus { outline: none; transform: scale(1.1); border: 2px solid var(--accent); box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / .4), 0 0 34px rgb(var(--accent-rgb) / .46666667); }
   .state { padding: 70px 56px; display: grid; gap: 14px; justify-items: start; font-size: 20px; }
   .state h2 { font-size: 30px; }
-  .skrow { display: flex; gap: 24px; } .sk { width: 188px; height: 251px; border-radius: 14px; background: linear-gradient(100deg, #0f1d33 30%, #17294a 50%, #0f1d33 70%); background-size: 200% 100%; animation: shim 1.4s infinite linear; }
+  .skrow { display: flex; gap: 24px; } .sk { width: 188px; height: 251px; border-radius: calc(14px * var(--rs)); background: linear-gradient(100deg, var(--art-base) 30%, var(--art-hi) 50%, var(--art-base) 70%); background-size: 200% 100%; animation: shim 1.4s infinite linear; }
   @keyframes shim { from { background-position: 150% 0; } to { background-position: -50% 0; } }
 </style>

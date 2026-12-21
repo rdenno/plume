@@ -111,22 +111,22 @@
   .bg :global(img) { filter: brightness(.85) saturate(1.15) blur(1px); transform: scale(1.04); animation: zoom 24s ease-out forwards; }
   .portrait { width: 100%; height: 100%; filter: blur(40px) brightness(.7) saturate(1.4); transform: scale(1.3); }
   @keyframes zoom { to { transform: scale(1.12); } }
-  .shade { position: absolute; inset: 0; background: radial-gradient(ellipse at center, #060a1266 0%, #060a12e6 85%), linear-gradient(to top, #060a12 0%, transparent 50%); }
+  .shade { position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgb(var(--deep-rgb) / .4) 0%, rgb(var(--deep-rgb) / .90196078) 85%), linear-gradient(to top, var(--bg-deep) 0%, transparent 50%); }
   .center { position: relative; display: grid; gap: 42px; justify-items: center; text-align: center; padding: 0 40px; max-width: 900px; }
   .logo { height: 150px; width: 560px; max-width: 90vw; display: flex; align-items: flex-end; justify-content: center; }
   .logo :global(img) { object-position: center bottom; filter: drop-shadow(0 6px 24px #000e); }
   h1 { font-size: 58px; line-height: 1.05; text-shadow: 0 6px 30px #000; letter-spacing: -.01em; }
   .state { display: grid; gap: 14px; justify-items: center; min-height: 170px; align-content: start; }
-  .spinner { width: 54px; height: 54px; border-radius: 50%; border: 5px solid #38bdf833; border-top-color: var(--accent); animation: spin .9s linear infinite; }
+  .spinner { width: 54px; height: 54px; border-radius: 50%; border: 5px solid rgb(var(--accent-rgb) / .2); border-top-color: var(--accent); animation: spin .9s linear infinite; }
   .spinner.slow { animation-duration: 2.4s; border-top-color: var(--ok); }
   @keyframes spin { to { transform: rotate(360deg); } }
   .status { margin: 4px 0 0; font-size: 26px; font-weight: 600; color: var(--text); text-shadow: 0 2px 14px #000; }
-  .sub { margin: 0; font-size: 17px; color: #9fb8d4; max-width: 640px; line-height: 1.45; }
-  .check { width: 56px; height: 56px; border-radius: 50%; background: #14532d; color: var(--ok); display: grid; place-items: center; border: 2px solid var(--ok); box-shadow: 0 0 30px #4ade8055; animation: pop .3s cubic-bezier(.2, 1.6, .4, 1); }
-  .check.bad { background: #3b1219; color: var(--danger); border-color: var(--danger); box-shadow: 0 0 30px #f8717155; font-size: 32px; font-weight: 800; }
+  .sub { margin: 0; font-size: 17px; color: var(--text-dim); max-width: 640px; line-height: 1.45; }
+  .check { width: 56px; height: 56px; border-radius: 50%; background: var(--ok-line); color: var(--ok); display: grid; place-items: center; border: 2px solid var(--ok); box-shadow: 0 0 30px #4ade8055; animation: pop .3s cubic-bezier(.2, 1.6, .4, 1); }
+  .check.bad { background: var(--danger-hover); color: var(--danger); border-color: var(--danger); box-shadow: 0 0 30px #f8717155; font-size: 32px; font-weight: 800; }
   @keyframes pop { from { transform: scale(.4); opacity: 0; } }
-  .btn.big { margin-top: 10px; padding: 14px 44px; font-size: 20px; border-radius: 14px; }
-  .btn:focus { outline: none; box-shadow: 0 0 0 4px #38bdf866, 0 0 30px #38bdf88a; }
+  .btn.big { margin-top: 10px; padding: 14px 44px; font-size: 20px; border-radius: calc(14px * var(--rs)); }
+  .btn:focus { outline: none; box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / .4), 0 0 30px rgb(var(--accent-rgb) / .54117647); }
   .hint { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 15px; }
-  .foot { position: absolute; bottom: 22px; letter-spacing: .5em; font-weight: 800; font-size: 13px; color: #38bdf877; }
+  .foot { position: absolute; bottom: 22px; letter-spacing: .5em; font-weight: 800; font-size: 13px; color: rgb(var(--accent-rgb) / .46666667); }
 </style>

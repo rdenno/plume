@@ -16,8 +16,8 @@
 </span>
 
 <style>
-  .ri { display: block; width: 100%; height: 100%; position: relative; background: #0f1d33; }
-  .ri.ph::before { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, #1e335577 50%, transparent 80%); background-size: 200% 100%; animation: shim 1.4s infinite linear; }
+  .ri { display: block; width: 100%; height: 100%; position: relative; background: var(--art-base); }
+  .ri.ph::before { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, rgb(var(--shine-rgb) / .46666667) 50%, transparent 80%); background-size: 200% 100%; animation: shim 1.4s infinite linear; }
   img { width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .25s; }
   img.in { opacity: 1; }
   @keyframes shim { from { background-position: 150% 0; } to { background-position: -50% 0; } }

@@ -1,0 +1,115 @@
+/* Graphite, desktop store screens: Discover home, browse, store page, wishlist and settings. */
+
+:root[data-theme="graphite"] .shell main > * { animation: g-rise .24s var(--ease); }
+
+/* ---- Discover chrome ---- */
+:root[data-theme="graphite"] .disc .bar { height: 50px; flex: none; padding: 0 20px; background: var(--grain), rgb(18 21 26 / .42); border-bottom: 0; box-shadow: inset 0 -1px 0 rgb(255 255 255 / .05); -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-theme="graphite"] .disc .searchbox input { border-radius: 2px; background: rgb(0 0 0 / .28); }
+:root[data-theme="graphite"] .disc .scroll { padding-bottom: 32px; }
+
+:root[data-theme="graphite"] .disc .cats { gap: 0; padding: 0 16px; background: rgb(18 21 26 / .55); box-shadow: inset 0 -1px 0 rgb(255 255 255 / .06); }
+:root[data-theme="graphite"] .disc .cat { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 9px 11px 7px; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+:root[data-theme="graphite"] .disc .cat:hover { background: rgb(255 255 255 / .05); border-bottom-color: var(--accent); color: var(--text); }
+:root[data-theme="graphite"] .disc .cat.all { background: rgb(var(--accent-rgb) / .16); color: var(--accent-lit); }
+
+/* ---- spotlight: full-bleed, edge to edge ---- */
+:root[data-theme="graphite"] .disc .spot { margin: 0 0 14px; height: clamp(280px, 52vh, 460px); border: 0; border-radius: 0; background: var(--art-base); box-shadow: 0 18px 40px rgb(0 0 0 / .45); }
+:root[data-theme="graphite"] .disc .spot .shade { background: linear-gradient(to top, rgb(var(--deep-rgb) / .92) 0%, transparent 52%), linear-gradient(to right, rgb(var(--deep-rgb) / .88), rgb(var(--deep-rgb) / .45) 40%, transparent 68%); }
+:root[data-theme="graphite"] .disc .spot .sinfo { left: 28px; bottom: 28px; gap: 10px; }
+:root[data-theme="graphite"] .disc .spot h2 { font-size: 40px; letter-spacing: -.02em; }
+:root[data-theme="graphite"] .disc .spot .slide.on .sinfo { animation: g-rise .45s var(--ease); }
+:root[data-theme="graphite"] .disc .spot .nav { width: 34px; height: 100%; top: 0; transform: none; border: 0; border-radius: 0; background: linear-gradient(to right, rgb(0 0 0 / .6), transparent); }
+:root[data-theme="graphite"] .disc .spot .nav.r { background: linear-gradient(to left, rgb(0 0 0 / .6), transparent); }
+:root[data-theme="graphite"] .disc .spot .dots { gap: 4px; right: 20px; }
+:root[data-theme="graphite"] .disc .spot .dots button { width: 34px; height: 3px; border-radius: 0; }
+
+/* ---- shelves and cards ---- */
+:root[data-theme="graphite"] .disc .shelf > header { padding: 0 20px; gap: 12px; align-items: center; justify-content: flex-start; }
+:root[data-theme="graphite"] .disc .shelf > header h2 { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--text-mid); }
+:root[data-theme="graphite"] .disc .shelf > header::after { content: ""; flex: 1; order: 1; height: 1px; background: linear-gradient(to right, rgb(255 255 255 / .14), transparent); }
+:root[data-theme="graphite"] .disc .shelf .all { order: 2; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+:root[data-theme="graphite"] .disc .shelf .all:hover { color: var(--text); background: rgb(255 255 255 / .07); }
+:root[data-theme="graphite"] .disc .shelf .row { gap: 12px; padding: 10px 20px 16px; scroll-padding-left: 20px; }
+:root[data-theme="graphite"] .disc .shelf .arrow { border: 0; border-radius: 0; background: rgb(10 12 15 / .88); box-shadow: 0 0 18px rgb(0 0 0 / .6); }
+
+:root[data-theme="graphite"] .disc .card .main .cover { border: 0; box-shadow: 0 3px 10px rgb(0 0 0 / .45), inset 0 0 0 1px var(--edge); transition: transform .18s var(--ease), box-shadow .18s; }
+:root[data-theme="graphite"] .disc .card .main .cover::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .09); background: linear-gradient(115deg, transparent 35%, rgb(255 255 255 / .16) 48%, transparent 61%) 130% 0 / 260% 100% no-repeat; transition: background-position .55s var(--ease); }
+:root[data-theme="graphite"] .disc .card .main:hover .cover,
+:root[data-theme="graphite"] .disc .card .main:focus-visible .cover { transform: translateY(-3px) scale(1.025); box-shadow: 0 14px 30px rgb(0 0 0 / .65); }
+:root[data-theme="graphite"] .disc .card .main:hover .cover::after { background-position: -30% 0; }
+:root[data-theme="graphite"] .disc .card .title { font-size: 12px; color: var(--text-soft); }
+/* No per-card backdrop blur: these sit in scrolling rows. */
+:root[data-theme="graphite"] .disc .card .heart,
+:root[data-theme="graphite"] .disc .cap .heart { border-radius: 2px; background: rgb(10 12 15 / .84); -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-theme="graphite"] .disc .card .tag { -webkit-backdrop-filter: none; backdrop-filter: none; text-transform: uppercase; letter-spacing: .08em; }
+:root[data-theme="graphite"] .disc .card .own { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+
+:root[data-theme="graphite"] .disc .cap .main { border: 0; background: rgb(255 255 255 / .045); box-shadow: 0 3px 10px rgb(0 0 0 / .45), inset 0 0 0 1px var(--edge); transition: transform .18s var(--ease), box-shadow .18s, background .14s; }
+:root[data-theme="graphite"] .disc .cap .main:hover,
+:root[data-theme="graphite"] .disc .cap .main:focus-visible { background: rgb(255 255 255 / .1); box-shadow: 0 14px 30px rgb(0 0 0 / .65); }
+:root[data-theme="graphite"] .disc .cap .row { padding: 8px 10px; }
+:root[data-theme="graphite"] .disc .cap .title { font-size: 13px; }
+
+/* ---- browse ---- */
+:root[data-theme="graphite"] .disc .browse > aside { padding: 14px 0 20px; gap: 8px; background: var(--grain), rgb(17 19 24 / .6); border-right: 0; box-shadow: inset -1px 0 0 rgb(255 255 255 / .06); }
+:root[data-theme="graphite"] .disc .browse > aside .field,
+:root[data-theme="graphite"] .disc .browse > aside .toggles { padding: 0 14px; }
+:root[data-theme="graphite"] .disc .browse > aside h3 { padding: 0 14px; font-size: 10px; color: var(--muted); }
+:root[data-theme="graphite"] .disc .browse .list button { border-radius: 0; padding: 5px 14px; font-size: 12.5px; color: var(--text-soft); }
+:root[data-theme="graphite"] .disc .browse .list button:hover { background: rgb(255 255 255 / .065); }
+:root[data-theme="graphite"] .disc .browse .list button.on { background: linear-gradient(to right, rgb(var(--accent-rgb) / .28), rgb(var(--accent-rgb) / .08)); color: #fff; box-shadow: inset 2px 0 0 var(--accent); }
+:root[data-theme="graphite"] .disc .results { padding: 16px 20px; }
+:root[data-theme="graphite"] .disc .results h1 { font-size: 15px; text-transform: uppercase; letter-spacing: .12em; }
+:root[data-theme="graphite"] .disc .results .grid { gap: 16px 12px; }
+
+/* ---- store page ---- */
+:root[data-theme="graphite"] .disc .page > .hero { min-height: clamp(280px, 46vh, 400px); padding: 24px 24px 20px; border-bottom: 0; }
+:root[data-theme="graphite"] .disc .page > .hero .bg { inset: 0; filter: none; animation: g-hero 1.1s var(--ease); }
+:root[data-theme="graphite"] .disc .page > .hero .shade { background: linear-gradient(to top, var(--bg) 0%, rgb(var(--bg-rgb) / .6) 34%, transparent 75%), linear-gradient(to right, rgb(var(--bg-rgb) / .85), transparent 65%); }
+:root[data-theme="graphite"] .disc .page > .hero .cover { width: 150px; border: 0; box-shadow: 0 18px 40px rgb(0 0 0 / .7), inset 0 0 0 1px var(--edge); }
+:root[data-theme="graphite"] .disc .page > .hero h1 { font-size: 36px; letter-spacing: -.02em; }
+:root[data-theme="graphite"] .disc .page .buy .btn { padding: 9px 22px; text-transform: uppercase; letter-spacing: .08em; font-size: 12px; }
+:root[data-theme="graphite"] .disc .page > .body { padding: 18px 24px; gap: 22px; background: var(--bg); }
+:root[data-theme="graphite"] .disc .page > .similar { background: var(--bg); border-top: 0; padding-top: 14px; margin: 0; }
+:root[data-theme="graphite"] .disc .page h3 { font-size: 11px; letter-spacing: .14em; color: var(--text-mid); }
+:root[data-theme="graphite"] .disc .page > .body > aside { background: rgb(255 255 255 / .03); border: 0; box-shadow: inset 0 1px 0 var(--edge); padding: 14px 16px; }
+:root[data-theme="graphite"] .disc .page .gallery .big { border: 0; }
+:root[data-theme="graphite"] .disc .page .thumbs button { border-color: transparent; }
+:root[data-theme="graphite"] .disc .page .thumbs button:hover,
+:root[data-theme="graphite"] .disc .page .thumbs button:focus-visible { border-color: var(--accent); }
+
+/* ---- wishlist: a table, not a stack of cards ---- */
+:root[data-theme="graphite"] .shell main > .page:has(.manual) { max-width: none; padding: 0 0 32px; }
+:root[data-theme="graphite"] .page:has(.manual) > header { height: 50px; margin: 0; padding: 0 20px; background: var(--grain), rgb(18 21 26 / .42); box-shadow: inset 0 -1px 0 rgb(255 255 255 / .05); }
+:root[data-theme="graphite"] .page:has(.manual) > header h1 { font-size: 13px; text-transform: uppercase; letter-spacing: .14em; }
+:root[data-theme="graphite"] .page > .manual { margin: 0; padding: 4px 20px 0; }
+:root[data-theme="graphite"] .page > .manual summary { font-size: 12px; padding: 8px 0; }
+:root[data-theme="graphite"] .page > .manual .add { margin-bottom: 12px; background: rgb(var(--well-rgb) / .8); border-color: rgb(255 255 255 / .07); }
+:root[data-theme="graphite"] .page > ul { gap: 0; margin: 8px 20px 0; background: rgb(21 24 29 / .78); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .06); }
+:root[data-theme="graphite"] .page > ul > li { border: 0; border-radius: 0; background: none; border-bottom: 1px solid rgb(255 255 255 / .06); padding: 7px 12px; transition: background .12s, box-shadow .12s; }
+:root[data-theme="graphite"] .page > ul > li:last-child { border-bottom: 0; }
+:root[data-theme="graphite"] .page > ul > li:not(.empty):hover { background: rgb(255 255 255 / .055); box-shadow: inset 2px 0 0 var(--accent); }
+:root[data-theme="graphite"] .page > ul .thumb { width: 36px; }
+
+/* ---- settings: a preferences sheet ---- */
+:root[data-theme="graphite"] .shell main > .page:has(> form) { padding: 22px 28px 0; }
+:root[data-theme="graphite"] .page:has(> form) > header,
+:root[data-theme="graphite"] .page > form { max-width: 860px; }
+:root[data-theme="graphite"] .page:has(> form) > header { margin-bottom: 14px; }
+:root[data-theme="graphite"] .page:has(> form) > header h1 { font-size: 20px; }
+:root[data-theme="graphite"] .page > form { gap: 10px; padding-bottom: 0; }
+:root[data-theme="graphite"] .page > form fieldset { border: 0; padding: 0 18px 16px; gap: 11px; background: rgb(21 24 29 / .8); box-shadow: inset 0 1px 0 var(--edge); }
+/* A floated legend is laid out as an ordinary first row instead of cutting the border. */
+:root[data-theme="graphite"] .page > form legend { float: left; width: 100%; padding: 11px 0 8px; font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--text-mid); border-bottom: 1px solid rgb(255 255 255 / .07); }
+:root[data-theme="graphite"] .page > form label.field { grid-template-columns: 210px minmax(0, 1fr); gap: 3px 14px; align-items: center; font-size: 12.5px; }
+:root[data-theme="graphite"] .page > form label.field > span:first-child { grid-row: 1; color: var(--text-soft); }
+:root[data-theme="graphite"] .page > form label.field > input { grid-row: 1; grid-column: 2; font-size: 13px; }
+:root[data-theme="graphite"] .page > form label.field > span.hint { grid-column: 2; color: var(--muted); }
+:root[data-theme="graphite"] .page > form .testrow { padding-left: 224px; }
+:root[data-theme="graphite"] .page > form .actions { position: sticky; bottom: 0; z-index: 2; padding: 12px 18px; background: var(--grain), rgb(30 34 41 / .97); box-shadow: inset 0 1px 0 var(--edge), 0 -10px 20px -12px rgb(0 0 0 / .8); }
+:root[data-theme="graphite"] .page > form .actions .btn.primary { padding: 8px 22px; }
+
+@media (max-width: 1000px) {
+  :root[data-theme="graphite"] .page > form label.field { grid-template-columns: 160px minmax(0, 1fr); }
+  :root[data-theme="graphite"] .page > form .testrow { padding-left: 174px; }
+}
