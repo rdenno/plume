@@ -72,7 +72,7 @@
   const verb: Record<CommandAction, string> = { install: "Install", uninstall: "Uninstall" };
 </script>
 
-<div class="page">
+<div class="page devices">
   <header>
     <div>
       <h1>Devices</h1>
@@ -192,14 +192,14 @@
   h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
   .note { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .error { color: var(--danger); }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; display: grid; gap: 10px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: calc(10px * var(--rs)); padding: 14px 16px; margin-bottom: 14px; display: grid; gap: 10px; }
   section p { margin: 0; }
   .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .grow { flex: 1; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
   .dot.on { background: var(--ok); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-  li { display: flex; align-items: center; gap: 10px; background: var(--panel-2); border-radius: 6px; padding: 6px 8px 6px 12px; min-height: 46px; }
+  li { display: flex; align-items: center; gap: 10px; background: var(--panel-2); border-radius: calc(6px * var(--rs)); padding: 6px 8px 6px 12px; min-height: 46px; }
   .activity li { background: none; border-top: 1px solid var(--line); border-radius: 0; padding-left: 0; }
   .name { flex: 1; min-width: 0; display: grid; gap: 3px; }
   .msg { overflow-wrap: anywhere; }
