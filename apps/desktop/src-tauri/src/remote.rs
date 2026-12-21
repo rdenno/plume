@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use plume_client::{DeviceCommand, InstallProgress, ProgressSink};
+use plume_client::{Config, DeviceCommand, InstallProgress, ProgressSink};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::AppState;
@@ -33,8 +33,13 @@ pub fn spawn(app: AppHandle) {
         loop {
             let state = app.state::<AppState>();
             if let Ok(plume) = state.plume() {
-                // Offline or an older server: try again next time.
-                let _ = plume.device_sync(Arc::new(Events(app.clone()))).await;
+                // A phone is never its own server: the untouched default means "not set up".
+                let unset = cfg!(target_os = "android")
+                    && plume.config().server_url == Config::default().server_url;
+                if !unset {
+                    // Offline or an older server: try again next time.
+                    let _ = plume.device_sync(Arc::new(Events(app.clone()))).await;
+                }
             }
             tokio::select! {
                 () = tokio::time::sleep(EVERY) => {}

@@ -669,7 +669,11 @@ cannot. A downloaded APK is not installed until someone presses Play there, and 
 uninstall leaves an installed app in place; the command message says both. Commands run only
 while the app is open.
 
-### 8.6 UI preferences
+### 8.6 First run
+Until a server is set (the URL is still the `http://localhost:7878` default), the Android app
+shows a setup prompt and sends no requests, the background device sync included.
+
+### 8.7 UI preferences
 Kept in the web view's `localStorage`, not in `config.json`: `plume.primary` (`play|manage`, the
 start screen and main install button on Android) and `plume.remoteDevice` (last install target).
 The Android layout is keyed on `html[data-mobile]`.

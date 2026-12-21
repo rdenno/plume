@@ -3,10 +3,11 @@
 The Android app is the desktop launcher built for Android (Tauri 2): the same library, Discover,
 wishlist and settings screens, plus an Android layer for running games on the device.
 
-**Status: early.** The install and launch paths below have not been tested on a physical device
-or with any of the third-party apps; the way each app is started was read from its source code.
-The phone layout was checked in a desktop browser with sample data. Expect rough edges, and
-expect many Windows games not to run well at all.
+**Status: early.** An early build has been opened on a physical phone, but connecting to a
+server, installing and launching games have not been tried on one, or with any of the
+third-party apps; the way each app is started was read from its source code. The phone layout
+was checked in a desktop browser with sample data. Expect rough edges, and expect many Windows
+games not to run well at all.
 
 ## Install
 

@@ -20,7 +20,11 @@
     {#each items as it}
       <li>
         <button class:active={store.view === it.id} role="tab" aria-selected={store.view === it.id}
-          onclick={() => { store.view = it.id; if (it.id === "wishlist") store.loadWishlist(); }}>
+          onclick={() => {
+            // Opening the page loads it; choosing its tab again reloads.
+            if (it.id === "wishlist" && store.view === "wishlist") void store.loadWishlist();
+            store.view = it.id;
+          }}>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d={it.icon} /></svg>
           {it.label}
         </button>

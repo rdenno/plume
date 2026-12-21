@@ -71,6 +71,8 @@ class Store {
   }
 
   toast(kind: Toast["kind"], text: string, ms = kind === "error" ? 8000 : 4000) {
+    // A message already on screen says nothing more the second time.
+    if (this.toasts.some((t) => t.kind === kind && t.text === text)) return;
     const id = ++this.toastSeq;
     this.toasts.push({ id, kind, text });
     setTimeout(() => this.dismiss(id), ms);
@@ -84,6 +86,11 @@ class Store {
 
   get selected(): GameView | null {
     return this.games.find((g) => g.info.id === this.selectedId) ?? null;
+  }
+
+  /** Android with no server set: ask for one instead of sending requests nowhere. */
+  get setupPending(): boolean {
+    return this.android && this.needsSetup();
   }
 
   needsSetup(): boolean {
@@ -160,6 +167,7 @@ class Store {
   }
 
   async refresh() {
+    if (this.setupPending) return;
     this.loading = true;
     try {
       this.server = await api.serverInfo();
@@ -208,6 +216,7 @@ class Store {
   }
 
   async loadWishlist() {
+    if (this.setupPending) return;
     try {
       this.wishlist = await api.wishlist();
     } catch (e) {

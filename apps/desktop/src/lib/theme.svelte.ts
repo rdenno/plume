@@ -10,8 +10,22 @@ export const THEMES: { id: ThemeId; name: string; blurb: string }[] = [
 
 const KEY = "plume.theme";
 
+function saved(): ThemeId {
+  let id: string | null | undefined = document.documentElement.dataset.theme;
+  if (!id) {
+    try { id = localStorage.getItem(KEY); } catch { /* storage unavailable: keep the default */ }
+  }
+  return id === "classic" ? "classic" : "graphite";
+}
+
 class Theme {
-  id = $state<ThemeId>(document.documentElement.dataset.theme === "classic" ? "classic" : "graphite");
+  id = $state<ThemeId>(saved());
+
+  constructor() {
+    // theme-boot.js normally did this already; without the attribute the Classic base CSS
+    // would show under Graphite's markup.
+    document.documentElement.dataset.theme = this.id;
+  }
 
   get graphite(): boolean {
     return this.id === "graphite";

@@ -25,6 +25,8 @@
   $effect(() => {
     if (store.config && !draft) {
       draft = { ...store.config };
+      // Android's untouched default points at the phone itself; show the field as empty.
+      if (store.setupPending) draft.server_url = "";
       token = draft.token ?? "";
       proton = draft.default_proton ?? "";
       ludusavi = draft.ludusavi_manifest ?? "";

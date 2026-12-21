@@ -273,6 +273,10 @@ const androidStatus = {
 
 async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
   const g = games.find((x) => x.info.id === a.id);
+  // `?setup` (nothing configured) and `?down`: the server cannot be reached.
+  if ((q.has("setup") || q.has("down")) && ["server_info", "list_games", "wishlist", "devices"].includes(cmd)) {
+    throw `Plume server unreachable: error sending request for url (${config.server_url}/api/v1/${cmd})`;
+  }
   switch (cmd) {
     case "platform_info": return { android };
     case "android_status": return androidStatus;
@@ -280,7 +284,7 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
     case "save_reach": return a.id === "nebula-drifter" ? "sandboxed" : "reachable";
     case "get_launch_args":
       return { big_picture: q.has("bp"), forced: q.has("bp"), play: q.get("play") };
-    case "get_config": return q.has("setup") ? { ...config, server_url: "", token: null } : config;
+    case "get_config": return q.has("setup") ? { ...config, server_url: android ? "http://localhost:7878" : "", token: null } : config;
     case "server_info": case "save_config": case "test_connection": return { name: "Plume", version: "0.2.0", api_version: "1", auth_required: true };
     case "list_games": return games;
     case "game": return g;
