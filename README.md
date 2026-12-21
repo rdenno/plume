@@ -56,6 +56,8 @@ Non-goals: no indexer/torrent/Usenet support, no DRM, no manual snapshot UI.
 
 | | |
 | --- | --- |
+| ![Library in the Graphite theme](apps/desktop/docs/screenshots/desktop-library.jpg) | ![Library in the Classic theme](apps/desktop/docs/screenshots/classic-library.jpg) |
+| Library in Graphite, the default theme | The same library in the Classic theme |
 | ![Big Picture shelves](apps/desktop/docs/screenshots/bigpicture-shelves.jpg) | ![Game detail in the desktop app](apps/desktop/docs/screenshots/desktop-detail.jpg) |
 | Big Picture mode (controller / Steam Deck) | Desktop game detail with metadata and art |
 | ![Save conflict in Big Picture](apps/desktop/docs/screenshots/bigpicture-conflict.jpg) | ![Launch screen used by Steam shortcuts](apps/desktop/docs/screenshots/play-launching.jpg) |
