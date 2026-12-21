@@ -87,11 +87,17 @@ impl Tracker {
     }
 
     fn sub_bytes(&self, n: u64) {
-        let _ = self
-            .bytes_done
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-                Some(v.saturating_sub(n))
-            });
+        // A compare-exchange loop rather than `fetch_update`, which newer
+        // toolchains deprecate and the MSRV predates the replacement of.
+        let mut cur = self.bytes_done.load(Ordering::Relaxed);
+        while let Err(actual) = self.bytes_done.compare_exchange_weak(
+            cur,
+            cur.saturating_sub(n),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            cur = actual;
+        }
     }
 }
 
