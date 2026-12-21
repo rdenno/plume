@@ -472,7 +472,7 @@ Types in `plume_core::api`: `DevicePlatform` (`windows|linux|macos|android`, sep
 game-build `Platform`), `InstalledGame`, `DeviceReport`, `Device`, `CommandAction`, `CommandStatus`
 (`can_become` is the state machine), `DeviceCommand`, `NewDeviceCommand`, `DeviceCommandPatch`,
 `DEVICE_ONLINE_SECS` (90). Routes, status codes and transitions: [API.md](API.md#devices-and-remote-installs).
-Server tables `devices` and `device_commands` (migration `0005`).
+Server tables `devices` and `device_commands` (migration `0006`).
 
 ### 6.1 Client
 
