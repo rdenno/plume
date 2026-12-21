@@ -1,6 +1,7 @@
 //! HTTP routing.
 
 mod dashboard;
+mod devices;
 mod discover;
 mod games;
 mod launch;
@@ -11,7 +12,7 @@ mod wishlist;
 use axum::extract::State;
 use axum::http::header;
 use axum::middleware;
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use plume_core::api::ServerInfo;
 use tower_http::cors::CorsLayer;
@@ -60,6 +61,16 @@ pub fn router(state: AppState) -> Router {
             patch(wishlist::update).delete(wishlist::remove),
         )
         .route("/library/scan", post(games::scan))
+        .route("/devices", get(devices::list))
+        .route(
+            "/devices/{id}",
+            put(devices::heartbeat).delete(devices::forget),
+        )
+        .route("/devices/{id}/commands", post(devices::create_command))
+        .route(
+            "/devices/{id}/commands/{cmd_id}",
+            patch(devices::update_command).delete(devices::cancel_command),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,

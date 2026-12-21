@@ -5,10 +5,11 @@ use std::sync::Arc;
 use base64::Engine;
 use plume_client::Platform;
 use plume_client::{
-    default_launcher, BrowsePage, BrowseQuery, Config, DiscoverCategory, DiscoverDetail,
-    DiscoverHome, GameInfo, GameView, InstallProgress, LaunchCandidate, LaunchPin,
-    MetadataCandidate, MetadataMatchRequest, PlayOptions, PlayReport, Plume, ProgressSink,
-    SavePathReport, SteamLauncher, SteamShortcutResult, SteamStatus, SyncOutcome,
+    default_launcher, BrowsePage, BrowseQuery, CommandAction, Config, Device, DeviceCommand,
+    DiscoverCategory, DiscoverDetail, DiscoverHome, GameInfo, GameView, InstallProgress,
+    LaunchCandidate, LaunchPin, MetadataCandidate, MetadataMatchRequest, PlayOptions, PlayReport,
+    Plume, ProgressSink, SavePathReport, SteamLauncher, SteamShortcutResult, SteamStatus,
+    SyncOutcome,
 };
 use plume_core::api::{NewWishlistItem, SaveRevision, ScanReport, ServerInfo, WishlistItem};
 use plume_core::sync::ConflictChoice;
@@ -44,6 +45,7 @@ pub async fn save_config(state: State<'_, AppState>, config: Config) -> CmdResul
     let plume = state.plume()?;
     plume.set_config(config).map_err(err)?;
     state.art.lock().map_err(err)?.clear();
+    state.sync_now.notify_one();
     plume
         .server_info()
         .await
@@ -468,4 +470,46 @@ pub async fn resolve_sync_prompt(
     // The receiver may have been dropped (play aborted); that's fine.
     let _ = tx.send(answer);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn devices(state: State<'_, AppState>) -> CmdResult<Vec<Device>> {
+    state.plume()?.devices().await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn send_device_command(
+    state: State<'_, AppState>,
+    device_id: String,
+    action: CommandAction,
+    game_id: String,
+) -> CmdResult<DeviceCommand> {
+    let plume = state.plume()?;
+    let cmd = plume
+        .send_device_command(&device_id, action, &game_id)
+        .await
+        .map_err(err)?;
+    // A command for this very machine need not wait for the next poll.
+    if device_id == plume.config().device_id {
+        state.sync_now.notify_one();
+    }
+    Ok(cmd)
+}
+
+#[tauri::command]
+pub async fn cancel_device_command(
+    state: State<'_, AppState>,
+    device_id: String,
+    command_id: i64,
+) -> CmdResult<()> {
+    state
+        .plume()?
+        .cancel_device_command(&device_id, command_id)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn forget_device(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.plume()?.forget_device(&id).await.map_err(err)
 }

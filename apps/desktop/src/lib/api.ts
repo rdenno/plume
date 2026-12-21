@@ -4,6 +4,7 @@ import type {
   ScanReport, ConflictChoice, PlayReport, SyncOutcome, ArtKind, GameInfo, MetadataCandidate,
   MetadataMatchRequest, SavePathReport, SteamStatus, SteamShortcutResult, LaunchArgs,
   BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
+  CommandAction, Device, DeviceCommand,
 } from "./types";
 
 export const api = {
@@ -42,6 +43,12 @@ export const api = {
   unpinLaunch: (id: string, platform: Platform) => invoke<GameInfo>("unpin_launch", { id, platform }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   scanLibrary: () => invoke<ScanReport>("scan_library"),
+  devices: () => invoke<Device[]>("devices"),
+  sendDeviceCommand: (deviceId: string, action: CommandAction, gameId: string) =>
+    invoke<DeviceCommand>("send_device_command", { deviceId, action, gameId }),
+  cancelDeviceCommand: (deviceId: string, commandId: number) =>
+    invoke<void>("cancel_device_command", { deviceId, commandId }),
+  forgetDevice: (id: string) => invoke<void>("forget_device", { id }),
   resolveSyncPrompt: (requestId: string, choice: ConflictChoice | "launch" | "abort") =>
     invoke<void>("resolve_sync_prompt", { requestId, choice }),
 };

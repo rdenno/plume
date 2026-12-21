@@ -111,4 +111,22 @@ Native Linux builds need nothing extra. Plume manages one Wine prefix per game u
    To browse the whole library, add `plume-desktop` itself as a non-Steam game; it opens in Big
    Picture mode automatically.
 
+To install games on the Deck from another machine, turn on *Settings -> Remote management*.
+Commands run while the desktop app is open (not on the `--play` screen). To accept them without the
+app, run `plume agent` as a user service:
+
+```ini
+# ~/.config/systemd/user/plume-agent.service
+[Service]
+ExecStart=%h/.cargo/bin/plume agent
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user enable --now plume-agent
+```
+
 ![Save conflict in Big Picture](../apps/desktop/docs/screenshots/bigpicture-conflict.jpg)

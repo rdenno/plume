@@ -36,6 +36,7 @@ Non-2xx responses carry an `ApiError` body:
 | `bad_request` | 400 | Invalid body, bundle, slug, header or parameter |
 | `revision_mismatch` | 400 | `x-plume-revision` differs from the revision the server computed |
 | `conflict` | 409 | Save upload parent is not the current head |
+| `invalid_state` | 409 | A device command cannot make that status change |
 | `not_ready` | 409 | The game comes from an archive/installer that is not unpacked yet (`pending`, `unpacking`, `failed`, `unsupported`); returned by `manifest` and `files`. `message` has the status and reason |
 | `payload_too_large` | 413 | Save content exceeds `max_save_bytes` |
 | `internal` | 500 | Unexpected server error |
@@ -72,6 +73,12 @@ Non-2xx responses carry an `ApiError` body:
 | PATCH | `/wishlist/{id}` | `WishlistItem` |
 | DELETE | `/wishlist/{id}` | 204 |
 | POST | `/library/scan` | `ScanReport` |
+| GET | `/devices` | `Device[]` sorted by name |
+| PUT | `/devices/{device_id}` | `Device` (heartbeat) |
+| DELETE | `/devices/{device_id}` | 204 |
+| POST | `/devices/{device_id}/commands` | `DeviceCommand` (201 new, 200 existing) |
+| PATCH | `/devices/{device_id}/commands/{cmd_id}` | `DeviceCommand` |
+| DELETE | `/devices/{device_id}/commands/{cmd_id}` | 204 |
 
 ### Info
 
@@ -370,6 +377,65 @@ curl -X POST -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/library/scan
 `errors` holds per-game problems (`slug: message`), e.g. an invalid `plume.toml`. Wishlist items in
 `wanted`/`downloading` become `available` (with `game_id`) when a game matches by `igdb_id`,
 `steam_appid`, `gog_id` (including ids learned from `goggame-*.info`), slug or normalised title (lowercase alphanumerics only).
+
+### Devices and remote installs
+
+Clients report themselves here so that one device can manage the installs of another. **Any holder
+of a server token can queue installs and uninstalls on every device that opted in**; see
+[SELF_HOSTING.md](SELF_HOSTING.md#security-notes).
+
+`PUT /devices/{device_id}` is the heartbeat. `device_id` is the client's stable id (at most 128
+bytes, no `/`). The body is a `DeviceReport`:
+
+```sh
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+     -d '{"name":"Steam Deck","platform":"linux","accepts_commands":true,
+          "installed":[{"game_id":"celeste","manifest_hash":"4be1...","size_bytes":1200000000}],
+          "free_bytes":84000000000}' \
+     $PLUME/api/v1/devices/7c1d5e0e-0000-4000-8000-000000000001
+```
+
+`platform` is `windows`, `linux`, `macos` or `android`; `free_bytes` may be null. Each report
+replaces the previous one. A report with `accepts_commands: false` cancels the pending commands, so
+nothing queued earlier runs if the device opts in again.
+
+The response, and each entry of `GET /devices`, is a `Device`: the report's fields plus `id`,
+`last_seen_at` (Unix seconds), `online` (seen within 90 s) and `commands`: every pending and running
+`DeviceCommand` plus the 20 most recently finished, oldest first.
+
+`DeviceCommand`: `id`, `device_id`, `action` (`install` | `uninstall`), `game_id`, `status`
+(`pending` | `running` | `done` | `failed` | `cancelled`), `message` (string or null), `progress`
+(0 to 1 or null), `created_at`, `updated_at`.
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+     -d '{"action":"install","game_id":"celeste"}' $PLUME/api/v1/devices/$DEVICE/commands
+```
+
+- Commands wait while the device is offline and run in id order.
+- 201 for a new command. 200 with the existing one when the same action on the same game is already
+  pending or running. A pending command with the opposite action on that game is cancelled.
+- 404 `not_found` for an unknown device or game (a game that left the library can still be
+  uninstalled from a device that reports it), 400 `bad_request` when the device does not accept
+  commands.
+- `install` also means "update" when the device has an older build. On an up-to-date game it does
+  nothing.
+
+The device moves a command along with `PATCH .../commands/{cmd_id}`, body
+`{"status", "message"?, "progress"?}`. Omitted fields keep their value. Allowed changes:
+
+| From | To |
+| --- | --- |
+| `pending` | `running`, `failed`, `cancelled` |
+| `running` | `running` (progress), `done`, `failed`, `cancelled` |
+
+Anything else is 409 `invalid_state`. A device must therefore claim a command (`running`) before
+acting on it: if the claim is refused, the command was cancelled and must not run. A command found
+`running` after a restart is executed again (both actions are safe to repeat).
+
+`DELETE .../commands/{cmd_id}` cancels a pending command (204, also when already cancelled;
+409 `invalid_state` once it is running or finished). `DELETE /devices/{device_id}` forgets a device
+and its commands; a device that is still running reappears with its next heartbeat.
 
 ## Webhooks
 

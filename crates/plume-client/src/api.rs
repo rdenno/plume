@@ -348,6 +348,63 @@ impl ApiClient {
         json_body(resp).await
     }
 
+    pub async fn devices(&self) -> Result<Vec<Device>> {
+        self.get_json(&["api", "v1", "devices"]).await
+    }
+
+    pub async fn put_device(&self, id: &str, report: &DeviceReport) -> Result<Device> {
+        let url = self.url(&["api", "v1", "devices", id])?;
+        let resp = self
+            .send(
+                self.req(Method::PUT, url)
+                    .timeout(JSON_TIMEOUT)
+                    .json(report),
+            )
+            .await?;
+        json_body(resp).await
+    }
+
+    pub async fn delete_device(&self, id: &str) -> Result<()> {
+        let url = self.url(&["api", "v1", "devices", id])?;
+        self.send(self.req(Method::DELETE, url).timeout(JSON_TIMEOUT))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn create_command(&self, id: &str, new: &NewDeviceCommand) -> Result<DeviceCommand> {
+        let url = self.url(&["api", "v1", "devices", id, "commands"])?;
+        let resp = self
+            .send(self.req(Method::POST, url).timeout(JSON_TIMEOUT).json(new))
+            .await?;
+        json_body(resp).await
+    }
+
+    pub async fn patch_command(
+        &self,
+        id: &str,
+        cmd_id: i64,
+        patch: &DeviceCommandPatch,
+    ) -> Result<DeviceCommand> {
+        let cmd_id = cmd_id.to_string();
+        let url = self.url(&["api", "v1", "devices", id, "commands", &cmd_id])?;
+        let resp = self
+            .send(
+                self.req(Method::PATCH, url)
+                    .timeout(JSON_TIMEOUT)
+                    .json(patch),
+            )
+            .await?;
+        json_body(resp).await
+    }
+
+    pub async fn delete_command(&self, id: &str, cmd_id: i64) -> Result<()> {
+        let cmd_id = cmd_id.to_string();
+        let url = self.url(&["api", "v1", "devices", id, "commands", &cmd_id])?;
+        self.send(self.req(Method::DELETE, url).timeout(JSON_TIMEOUT))
+            .await?;
+        Ok(())
+    }
+
     pub async fn scan(&self) -> Result<ScanReport> {
         let url = self.url(&["api", "v1", "library", "scan"])?;
         let resp = self
@@ -431,7 +488,7 @@ pub(crate) fn error_from_response(status: StatusCode, body: &str) -> Error {
                 .to_string();
             Error::NotReady(status, message)
         }
-        StatusCode::CONFLICT => Error::Conflict {
+        StatusCode::CONFLICT if code != "invalid_state" => Error::Conflict {
             head: api.and_then(|a| a.head).map(Box::new),
         },
         StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT => {

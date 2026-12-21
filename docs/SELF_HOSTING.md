@@ -489,6 +489,10 @@ already compressed and `Range` must map to the original bytes.
   are bearer secrets and also travel in `?token=` URLs if you use them.
 - Tokens are shared; there are no per-user accounts or scopes. Anyone with a token can read all
   games, upload saves and modify the wishlist. Rotate by changing `tokens` and restarting.
+- Anyone with a token can also queue installs and uninstalls on every device that turned on remote
+  management (`remote_manage`, off by default), fill its disk up to what your library holds, and
+  see each device's name, installed games and free space. With no tokens configured, that is anyone
+  who can reach the server, including web pages open in a browser on your network.
 - `GET /api/v1/info` and the dashboard are public by design. They reveal the server version and
   whether auth is required.
 - File serving only accepts paths present in the manifest; traversal is rejected.

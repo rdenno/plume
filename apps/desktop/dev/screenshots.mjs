@@ -60,6 +60,7 @@ await shot("play-launching", "play=nebula-drifter&slow");
 await shot("play-running", "play=nebula-drifter&running", async (p) => { await p.waitForTimeout(1500); });
 await shot("play-conflict", "play=ember-keep&conflict");
 await shot("play-result", "play=nebula-drifter", async (p) => { await p.waitForTimeout(2200); });
+await shot("desktop-devices", "", async (p) => { await nav(p, "Devices"); });
 // ---- Discover / launch picker / unpacking ----
 await shot("discover-home", "", async (p) => { await nav(p, "Discover"); await p.mouse.move(760, 330); /* hover pauses the spotlight */ await settle(p); });
 await shot("discover-browse", "", async (p) => {

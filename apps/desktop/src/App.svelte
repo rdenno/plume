@@ -4,6 +4,7 @@
   import Sidebar from "./lib/Sidebar.svelte";
   import Library from "./lib/Library.svelte";
   import Wishlist from "./lib/Wishlist.svelte";
+  import Devices from "./lib/Devices.svelte";
   import Discover from "./lib/Discover.svelte";
   import LaunchPicker from "./lib/LaunchPicker.svelte";
   import Settings from "./lib/Settings.svelte";
@@ -38,6 +39,8 @@
         <Discover />
       {:else if store.view === "wishlist"}
         <Wishlist />
+      {:else if store.view === "devices"}
+        <Devices />
       {:else}
         <Settings />
       {/if}

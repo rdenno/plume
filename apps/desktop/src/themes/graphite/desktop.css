@@ -163,3 +163,25 @@
   :root[data-theme="graphite"] *::before,
   :root[data-theme="graphite"] *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
 }
+
+/* ---- devices: one panel per machine, rows like the game list ---- */
+:root[data-theme="graphite"] .shell main > .page.devices { max-width: none; padding: 0 20px 32px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(480px, 100%), 1fr)); gap: 14px; align-content: start; align-items: start; }
+:root[data-theme="graphite"] .devices > :not(section) { grid-column: 1 / -1; margin: 0; }
+:root[data-theme="graphite"] .devices > header { min-height: 50px; margin: 0 -20px; padding: 8px 20px; background: var(--grain), rgb(18 21 26 / .42); box-shadow: inset 0 -1px 0 rgb(255 255 255 / .05); }
+:root[data-theme="graphite"] .devices > header > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; }
+:root[data-theme="graphite"] .devices > header h1 { font-size: 13px; text-transform: uppercase; letter-spacing: .14em; }
+:root[data-theme="graphite"] .devices > header p { margin: 0; font-size: 12px; }
+:root[data-theme="graphite"] .devices section { display: block; margin: 0; padding: 0 0 12px; border: 0; background: rgb(21 24 29 / .82); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .06), 0 8px 24px rgb(0 0 0 / .28); animation: g-rise .28s var(--ease); }
+:root[data-theme="graphite"] .devices .head { min-height: 46px; padding: 8px 8px 8px 14px; background: rgb(255 255 255 / .04); border-bottom: 1px solid rgb(255 255 255 / .08); }
+:root[data-theme="graphite"] .devices h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .09em; }
+:root[data-theme="graphite"] .devices .dot.on { box-shadow: 0 0 6px var(--ok); }
+:root[data-theme="graphite"] .devices ul { gap: 0; }
+:root[data-theme="graphite"] .devices li { min-height: 40px; padding: 4px 8px 4px 14px; background: none; border-radius: 0; border-bottom: 1px solid rgb(255 255 255 / .06); transition: background .12s, box-shadow .12s; }
+:root[data-theme="graphite"] .devices li:hover { background: rgb(255 255 255 / .05); box-shadow: inset 2px 0 0 var(--accent); }
+:root[data-theme="graphite"] .devices section > p { padding: 10px 14px 0; }
+:root[data-theme="graphite"] .devices form { padding: 10px 14px 0; }
+:root[data-theme="graphite"] .devices h3 { padding: 14px 14px 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .14em; border-bottom: 1px solid rgb(255 255 255 / .06); }
+:root[data-theme="graphite"] .devices .activity li { border-top: 0; padding-left: 14px; }
+:root[data-theme="graphite"] .devices progress { -webkit-appearance: none; appearance: none; height: 4px; border: 0; background: rgb(255 255 255 / .12); }
+:root[data-theme="graphite"] .devices progress::-webkit-progress-bar { background: rgb(255 255 255 / .12); }
+:root[data-theme="graphite"] .devices progress::-webkit-progress-value { background: linear-gradient(to right, var(--accent-dim), var(--accent)); }

@@ -37,6 +37,7 @@ struct Inner {
     db: SqlitePool,
     scan_lock: Mutex<()>,
     save_lock: Mutex<()>,
+    device_lock: Mutex<()>,
     webhooks: webhooks::Webhooks,
     http: reqwest::Client,
     providers: metadata::Providers,
@@ -87,6 +88,10 @@ impl AppState {
     }
     pub(crate) fn save_lock(&self) -> &Mutex<()> {
         &self.inner.save_lock
+    }
+    /// Serialises changes to devices and their commands.
+    pub(crate) fn device_lock(&self) -> &Mutex<()> {
+        &self.inner.device_lock
     }
     /// Absolute path of a stored save blob (`blob_path` is relative to the data dir).
     pub(crate) fn blob_path(&self, rel: &str) -> PathBuf {
@@ -154,6 +159,7 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
             db: pool,
             scan_lock: Mutex::new(()),
             save_lock: Mutex::new(()),
+            device_lock: Mutex::new(()),
         }),
     };
     // Background work: never delays startup or scans.

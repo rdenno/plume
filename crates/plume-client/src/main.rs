@@ -11,10 +11,11 @@ use dialoguer::{Confirm, Select};
 use indicatif::{ProgressBar, ProgressStyle};
 use plume_client::fmt::{format_timestamp, human_bytes, human_duration, item_marks, relative_time};
 use plume_client::{
-    default_launcher, BrowseQuery, Config, ConflictChoice, ConflictInfo, DiscoverItem, Error,
-    FixedUi, GameInfo, GameView, InstallPhase, InstallProgress, LaunchPin, LaunchSource,
-    MetadataMatchRequest, MetadataSource, NewWishlistItem, Platform, PlayOptions, Plume,
-    ProgressSink, SavePathSource, SaveSide, SteamLauncher, SyncOutcome, SyncUi, UnpackStatus,
+    default_launcher, BrowseQuery, CommandAction, CommandStatus, Config, ConflictChoice,
+    ConflictInfo, Device, DeviceCommand, DiscoverItem, Error, FixedUi, GameInfo, GameView,
+    InstallPhase, InstallProgress, LaunchPin, LaunchSource, MetadataMatchRequest, MetadataSource,
+    NewWishlistItem, Platform, PlayOptions, Plume, ProgressSink, SavePathSource, SaveSide,
+    SteamLauncher, SyncOutcome, SyncUi, UnpackStatus,
 };
 
 #[derive(Parser)]
@@ -99,6 +100,21 @@ enum Cmd {
     },
     /// Ask the server to rescan its library.
     Scan,
+    /// List your devices and install or uninstall games on them.
+    Devices {
+        #[command(subcommand)]
+        action: Option<DevicesCmd>,
+    },
+    /// Stay running: report this device to the server and, with `remote_manage` on, execute
+    /// the installs and uninstalls queued for it.
+    Agent {
+        /// Seconds between checks.
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(5..=80))]
+        interval: u64,
+        /// Check once and exit.
+        #[arg(long)]
+        once: bool,
+    },
     /// Browse the store: games you don't own, new releases, top rated; add to the wishlist.
     Discover {
         /// Show only this section of the front page (e.g. `trending`, `top_rated`).
@@ -123,6 +139,20 @@ enum Cmd {
         #[arg(last = true)]
         args: Vec<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum DevicesCmd {
+    /// Show devices, their installed games and commands.
+    List,
+    /// Queue an install on a device (by id or name).
+    Install { device: String, game: String },
+    /// Queue an uninstall on a device. Saves and prefixes are never deleted.
+    Uninstall { device: String, game: String },
+    /// Cancel a command the device has not started.
+    Cancel { device: String, command: i64 },
+    /// Remove a device from the server.
+    Forget { device: String },
 }
 
 #[derive(Subcommand)]
@@ -250,6 +280,9 @@ async fn run(cli: Cli) -> Result<(), Error> {
         Cmd::Config { action } => return config_cmd(&path, action),
         _ => {}
     }
+    if let Cmd::Agent { interval, once } = cli.command {
+        return agent(&path, interval, once).await;
+    }
     let plume = Plume::open(&path)?;
     let ui: Arc<dyn SyncUi> = if cli.yes {
         Arc::new(FixedUi::non_interactive())
@@ -257,7 +290,8 @@ async fn run(cli: Cli) -> Result<(), Error> {
         Arc::new(CliUi)
     };
     match cli.command {
-        Cmd::Login { .. } | Cmd::Config { .. } => unreachable!(),
+        Cmd::Login { .. } | Cmd::Config { .. } | Cmd::Agent { .. } => unreachable!(),
+        Cmd::Devices { action } => devices(&plume, action.unwrap_or(DevicesCmd::List)).await,
         Cmd::Games => games(&plume).await,
         Cmd::Info { id } => info(&plume, &id).await,
         Cmd::Install { id } => {
@@ -774,6 +808,161 @@ async fn steam(plume: &Plume, cmd: SteamCmd) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// Find a device by exact id, else by name (case-insensitive, must be unambiguous).
+async fn find_device(plume: &Plume, wanted: &str) -> Result<Device, Error> {
+    let devices = plume.devices().await?;
+    if let Some(d) = devices.iter().find(|d| d.id == wanted) {
+        return Ok(d.clone());
+    }
+    let mut named = devices
+        .iter()
+        .filter(|d| d.name.eq_ignore_ascii_case(wanted));
+    match (named.next(), named.next()) {
+        (Some(d), None) => Ok(d.clone()),
+        (Some(_), Some(_)) => Err(Error::Other(format!(
+            "several devices are named '{wanted}'; use the id from `plume devices`"
+        ))),
+        (None, _) => Err(Error::NotFound(format!("device '{wanted}'"))),
+    }
+}
+
+fn describe_command(c: &DeviceCommand) -> String {
+    let mut s = format!(
+        "#{} {} {}: {}",
+        c.id,
+        c.action.as_str(),
+        c.game_id,
+        c.status.as_str()
+    );
+    if c.status == CommandStatus::Running {
+        if let Some(p) = c.progress {
+            s.push_str(&format!(" {:.0}%", p * 100.0));
+        }
+    }
+    if let Some(m) = c.message.as_deref().filter(|m| !m.is_empty()) {
+        s.push_str(&format!(" ({m})"));
+    }
+    s
+}
+
+async fn devices(plume: &Plume, cmd: DevicesCmd) -> Result<(), Error> {
+    match cmd {
+        DevicesCmd::List => {
+            let devices = plume.devices().await?;
+            if devices.is_empty() {
+                println!("No devices yet. Run `plume agent` or the desktop app on a device.");
+                return Ok(());
+            }
+            let this = plume.config().device_id;
+            for d in devices {
+                println!(
+                    "{}{}  [{}]",
+                    d.name,
+                    if d.id == this { " (this device)" } else { "" },
+                    d.id
+                );
+                println!(
+                    "  {}, {}, remote management {}{}",
+                    d.platform.as_str(),
+                    if d.online {
+                        "online".to_string()
+                    } else {
+                        format!("last seen {}", relative_time(now(), d.last_seen_at))
+                    },
+                    if d.accepts_commands { "on" } else { "off" },
+                    d.free_bytes
+                        .map_or(String::new(), |b| format!(", {} free", human_bytes(b))),
+                );
+                if d.installed.is_empty() {
+                    println!("  installed: nothing");
+                } else {
+                    println!("  installed:");
+                    for g in &d.installed {
+                        println!("    {}  {}", g.game_id, human_bytes(g.size_bytes));
+                    }
+                }
+                if !d.commands.is_empty() {
+                    println!("  commands:");
+                    for c in &d.commands {
+                        println!("    {}", describe_command(c));
+                    }
+                }
+            }
+        }
+        DevicesCmd::Install { device, game } => {
+            queue(plume, &device, CommandAction::Install, &game).await?;
+        }
+        DevicesCmd::Uninstall { device, game } => {
+            queue(plume, &device, CommandAction::Uninstall, &game).await?;
+        }
+        DevicesCmd::Cancel { device, command } => {
+            let d = find_device(plume, &device).await?;
+            plume.cancel_device_command(&d.id, command).await?;
+            println!("Cancelled command #{command}.");
+        }
+        DevicesCmd::Forget { device } => {
+            let d = find_device(plume, &device).await?;
+            plume.forget_device(&d.id).await?;
+            println!("Forgot {}.", d.name);
+        }
+    }
+    Ok(())
+}
+
+async fn queue(
+    plume: &Plume,
+    device: &str,
+    action: CommandAction,
+    game: &str,
+) -> Result<(), Error> {
+    let d = find_device(plume, device).await?;
+    let c = plume.send_device_command(&d.id, action, game).await?;
+    println!("{}: {}", d.name, describe_command(&c));
+    if !d.online {
+        println!(
+            "{} is offline; it will run when the device is back.",
+            d.name
+        );
+    }
+    Ok(())
+}
+
+/// Prints one line per command; download progress is reported to the server.
+struct AgentProgress;
+
+impl ProgressSink for AgentProgress {
+    fn on_progress(&self, _p: &InstallProgress) {}
+    fn on_command(&self, c: &DeviceCommand) {
+        println!("{}", describe_command(c));
+    }
+}
+
+async fn agent(path: &Path, interval: u64, once: bool) -> Result<(), Error> {
+    let cfg = Config::load_from(path)?;
+    eprintln!("Reporting '{}' to {}.", cfg.device_name, cfg.server_url);
+    if !cfg.remote_manage {
+        eprintln!(
+            "Remote management is off, so nothing will be installed or removed. \
+             Turn it on with `plume config set remote_manage true`."
+        );
+    }
+    loop {
+        // Reopened every pass, so config changes apply without a restart.
+        let result = match Plume::open(path) {
+            Ok(plume) => plume.device_sync(Arc::new(AgentProgress)).await,
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(_) if once => return Ok(()),
+            Ok(_) => {}
+            Err(e) if once => return Err(e),
+            Err(e @ (Error::Unauthorized | Error::Config(_))) => return Err(e),
+            Err(e) => eprintln!("warning: {e}"),
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(interval)).await;
+    }
 }
 
 async fn saves(plume: &Plume, id: &str) -> Result<(), Error> {

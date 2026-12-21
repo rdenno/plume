@@ -10,6 +10,8 @@ export interface Config {
   default_proton: string | null;
   ludusavi_manifest: string | null;
   download_concurrency: number;
+  /** Opt in to installs and uninstalls queued from other devices. */
+  remote_manage: boolean;
 }
 
 export interface ServerInfo {
@@ -379,4 +381,38 @@ export interface DiscoverDetail {
   screenshots?: string[];
   videos?: VideoLink[];
   similar?: DiscoverItem[];
+}
+
+// ---- Devices --------------------------------------------------------------------------------
+
+export type DevicePlatform = Platform | "android";
+export type CommandAction = "install" | "uninstall";
+export type CommandStatus = "pending" | "running" | "done" | "failed" | "cancelled";
+export interface DeviceCommand {
+  id: number;
+  device_id: string;
+  action: CommandAction;
+  game_id: string;
+  status: CommandStatus;
+  message: string | null;
+  /** 0..1 while running. */
+  progress: number | null;
+  created_at: number;
+  updated_at: number;
+}
+export interface InstalledGame {
+  game_id: string;
+  manifest_hash: string;
+  size_bytes: number;
+}
+export interface Device {
+  id: string;
+  name: string;
+  platform: DevicePlatform;
+  accepts_commands: boolean;
+  installed: InstalledGame[];
+  free_bytes: number | null;
+  last_seen_at: number;
+  online: boolean;
+  commands: DeviceCommand[];
 }
