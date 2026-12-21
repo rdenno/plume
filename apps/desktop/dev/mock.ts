@@ -6,6 +6,7 @@
 // `setup` (first run, nothing configured). Installing a game reports progress and never finishes.
 import type {
   GameView, GameInfo, Config, DiscoverHome, DiscoverItem, DiscoverDetail, BrowseQuery, LaunchCandidate, WishlistItem, Platform, LaunchPin,
+  CommandAction, Device, DeviceCommand,
 } from "../src/lib/types";
 import fixture from "./fixtures/discover.json";
 
@@ -113,7 +114,25 @@ const games: GameView[] = seeds.map((s) => ({
   pending_upload: !!s.pending,
 }));
 
-const config: Config = { server_url: "http://192.168.1.10:7878", token: "t", device_id: "6f1c0a52-aaaa-bbbb-cccc-111122223333", device_name: "Steam Deck", library_dir: "/home/deck/Games", prefixes_dir: "/home/deck/Games/prefixes", data_dir: "/home/deck/.local/share/plume", umu_run: "umu-run", default_proton: null, ludusavi_manifest: null, download_concurrency: 4 };
+const config: Config = { server_url: "http://192.168.1.10:7878", token: "t", device_id: "6f1c0a52-aaaa-bbbb-cccc-111122223333", device_name: "Steam Deck", library_dir: "/home/deck/Games", prefixes_dir: "/home/deck/Games/prefixes", data_dir: "/home/deck/.local/share/plume", umu_run: "umu-run", default_proton: null, ludusavi_manifest: null, download_concurrency: 4, remote_manage: true };
+
+// ---- devices -------------------------------------------------------------------------------
+const onDevice = (...ids: string[]) => ids.map((id) => ({ game_id: id, manifest_hash: id === "ember-keep" ? "old" : "ab", size_bytes: 3e9 }));
+const command = (id: number, device_id: string, action: CommandAction, game_id: string, over: Partial<DeviceCommand>): DeviceCommand =>
+  ({ id, device_id, action, game_id, status: "pending", message: null, progress: null, created_at: now - 600, updated_at: now - 300, ...over });
+let devices: Device[] = [
+  { id: "pc", name: "Living room PC", platform: "windows", accepts_commands: true, installed: onDevice("nebula-drifter", "ember-keep"), free_bytes: 412e9, last_seen_at: now - 10, online: true, commands: [
+    command(3, "pc", "uninstall", "iron-circuit", { status: "done", message: "uninstalled (3.0 GB freed)", updated_at: now - 7200 }),
+    command(4, "pc", "install", "dustline", { status: "failed", message: "not enough space on the disk", updated_at: now - 3600 }),
+    command(5, "pc", "install", "paper-moons", { status: "running", progress: 0.62, updated_at: now - 2 }),
+  ] },
+  { id: config.device_id, name: config.device_name, platform: "linux", accepts_commands: true, installed: onDevice("tidal-run", "mossglade"), free_bytes: 88e9, last_seen_at: now - 4, online: true, commands: [] },
+  { id: "phone", name: "Pixel 9", platform: "android", accepts_commands: false, installed: onDevice("mossglade"), free_bytes: 51e9, last_seen_at: now - 86400 * 2, online: false, commands: [] },
+  { id: "laptop", name: "Old laptop", platform: "macos", accepts_commands: true, installed: [], free_bytes: null, last_seen_at: now - 5400, online: false, commands: [
+    command(6, "laptop", "install", "hollow-signal", {}),
+  ] },
+];
+let commandSeq = 100;
 
 // ---- fake IPC ------------------------------------------------------------------------------
 type Cb = (e: unknown) => void;
@@ -226,6 +245,20 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
     }
     case "save_history": return g?.install ? [{ game_id: g.info.id, revision_id: "9f3c2a71beef", parent_rev: null, device_id: "d1", device_name: "Living room PC", created_at: now - 7200, size_bytes: 40000, content_size: 52000, file_count: 4 }] : [];
     case "save_paths": return { game_id: a.id, source: g?.info.save_paths?.source ?? "none", platform: "windows", templates: g?.info.save_paths?.windows ?? [], roots: [] };
+    case "devices": return structuredClone(devices);
+    case "send_device_command": {
+      const d = devices.find((x) => x.id === a.deviceId);
+      if (!d) throw "unknown device";
+      const c = command(++commandSeq, d.id, a.action as CommandAction, a.gameId as string, { created_at: now, updated_at: now });
+      d.commands.push(c);
+      return c;
+    }
+    case "cancel_device_command": {
+      const c = devices.find((x) => x.id === a.deviceId)?.commands.find((x) => x.id === a.commandId);
+      if (c) Object.assign(c, { status: "cancelled", message: "cancelled" });
+      return null;
+    }
+    case "forget_device": devices = devices.filter((d) => d.id !== a.id); return null;
     case "wishlist": return wishlistItems;
     case "wishlist_remove": wishlistItems = wishlistItems.filter((w) => w.id !== a.id); return null;
     case "open_url": console.info("[mock] open_url", a.url); return null;

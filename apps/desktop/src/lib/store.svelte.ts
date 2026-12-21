@@ -5,10 +5,11 @@ import { configure, start as startNav } from "./nav";
 import type {
   Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, LaunchArgs,
   LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem,
+  DeviceCommand,
 } from "./types";
 
 export type Toast = { id: number; kind: "error" | "success" | "info"; text: string };
-export type View = "library" | "discover" | "wishlist" | "settings";
+export type View = "library" | "discover" | "wishlist" | "devices" | "settings";
 
 class Store {
   view = $state<View>("library");
@@ -103,6 +104,7 @@ class Store {
       const cur = this.activity[p.game_id];
       if (cur?.kind === "installing") this.activity[p.game_id] = { ...cur, progress: p };
     });
+    await listen<DeviceCommand>("remote-command", (e) => this.remoteCommand(e.payload));
     await listen<ConflictEvent>("sync-conflict", (e) => (this.conflict = e.payload));
     await listen<OfflineEvent>("sync-offline", (e) => (this.offline = e.payload));
     await listen<SyncStatusEvent>("sync-status", (e) => {
@@ -161,6 +163,22 @@ class Store {
     } catch (e) {
       this.fail(e);
     }
+  }
+
+  /** Another device's install/uninstall started or stopped on this machine. */
+  private remoteCommand(c: DeviceCommand) {
+    if (c.status === "running") {
+      this.activity[c.game_id] = c.action === "install"
+        ? { kind: "installing", progress: null, verify: false }
+        : { kind: "syncing", message: "Uninstalling (requested remotely)…" };
+      return;
+    }
+    delete this.activity[c.game_id];
+    const game = this.games.find((g) => g.info.id === c.game_id);
+    const what = `Remote ${c.action} of ${game?.info.title ?? c.game_id}`;
+    if (c.status === "done") this.toast("success", `${what} finished`);
+    else if (c.status === "failed") this.toast("error", `${what} failed: ${c.message ?? "unknown error"}`);
+    if (game) void this.reloadGame(c.game_id);
   }
 
   async loadWishlist() {

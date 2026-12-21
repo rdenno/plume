@@ -132,6 +132,17 @@
       </fieldset>
 
       <fieldset>
+        <legend>Remote management</legend>
+        <label class="check">
+          <input type="checkbox" bind:checked={draft.remote_manage} />
+          <span>
+            <strong>Allow other devices to manage installs on this one</strong>
+            <span class="muted small">Anyone with your server's access token can then install and uninstall games here while Plume is running. Uninstalling this way never deletes saves or prefixes.</span>
+          </span>
+        </label>
+      </fieldset>
+
+      <fieldset>
         <legend>Interface</legend>
         <div class="themerow">
           <div>
@@ -201,6 +212,9 @@
   .themerow { display: grid; gap: 10px; }
   .themerow p { margin: 4px 0 0; }
   .small { font-size: 12px; }
+  .check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+  .check input { width: auto; margin: 2px 0 0; accent-color: var(--accent); }
+  .check span { display: grid; gap: 4px; }
   .steamrow { display: flex; gap: 10px; align-items: center; margin: 0; flex-wrap: wrap; }
   .path { font-family: ui-monospace, monospace; }
   .warnbox { margin: 0; background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn); border-radius: calc(8px * var(--rs)); padding: 8px 12px; font-size: 13px; }

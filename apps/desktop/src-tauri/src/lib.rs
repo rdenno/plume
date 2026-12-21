@@ -1,12 +1,20 @@
 //! Plume desktop launcher: Tauri shell around the `plume-client` library.
 
 mod commands;
+mod remote;
 mod state;
 mod sync_ui;
 
 pub fn run() {
     tauri::Builder::default()
         .manage(state::AppState::load())
+        .setup(|app| {
+            // The short-lived `--play` screen must not install or remove anything.
+            if commands::get_launch_args().play.is_none() {
+                remote::spawn(app.handle().clone());
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             commands::save_config,
@@ -43,6 +51,10 @@ pub fn run() {
             commands::unpin_launch,
             commands::open_url,
             commands::scan_library,
+            commands::devices,
+            commands::send_device_command,
+            commands::cancel_device_command,
+            commands::forget_device,
             commands::resolve_sync_prompt,
         ])
         .run(tauri::generate_context!())

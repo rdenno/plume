@@ -118,6 +118,13 @@ Games the server is still unpacking from archives/installers show their `source.
 and detail (spinner for *Unpacking*, messages for *Failed* / *Unsupported*, e.g. "install
 innoextract on the server"); Install stays disabled until the game is ready.
 
+## Devices (remote management)
+
+The **Devices** page lists every device that reports to the server, its installed games and the
+commands queued for it, and lets you install, update or uninstall there. While the app is open
+(except on the `--play` screen) it runs `device_sync` every 30 seconds; with *Settings -> Remote
+management* on, it executes commands queued for this machine, showing the usual install progress.
+
 ## Steam shortcuts and `--play`
 
 Settings -> Steam (and the Big Picture menu) show whether Steam was found, its users, and warn when
@@ -143,7 +150,7 @@ The mock is imported only when `import.meta.env.DEV`, so production builds never
 ## Layout
 
 - `src/` Svelte UI: `lib/store.svelte.ts` (state + event listeners), `Library`, `GameDetail`,
-  `ConflictDialog`, `OfflineDialog`, `MetadataMatch`, `Wishlist`, `Settings`; Big Picture:
+  `ConflictDialog`, `OfflineDialog`, `MetadataMatch`, `Wishlist`, `Devices`, `Settings`; Big Picture:
   `BigPicture`, `BPTile`, `BPDetail`, `BPOptions`, `BPSearch`, `BPMenu`, `BPDiscover`,
   `BPStoreTile/Detail/Browse`; Discover: `lib/discover.svelte.ts` (state, cache, routing),
   `Discover`, `DiscoverHome`, `DiscoverBrowse`, `StorePage`, `Spotlight`, `Shelf`, `StoreCard`,
@@ -160,6 +167,9 @@ The mock is imported only when `import.meta.env.DEV`, so production builds never
   `discover_categories`, `discover_item`, `discover_wishlist`, `launch_candidates`, `pin_launch`,
   `unpin_launch`, `open_url`. The CSP allows store art from `images.gog-statics.com`, steamstatic and
   YouTube thumbnails.
-- Events emitted: `install-progress`, `sync-conflict`, `sync-offline`, `sync-status`.
+- Remote management: `devices`, `send_device_command`, `cancel_device_command`, `forget_device`;
+  `remote.rs` is the background sync task.
+- Events emitted: `install-progress`, `sync-conflict`, `sync-offline`, `sync-status`,
+  `remote-command`.
 
 Icons are generated from `assets/plume-icon.svg` (`npx tauri icon <1024px.png>`).

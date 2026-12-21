@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use plume_client::{Config, Plume};
 use plume_core::sync::ConflictChoice;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
 /// The answer to a pending UI prompt.
 #[derive(Debug, Clone, Copy)]
@@ -19,6 +19,8 @@ pub struct AppState {
     pub pending: Mutex<HashMap<String, oneshot::Sender<PromptAnswer>>>,
     pub request_seq: AtomicU64,
     pub art: Mutex<ArtCache>,
+    /// Wakes the remote management task (after settings changed).
+    pub sync_now: Notify,
 }
 
 impl AppState {
@@ -31,6 +33,7 @@ impl AppState {
             pending: Mutex::new(HashMap::new()),
             request_seq: AtomicU64::new(1),
             art: Mutex::new(ArtCache::new(256, 96 * 1024 * 1024)),
+            sync_now: Notify::new(),
         }
     }
 
