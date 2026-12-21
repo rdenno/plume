@@ -363,17 +363,9 @@ impl ApiClient {
         }
     }
 
-    /// Raw bytes of any URL (achievement icons on a CDN). Not authenticated.
-    pub async fn fetch_url(&self, url: &str) -> Result<Vec<u8>> {
-        let resp = self
-            .http
-            .get(url)
-            .timeout(BUNDLE_TIMEOUT)
-            .send()
-            .await
-            .map_err(map_send_error)?;
-        let resp = check(resp).await?;
-        Ok(resp.bytes().await.map_err(map_send_error)?.to_vec())
+    /// The underlying HTTP client (for downloads that are not Plume API calls).
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.http
     }
 
     pub async fn wishlist(&self) -> Result<Vec<WishlistItem>> {

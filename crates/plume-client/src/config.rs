@@ -34,6 +34,12 @@ pub struct Config {
     pub ludusavi_manifest: Option<PathBuf>,
     /// Parallel file downloads during install.
     pub download_concurrency: usize,
+    /// Answer the GOG Galaxy SDK of GOG builds locally (on `127.0.0.1:9977`) to capture
+    /// achievements. Needs achievement definitions on the server and downloads GOG's
+    /// "GalaxyPeer" library from GOG's public CDN (no account).
+    pub galaxy_stand_in: bool,
+    /// Where the GalaxyPeer component manifest is downloaded from.
+    pub galaxy_peer_url: String,
     /// Overrides the user's home directory when expanding save path templates.
     /// Intended for tests and sandboxes.
     #[doc(hidden)]
@@ -56,6 +62,8 @@ impl Default for Config {
             default_proton: None,
             ludusavi_manifest: None,
             download_concurrency: 4,
+            galaxy_stand_in: true,
+            galaxy_peer_url: crate::galaxy::peer::COMPONENT_BASE.into(),
             home_override: None,
         }
     }

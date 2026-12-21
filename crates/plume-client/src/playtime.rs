@@ -321,7 +321,7 @@ impl Inner {
         let queued: BTreeMap<String, Vec<PlaySession>> = self.read_state(|s| {
             s.pending_sessions
                 .iter()
-                .filter(|(g, v)| !v.is_empty() && only.map_or(true, |o| o == g.as_str()))
+                .filter(|(g, v)| !v.is_empty() && only.is_none_or(|o| o == g.as_str()))
                 .map(|(g, v)| (g.clone(), v.clone()))
                 .collect()
         });

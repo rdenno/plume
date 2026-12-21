@@ -36,6 +36,7 @@ tracing-subscriber.workspace = true
 sha2.workspace = true
 hex.workspace = true
 crc32fast = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 plume-server.workspace = true

@@ -467,7 +467,7 @@ pub fn prettify_key(key: &str) -> String {
         }
     }
     let words: Vec<String> = k
-        .split(|c: char| c == '_' || c == '-' || c == ' ' || c == '.')
+        .split(['_', '-', ' ', '.'])
         .filter(|w| !w.is_empty())
         .map(|w| {
             let lower = w.to_lowercase();

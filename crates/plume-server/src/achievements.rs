@@ -87,6 +87,27 @@ async fn put_schema(pool: &SqlitePool, id: &str, schema: &AchievementSchema) -> 
 
 /// The schema to serve: stored definitions with Steam rarity applied, else a names-only schema
 /// from Steam's percentages.
+/// `rarity_due` row: game, SDK, learned app id, fetched app id, fetched at, error, schema origin.
+type RarityDueRow = (
+    String,
+    String,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+);
+
+/// The SDK to report: a game whose files on the server show no usable SDK, but whose
+/// definitions a client found in its install, uses a Goldberg-style setup on that client.
+fn reported_sdk(det: &SdkDetection, schema: Option<&AchievementSchema>) -> AchievementSdk {
+    if !det.sdk.capturable() && schema.is_some_and(|s| s.origin == SchemaOrigin::Client) {
+        AchievementSdk::Goldberg
+    } else {
+        det.sdk
+    }
+}
+
 fn effective(
     stored: Option<AchievementSchema>,
     pct: &[(String, f32)],
@@ -146,7 +167,7 @@ pub async fn game_achievements(pool: &SqlitePool, id: &str) -> sqlx::Result<Game
     let det = sdk_detection(pool, id).await?;
     let schema = effective(stored_schema(pool, id).await?, &rarity(pool, id).await?);
     Ok(GameAchievements {
-        sdk: det.sdk,
+        sdk: reported_sdk(&det, schema.as_ref()),
         schema,
         state: load_state(pool, id).await?,
     })
@@ -172,7 +193,7 @@ pub async fn merge_sync(
         // Client definitions only replace other client definitions (or nothing).
         if stored
             .as_ref()
-            .map_or(true, |s| s.origin == SchemaOrigin::Client)
+            .is_none_or(|s| s.origin == SchemaOrigin::Client)
         {
             cs.origin = SchemaOrigin::Client;
             if stored.as_ref() != Some(&cs) {
@@ -227,10 +248,11 @@ pub async fn merge_sync(
     }
     tx.commit().await?;
     let det = sdk_detection(pool, id).await?;
+    let schema = effective(stored, &rarity(pool, id).await?);
     Ok(Merged {
         game: GameAchievements {
-            sdk: det.sdk,
-            schema: effective(stored, &rarity(pool, id).await?),
+            sdk: reported_sdk(&det, schema.as_ref()),
+            schema,
             state: merged,
         },
         newly_unlocked: newly,
@@ -282,7 +304,8 @@ pub async fn all_summaries(pool: &SqlitePool) -> sqlx::Result<HashMap<String, Ac
             &pct_map.remove(&g).unwrap_or_default(),
         );
         let state = states.remove(&g).unwrap_or_default();
-        out.insert(g, AchievementSummary::new(det.sdk, schema.as_ref(), &state));
+        let sdk = reported_sdk(&det, schema.as_ref());
+        out.insert(g, AchievementSummary::new(sdk, schema.as_ref(), &state));
     }
     Ok(out)
 }
@@ -466,17 +489,11 @@ impl AppState {
     async fn rarity_due(&self) -> anyhow::Result<Vec<(String, i64)>> {
         let now = chrono::Utc::now().timestamp();
         let fresh = now - self.config().achievements.refresh_days.max(1) as i64 * 86400;
-        let rows: Vec<(
-            String,
-            String,
-            Option<i64>,
-            Option<i64>,
-            Option<i64>,
-            Option<String>,
-        )> = sqlx::query_as(
+        let rows: Vec<RarityDueRow> = sqlx::query_as(
             "SELECT g.id, l.achievement_sdk, l.steam_appid, r.steam_appid, r.fetched_at, \
-                 r.error FROM games g JOIN game_launch l ON l.game_id = g.id \
-                 LEFT JOIN achievement_rarity r ON r.game_id = g.id",
+                 r.error, s.origin FROM games g JOIN game_launch l ON l.game_id = g.id \
+                 LEFT JOIN achievement_rarity r ON r.game_id = g.id \
+                 LEFT JOIN achievement_schemas s ON s.game_id = g.id",
         )
         .fetch_all(self.db())
         .await?;
@@ -494,8 +511,10 @@ impl AppState {
         .into_iter()
         .collect();
         let mut out = Vec::new();
-        for (id, sdk, learned, fetched_appid, fetched_at, error) in rows {
-            if !AchievementSdk::parse(&sdk).capturable() {
+        for (id, sdk, learned, fetched_appid, fetched_at, error, origin) in rows {
+            // A client-found setup counts too (see `reported_sdk`).
+            let client_schema = origin.as_deref() == Some(SchemaOrigin::Client.as_str());
+            if !AchievementSdk::parse(&sdk).capturable() && !client_schema {
                 continue;
             }
             let meta_appid = metas
