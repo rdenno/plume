@@ -38,10 +38,13 @@
   .graphite .c { left: 25%; right: 5%; top: 49px; bottom: 7px; background: repeating-linear-gradient(90deg, #2b313a 0 12%, transparent 12% 15%); }
   .graphite .go { left: 29%; top: 34px; width: 17%; height: 7px; background: #66ade0; }
 
-  .big .opt { padding: 16px; border-color: transparent; border-radius: calc(14px * var(--rs)); }
+  /* Big Picture: one full-width row each, so up and down on a controller land on them
+     like any other menu item. */
+  .big.themes { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .big .opt { grid-template-columns: 190px minmax(0, 1fr); grid-template-rows: 1fr 1fr; column-gap: 20px; row-gap: 4px; padding: 14px 16px; border-color: transparent; border-radius: calc(14px * var(--rs)); }
   .big .opt.on { border-color: var(--accent-dim); }
   .big .opt:focus { outline: none; border-color: var(--accent); transform: scale(1.025); box-shadow: 0 0 26px rgb(var(--accent-rgb) / .33333333); }
-  .big .mini { height: 120px; }
-  .big .name { font-size: 22px; }
+  .big .mini { grid-row: 1 / span 2; height: 96px; }
+  .big .name { align-self: end; justify-content: flex-start; gap: 12px; font-size: 22px; }
   .big .blurb { font-size: 15px; }
 </style>

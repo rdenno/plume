@@ -88,3 +88,21 @@
 :root[data-theme="graphite"] .play .check svg { width: 24px; height: 24px; }
 :root[data-theme="graphite"] .play .btn.big { text-transform: uppercase; letter-spacing: .1em; font-size: 16px; }
 :root[data-theme="graphite"] .play > .foot { right: 40px; bottom: 26px; color: rgb(255 255 255 / .28); }
+
+/* ---- small windows (960x600): keep the header and game page from overlapping ---- */
+@media (max-width: 1100px) {
+  :root[data-theme="graphite"] .bp .top { white-space: nowrap; }
+  :root[data-theme="graphite"] .bp .tabs { transform: none; }
+  :root[data-theme="graphite"] .bp .tabs button { padding: 3px 14px 0; font-size: 15px; letter-spacing: .09em; }
+}
+@media (max-height: 700px) {
+  :root[data-theme="graphite"] .bp .detail { padding: 24px 40px 14px; }
+  :root[data-theme="graphite"] .bp .detail .content { gap: 32px; }
+  :root[data-theme="graphite"] .bp .detail .poster { width: 220px; }
+  :root[data-theme="graphite"] .bp .detail .main { gap: 9px; }
+  :root[data-theme="graphite"] .bp .detail .logo { height: 68px; }
+  :root[data-theme="graphite"] .bp .detail h1 { font-size: 38px; }
+  :root[data-theme="graphite"] .bp .detail .summary { -webkit-line-clamp: 2; line-clamp: 2; font-size: 16px; }
+  :root[data-theme="graphite"] .bp .detail .btn.big { padding: 10px 22px; font-size: 16px; }
+  :root[data-theme="graphite"] .bp .detail .shots img { height: 76px; }
+}
