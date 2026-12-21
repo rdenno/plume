@@ -4,6 +4,8 @@ WORKDIR /src
 # apps/desktop/src-tauri is excluded from the workspace, so it is not needed here.
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+# Workspace members must all be present for cargo to load the manifest.
+COPY contrib ./contrib
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build -p plume-server --release --locked \
