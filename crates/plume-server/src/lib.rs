@@ -48,6 +48,9 @@ struct Inner {
     discover: Option<Arc<discover::Discover>>,
     unpack: unpack::Shared,
     rarity_wake: tokio::sync::Notify,
+    /// Library directory name of each game slug (they differ when a directory name had to be
+    /// slugified). Refreshed by every scan.
+    game_dirs: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
 }
 
 /// Shared, cheaply clonable server state.
@@ -104,6 +107,26 @@ impl AppState {
         self.inner.config.data_dir.join(rel)
     }
 
+    /// The game's directory in the library: `<library>/<directory name>`, falling back to
+    /// `<library>/<id>` for games with no directory (archives, removed games).
+    pub fn library_game_dir(&self, id: &str) -> PathBuf {
+        let dirs = self
+            .inner
+            .game_dirs
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        let name = dirs.get(id).map(String::as_str).unwrap_or(id);
+        self.inner.config.library_dir.join(name)
+    }
+
+    pub(crate) fn set_game_dirs(&self, dirs: std::collections::BTreeMap<String, String>) {
+        *self
+            .inner
+            .game_dirs
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = dirs;
+    }
+
     /// Scan the library now (serialized with other scans).
     pub async fn scan(&self) -> anyhow::Result<ScanReport> {
         scan::run_scan(self).await
@@ -152,8 +175,16 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
     } else {
         None
     };
+    // Known before the background workers start, so they resolve renamed directories too.
+    let game_dirs = {
+        let library = config.library_dir.clone();
+        tokio::task::spawn_blocking(move || scan::library_dirs(&library))
+            .await??
+            .0
+    };
     let state = AppState {
         inner: Arc::new(Inner {
+            game_dirs: std::sync::RwLock::new(game_dirs),
             webhooks: webhooks::Webhooks::new(config.webhooks.clone()),
             providers: metadata::Providers::new(http.clone(), config.metadata.clone()),
             http,

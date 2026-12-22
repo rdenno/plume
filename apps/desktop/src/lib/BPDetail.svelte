@@ -115,7 +115,7 @@
   .bg .img.portrait { filter: blur(34px) brightness(.45) saturate(1.3); }
   .shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgb(var(--deep-rgb) / .94901961) 0%, rgb(var(--deep-rgb) / .8) 38%, rgb(var(--deep-rgb) / .33333333) 100%), linear-gradient(to top, var(--bg-deep) 0%, transparent 45%); }
   .content { position: relative; display: flex; gap: 44px; flex: 1; min-height: 0; align-items: flex-start; }
-  .poster { width: 268px; aspect-ratio: 342 / 482; flex: none; border-radius: calc(16px * var(--rs)); overflow: hidden; box-shadow: 0 24px 60px #000d, 0 0 0 2px rgb(var(--accent-rgb) / .33333333); background: linear-gradient(160deg, var(--art-deep), var(--bg)); display: grid; place-items: center; }
+  .poster { width: 268px; aspect-ratio: 342 / 482; flex: none; border-radius: calc(16px * var(--rs)); overflow: hidden; box-shadow: 0 24px 60px #000d, 0 0 0 2px rgb(var(--accent-rgb) / .33333333); background: linear-gradient(160deg, var(--art-deep), var(--bg)); display: grid; grid-template: 100% / 100%; place-items: center; }
   .ph { font-size: 26px; font-weight: 800; padding: 20px; text-align: center; }
   .main { display: grid; gap: 14px; align-content: start; min-width: 0; flex: 1; }
   .logo { height: 96px; width: 460px; display: flex; align-items: flex-end; }

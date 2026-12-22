@@ -49,7 +49,7 @@
   .card { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; border-radius: calc(10px * var(--rs)); display: grid; gap: 8px; transition: transform .12s; }
   .card:hover { transform: translateY(-2px); }
   .art { position: relative; aspect-ratio: 342 / 482; border-radius: calc(10px * var(--rs)); overflow: hidden; border: 2px solid var(--line);
-    background: linear-gradient(160deg, hsl(var(--h) var(--ph-sat) 22%), var(--bg) 80%); display: grid; place-items: center; transition: border-color .12s, box-shadow .12s; }
+    background: linear-gradient(160deg, hsl(var(--h) var(--ph-sat) 22%), var(--bg) 80%); display: grid; grid-template: 100% / 100%; place-items: center; transition: border-color .12s, box-shadow .12s; }
   .card:hover .art { border-color: var(--accent-dim); }
   .card:focus-visible { outline: none; }
   .card:focus-visible .art, .card.selected .art { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / .26666667), 0 8px 24px #0008; }

@@ -23,7 +23,7 @@ const IMG_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 fn local_art(state: &AppState, id: &str, kind: &str) -> Option<PathBuf> {
     // `.plume/` next to the source in the library wins over one inside an unpacked tree.
     let dirs = [
-        state.config().library_dir.join(id).join(META_DIR),
+        state.library_game_dir(id).join(META_DIR),
         state.config().unpack_dir().join(id).join(META_DIR),
     ];
     dirs.iter().find_map(|dir| {

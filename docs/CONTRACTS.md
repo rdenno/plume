@@ -32,8 +32,11 @@ secret = "hmac-secret"                            # optional, X-Plume-Signature:
 ```
 
 ### Library layout
-`<library_dir>/<slug>/` — slug must satisfy `plume_core::meta::is_valid_slug` (other dirs are
-skipped with a warning). Optional `<slug>/plume.toml` (`plume_core::meta::GameMeta`) and
+`<library_dir>/<dir>/` — the game's slug is the directory name when it satisfies
+`plume_core::meta::is_valid_slug`; any other name is slugified like a loose archive name (§5.3,
+e.g. `Kaizen - A Factory Story` → `kaizen-a-factory-story`) and, absent a `plume.toml` title,
+gives the default title. A directory with no usable slug, or whose slug another directory already
+has (an exact-slug name wins, then the first by name), is skipped with a warning. Optional `<slug>/plume.toml` (`plume_core::meta::GameMeta`) and
 `<slug>/.plume/cover.{png,jpg,jpeg,webp}`. Both are excluded from manifests. Scans are
 incremental (rehash only files whose size/mtime changed).
 
@@ -370,7 +373,7 @@ Recognised inputs in the library root:
   strip version/platform noise like `_v1.2.3`, `(GOG)`, `setup_`, `_(64bit)`, gog build
   numbers `_(12345)`), or
 * a **directory containing only installer/archive files** (plus optional `plume.toml`,
-  `.plume/`) → slug = directory name. Multi-part GOG installers (`setup_x.exe` +
+  `.plume/`) → slug = directory slug (above). Multi-part GOG installers (`setup_x.exe` +
   `setup_x-1.bin`, `-2.bin`) count as one installer.
 Formats: `.zip` (zip crate), `.7z` (sevenz-rust), `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`,
 `.tar.zst`, `.tar.bz2` (tar + flate2/xz2/zstd/bzip2), `.rar` (external `unrar` or `7z`

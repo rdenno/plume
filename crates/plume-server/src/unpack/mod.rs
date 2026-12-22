@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use plume_core::api::{GameSource, SourceKind, UnpackStatus};
-use plume_core::meta::{is_valid_slug, META_DIR, META_FILE};
+use plume_core::meta::{META_DIR, META_FILE};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, SqlitePool};
 use tokio::sync::Notify;
@@ -210,10 +210,14 @@ pub fn plan(library: &Path) -> std::io::Result<Plan> {
     let mut dir_groups: BTreeMap<String, ()> = BTreeMap::new();
     let mut overlay_dirs: HashSet<String> = HashSet::new();
     let mut real_dirs: HashSet<String> = HashSet::new();
-    for (name, is_dir) in &entries {
-        if !is_dir || name.starts_with('.') {
-            continue;
-        }
+    // Same slugs as the scanner gives these directories (it reports the skipped ones).
+    let (dir_slugs, _) = slug::assign_dir_slugs(
+        entries
+            .iter()
+            .filter(|(_, is_dir)| *is_dir)
+            .map(|(n, _)| n.as_str()),
+    );
+    for (slug, name) in &dir_slugs {
         let inner = match list_names(&library.join(name)) {
             Ok(i) => i,
             Err(_) => continue,
@@ -234,19 +238,16 @@ pub fn plan(library: &Path) -> std::io::Result<Plan> {
             }
         });
         match (!has_subdir).then(|| classify_names(&names)).flatten() {
-            Some((p, parts)) if is_valid_slug(name) => {
+            Some((p, parts)) => {
                 let rel = |v: Vec<String>| v.into_iter().map(|f| format!("{name}/{f}")).collect();
-                add(name.clone(), rel(p), rel(parts));
-                dir_groups.insert(name.clone(), ());
+                add(slug.clone(), rel(p), rel(parts));
+                dir_groups.insert(slug.clone(), ());
             }
-            Some(_) => plan
-                .warnings
-                .push(format!("{name}: invalid slug, installer directory skipped")),
             None if !has_content => {
-                overlay_dirs.insert(name.clone());
+                overlay_dirs.insert(slug.clone());
             }
             None => {
-                real_dirs.insert(name.clone());
+                real_dirs.insert(slug.clone());
             }
         }
     }
@@ -384,7 +385,7 @@ impl AppState {
         if self.config().unpack.enabled && get_job(self.db(), id).await?.is_some() {
             return Ok(self.config().unpack_dir().join(id));
         }
-        Ok(self.config().library_dir.join(id))
+        Ok(self.library_game_dir(id))
     }
 
     /// `Err(NotReady)` unless the game is a plain directory or fully unpacked.

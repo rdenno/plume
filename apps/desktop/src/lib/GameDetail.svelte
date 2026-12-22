@@ -269,7 +269,7 @@
   .shade { position: absolute; inset: 0; background: linear-gradient(to top, var(--bg) 2%, rgb(var(--bg-rgb) / .6) 55%, rgb(var(--bg-rgb) / .26666667)); }
   .hero > :not(.shade):not(.backdrop) { position: relative; }
   .heroRow { display: flex; gap: 16px; align-items: flex-end; }
-  .thumb { width: 98px; aspect-ratio: 342 / 482; flex: none; border-radius: calc(8px * var(--rs)); overflow: hidden; border: 1px solid rgb(var(--accent-rgb) / .33333333); box-shadow: 0 8px 24px #000a; background: linear-gradient(160deg, var(--art-deep), var(--bg)); display: grid; place-items: center; font-size: 34px; font-weight: 700; }
+  .thumb { width: 98px; aspect-ratio: 342 / 482; flex: none; border-radius: calc(8px * var(--rs)); overflow: hidden; border: 1px solid rgb(var(--accent-rgb) / .33333333); box-shadow: 0 8px 24px #000a; background: linear-gradient(160deg, var(--art-deep), var(--bg)); display: grid; grid-template: 100% / 100%; place-items: center; font-size: 34px; font-weight: 700; }
   .titles { min-width: 0; display: grid; gap: 10px; }
   .logo { width: 250px; height: 78px; display: flex; align-items: flex-end; }
   .logo :global(img) { filter: drop-shadow(0 2px 8px #000c); }
