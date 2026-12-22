@@ -18,6 +18,15 @@ class Prefs {
     read("plume.autoUpdate") === null ? null : read("plume.autoUpdate") === "1",
   );
 
+  /** Show ProtonDB and Steam Deck ratings. `null` = the default (on only on Linux). */
+  showCompat = $state<boolean | null>(
+    read("plume.showCompat") === null ? null : read("plume.showCompat") === "1",
+  );
+
+  setShowCompat(on: boolean) {
+    this.showCompat = on;
+    write("plume.showCompat", on ? "1" : "0");
+  }
   setPrimary(p: Primary) {
     this.primary = p;
     write("plume.primary", p);

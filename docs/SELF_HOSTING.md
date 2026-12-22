@@ -354,6 +354,8 @@ Steam Deck review by Valve (Verified, Playable, Unsupported, with what the revie
 server looks them up by Steam app id, with no key: library games in the background (a few each
 hour), a Discover item when it is opened. Ratings are kept and looked up again after
 `refresh_days`; `POST /api/v1/games/{id}/compat/refresh` does it now.
+The desktop app shows them by default only on Linux (Steam Deck included); turn them on or off
+on any device under Settings → Linux.
 
 ```toml
 [compat]

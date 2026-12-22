@@ -71,7 +71,7 @@
           {#if game.update_available}<span class="chip warn">Update available</span>{/if}
           {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
           {#if md?.rating != null}<span class="chip info">★ {Math.round(md.rating)}</span>{/if}
-          {#if info.linux_compat}<CompatChips c={info.linux_compat} link={false} />{/if}
+          {#if info.linux_compat && store.showCompat}<CompatChips c={info.linux_compat} link={false} />{/if}
         </div>
         <p class="line">
           {#if year}<span>{year}</span>{/if}

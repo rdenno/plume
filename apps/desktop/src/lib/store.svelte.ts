@@ -4,6 +4,7 @@ import { api, errMsg } from "./api";
 import { configure, start as startNav } from "./nav";
 import { enableBack } from "./back";
 import { prefs } from "./prefs.svelte";
+import { hostPlatform } from "./format";
 import type {
   Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, LaunchArgs,
   LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem, AchievementNotice,
@@ -204,6 +205,11 @@ class Store {
   /** Whether installed games update by themselves (default: yes, except on Android). */
   get autoUpdate(): boolean {
     return prefs.autoUpdate ?? !this.android;
+  }
+
+  /** Whether ProtonDB and Steam Deck ratings show (default: only on Linux, Steam Deck included). */
+  get showCompat(): boolean {
+    return prefs.showCompat ?? (!this.android && hostPlatform() === "linux");
   }
 
   private updating = false;

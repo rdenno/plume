@@ -1,5 +1,6 @@
 <script lang="ts">
   import CompatChips from "./CompatChips.svelte";
+  import { store } from "./store.svelte";
   import { discover, releaseLabel, storeName } from "./discover-state.svelte";
   import { openExternal } from "./api";
   import { platformLabel } from "./icons";
@@ -63,7 +64,7 @@
             {#if item.owned_game_id}<span class="chip info">✓ In your library</span>{/if}
             {#if wid != null}<span class="chip warn">♥ On wishlist</span>{/if}
             {#if item.coming_soon}<span class="chip info">Coming soon</span>{/if}
-            {#if d?.linux_compat}<CompatChips c={d.linux_compat} />{/if}
+            {#if d?.linux_compat && store.showCompat}<CompatChips c={d.linux_compat} />{/if}
           </div>
           <h1>{item.title}</h1>
           <p class="meta">
