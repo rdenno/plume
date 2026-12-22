@@ -38,8 +38,8 @@ async fn err_of(resp: reqwest::Response) -> (StatusCode, ApiError) {
 async fn scan_lists_games_and_manifest() {
     let s = TestServer::start_prepared(hk, |_| {}).await;
     write_game(&s.library, "plain-game", &[("a.txt", b"hi")], None);
-    // directories with invalid slugs are skipped
-    write_game(&s.library, "Bad Name", &[("a.txt", b"hi")], None);
+    // directories that yield no slug at all are skipped
+    write_game(&s.library, "(+)", &[("a.txt", b"hi")], None);
 
     let report: ScanReport = s
         .client
@@ -100,6 +100,49 @@ async fn scan_lists_games_and_manifest() {
         404
     );
     assert_eq!(s.get("/games/nope").send().await.unwrap().status(), 404);
+}
+
+#[tokio::test]
+async fn scan_slugifies_directory_names() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    write_game(
+        &s.library,
+        "Kaizen - A Factory Story",
+        &[("Kaizen.exe", b"MZ-kaizen")],
+        None,
+    );
+    // a renamed copy of an existing game does not replace it
+    write_game(&s.library, "Hollow Knight", &[("x.exe", b"MZ")], None);
+
+    let report = s.state.scan().await.unwrap();
+    assert_eq!(report.added, vec!["kaizen-a-factory-story"]);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.starts_with("Hollow Knight:")),
+        "{:?}",
+        report.errors
+    );
+
+    let g: GameInfo = s
+        .get("/games/kaizen-a-factory-story")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(g.title, "Kaizen - A Factory Story");
+    let body = s
+        .get("/games/kaizen-a-factory-story/files/Kaizen.exe")
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"MZ-kaizen");
 }
 
 #[tokio::test]

@@ -370,7 +370,7 @@ impl AppState {
     /// `.plume/` directories of a game, most specific first.
     fn meta_dirs(&self, id: &str) -> Vec<std::path::PathBuf> {
         vec![
-            self.config().library_dir.join(id).join(META_DIR),
+            self.library_game_dir(id).join(META_DIR),
             self.config().unpack_dir().join(id).join(META_DIR),
         ]
     }

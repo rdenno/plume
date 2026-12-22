@@ -47,7 +47,8 @@ for installed games.
 ## Library and installs
 
 The server watches `library_dir`; each subdirectory is a game whose id (slug) is the directory
-name (lowercase ASCII letters, digits, `-`, `_`, `.`). Optional `plume.toml` and
+name (lowercase ASCII letters, digits, `-`, `_`, `.`), or a slug derived from it when the name
+has other characters (`Kaizen - A Factory Story` → `kaizen-a-factory-story`). Optional `plume.toml` and
 `.plume/cover.*` are metadata and are excluded from manifests.
 
 - A **manifest** lists every relative path, size and SHA-256. The manifest hash (SHA-256 over the
