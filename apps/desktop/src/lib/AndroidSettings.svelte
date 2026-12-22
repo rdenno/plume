@@ -58,7 +58,7 @@
       </select>
       <span class="hint">
         {installed.length
-          ? "Plume does not emulate Windows itself; the app you pick runs the game."
+          ? "Plume cannot launch Windows games itself yet; the app you pick runs the game."
           : "No compatibility app found. Install GameNative or Winlator to run Windows games."}
       </span>
     </label>

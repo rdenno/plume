@@ -6,14 +6,17 @@ wishlist and settings screens, plus an Android layer for running games on the de
 **Status: early.** An early build has been opened on a physical phone, but connecting to a
 server, installing and launching games have not been tried on one, or with any of the
 third-party apps; the way each app is started was read from its source code. The phone layout
-was checked in a desktop browser with sample data. Expect rough edges, and expect many Windows
-games not to run well at all.
+was checked in a desktop browser with sample data. The built-in
+[Windows support](#windows-support-built-in-experimental) has not run on a phone at all. Expect
+rough edges, and expect many Windows games not to run well at all.
 
 ## Install
 
 1. Open the latest run of the **Android** workflow on GitHub and download the
    `plume-android-arm64` artifact (a zip holding `plume-arm64.apk`).
-2. Open the APK on the device and allow your browser or file manager to install apps.
+2. Open the APK on the device and allow your browser or file manager to install apps. Plume is
+   built for API 28 ([why](#why-the-app-targets-api-28)), so Play Protect may warn that it is
+   made for an older version of Android.
 3. Start Plume and enter your server URL and token. For a server on your LAN use its IP
    address (`http://192.168.1.10:7878`); `.local` host names often do not resolve on Android.
 
@@ -75,7 +78,7 @@ app.
 
 ### Windows games, through a compatibility app
 
-Plume contains **no Windows emulator**. It downloads the game to `Download/Plume/<game>/` and
+Plume cannot launch Windows games itself. It downloads the game to `Download/Plume/<game>/` and
 hands it to an app you install yourself, which brings Wine and Box64 / FEXCore. **Play** uses
 the app chosen under Settings → This Android device, otherwise the first installed one from
 this table.
@@ -98,6 +101,107 @@ saves.
 Good candidates are light, older or 2D games without DRM or anti-cheat. Compatibility depends
 on the compatibility app, its settings and your GPU (Adreno fares best); Plume changes none of
 that.
+
+## Windows support (built in, experimental)
+
+Plume is learning to run Windows games itself. What exists today installs the runtime and tests
+it; **it does not launch games**: there is no display, Direct3D, audio or input yet, and
+**Play** keeps using the compatibility app above.
+
+The APK contains no Wine, FEX, graphics drivers or root filesystem. **Settings → Windows
+support → Install Windows support** (also offered on a Windows game's page) downloads them into
+the app's private storage, shows the size and progress, resumes an interrupted download, and
+checks every file against a SHA-256 checksum built into Plume. A new component version arrives
+with a Plume update, which then offers **Update**. **Remove** deletes all of it.
+
+### Testing it on a phone
+
+1. Have about 2.5 GB free. The install is a 118 MB download that takes about 0.9 GB; the test
+   needs another 1.1 GB for a temporary Windows folder.
+2. Settings → Windows support → **Install Windows support**.
+3. **Run self test** and leave Plume on screen. The first run takes a few minutes.
+4. **Share log** (or Copy log).
+
+| Stage | What it shows |
+| --- | --- |
+| Check this device, Check the downloaded files | 64-bit ARM, and the pinned versions are intact |
+| Run a downloaded program | Android lets Plume start what it downloaded (`wine --version`) |
+| Create a test Windows folder, Start the Wine server, Set up Windows | A Wine prefix can be built and Wine can set it up |
+| Run a Windows command | `wine cmd /c ver`. This is ARM code: no x86 emulation involved |
+| Run 64-bit / 32-bit x86 code through FEXCore | Two small programs (`crates/plume-client/probe`) do arithmetic with a known result, and FEXCore's library has to be loaded |
+
+A yellow **!** on an x86 stage means it only worked with FEXCore's memory-ordering emulation
+turned off (`FEX_TSOENABLED=0`). The log records the device, each command, its output and, after
+a failure, matching lines of the app's own Android log. If a stage says it was killed (signal
+9), Android's limit on background processes is a likely cause; **Developer options → Disable
+child process restrictions** lifts it (not tried).
+
+**Verified so far:** the install and the whole self test, with the real downloads, on an x86 PC
+running the ARM64 binaries under `qemu-user` with the C library of an Android 9 system image.
+There, every stage passes, but the two x86 stages only with `FEX_TSOENABLED=0`; the fault looks
+like a `qemu` bug (the address is exactly 512 bytes off, a negative store offset read as
+unsigned), so a phone should not show it. **Not verified:** anything on a real device,
+including whether Android 16 or 17 lets every stage through.
+
+### What gets downloaded
+
+Plume does not ship or mirror these; the phone fetches them from their publisher
+(`downloads.gamenative.app`, the [GameNative](https://github.com/utkarshdalal/GameNative)
+project). The publisher lists no checksums, so the pins are of the files as downloaded on
+2026-12-22.
+
+| Component | Download | Licence | Source |
+| --- | --- | --- | --- |
+| Proton 11.0-3 ARM64EC, build 8 | 116 MB | LGPL-2.1-or-later (Wine) with Proton's additions | [GameNative/proton-wine `aa20b30`](https://github.com/GameNative/proton-wine/tree/aa20b309133f1797808d081397f54956fd45fca7) |
+| FEXCore 2611, GameNative build 13 | 2 MB | MIT | [GameNative/FEX](https://github.com/GameNative/FEX) (the build does not record its patch commit) |
+
+Inside the Proton download, two things are less clear-cut:
+
+- `lsteamclient`, Proton's bridge to the Steam client, is built with Valve's Steamworks SDK
+  headers, which have their own proprietary terms. Plume does not use it.
+- `prefixPack.txz`, the Windows folder template, comes from
+  [GameNative/bionic-prefix-files](https://github.com/GameNative/bionic-prefix-files), which has
+  no licence file. It holds Wine's placeholder DLLs and registry, and
+  [AkelPad](https://akelpad.sourceforge.net/) (BSD) in place of Notepad.
+
+GameNative also has closed-source libraries (`libredirect.so`, `libsteambootstrap.so`,
+`libkgslshim.so`) and a Linux root filesystem without a per-package licence list. Plume
+downloads none of them. GameNative's build for API 28 does not preload `libredirect` by
+default, and nothing tested here needed it.
+
+Which component sits where, and the environment Wine gets, follow GameNative (GPL-3.0) as its
+source shows them; the code is Plume's own.
+
+### Why the app targets API 28
+
+From API 29 on, Android does not let an app run programs from its own writable storage (W^X).
+A runtime downloaded after install needs exactly that. Plume therefore sets `targetSdk` to 28,
+whose SELinux domain keeps the permission (Android 17's policy still exempts it). Termux's
+F-Droid build and GameNative's "legacy" build do the same.
+
+| | Target API 28 (chosen) | Target a current API and start programs through `/system/bin/linker64` |
+| --- | --- | --- |
+| Running downloaded programs | Allowed as they are | Every start has to be rewritten: a preload library for `exec`, patches to Wine, fixes where it reads `/proc/self/exe` |
+| Installing | Android 14+ only refuses targets below 23/24, so it installs. Play Protect may warn that the app is built for an older Android | No warning |
+| Google Play | Not possible | Possible in principle |
+| Newer restrictions and hardening | Not applied to Plume. Its storage access is unchanged (All files access); Android 17's local network permission is not needed | Applied; Android 17 would require the local network permission to reach a server on your LAN |
+
+Updating over a build that targeted API 37 should work (Android only refuses going below 23),
+but has not been tried on a device; if it fails, uninstall first (games stay in
+`Download/Plume`).
+
+### Next: display, graphics, sound and input
+
+Not built. Plume will own one Wine prefix per game, so that cloud saves, play time and Goldberg
+achievements can work as on Linux, and keep the hand-off as a fallback; a save set that is empty
+or unreadable must never replace the cloud copy.
+
+For the Pixel 10 (Tensor G5, Imagination PowerVR DXT-48): the usual Turnip drivers are for
+Adreno only, so Direct3D has to go through DXVK or VKD3D-Proton onto the phone's own Vulkan
+driver. GameNative [reported Pixel 10 support from
+0.9.0](https://github.com/utkarshdalal/GameNative/discussions/817) and works around PowerVR
+driver gaps with a [Vulkan wrapper driver in its Mesa fork](https://github.com/GameNative/mesa/pull/32).
+Plume has tried none of this.
 
 ## Play time and achievements
 
@@ -123,15 +227,6 @@ When sync applies:
 - **Verify**, **update** and **Uninstall** first upload unsynced saves, and stop if they cannot.
   Saves Plume does not sync (see above) but that sit inside the game folder are deleted with it
   on **Uninstall**, as are the saves of a game that was removed from the server.
-
-## Why other apps instead of a built-in emulator
-
-Running x86 Windows games on Android takes Wine, an x86 emulator (FEXCore or Box64), DXVK,
-GPU drivers, an X server, audio and input handling. FEX-Emu itself targets Linux, not Android;
-GameNative, the Winlator forks and GameHub are the projects that do that integration, and they
-move quickly. A built-in runtime would be a new runner next to the two above
-(`crates/plume-client/src/android.rs`); it does not exist yet. Termux-based setups such as
-Mobox offer no way for another app to start a game, so they are not supported.
 
 ## Build
 

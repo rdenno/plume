@@ -680,3 +680,26 @@ shows a setup prompt and sends no requests, the background device sync included.
 Kept in the web view's `localStorage`, not in `config.json`: `plume.primary` (`play|manage`, the
 start screen and main install button on Android) and `plume.remoteDevice` (last install target).
 The Android layout is keyed on `html[data-mobile]`.
+
+### 8.8 Windows support
+`plume_client::winsupport` (ANDROID.md, "Windows support"). Everything is below
+`<app data>/plume/windows` (the app's private storage, not the configurable `data_dir`):
+`runtime/<component>/` with a `.plume-component.json` marker written last, `downloads/*.part`,
+`selftest/` (deleted after a test) and `report.txt` (rewritten after every stage).
+```rust
+pub const COMPONENTS: [Component; 2];   // id, version, url, size, sha256, licence, source
+impl WindowsSupport {
+    pub fn new(data_dir: &Path) -> Self;
+    pub fn status(&self) -> Status;     // per component: missing|partial|installed|outdated|broken
+    pub async fn install(&self, cancel, progress) -> Result<()>;  // resumes; size + sha256 checked
+    pub fn remove(&self) -> Result<()>;
+}
+pub fn create_prefix(proton, fexcore, prefix, cancel) -> Result<()>;  // z: links to "/"
+pub fn run_self_test(support, about, cancel, on_stage) -> Result<Report>;
+```
+Removing a prefix never follows its drive links. Tauri commands (Android only): `windows_status`
+(status + running job + last report), `windows_install`, `windows_test` → `{passed, stages,
+text}`, `windows_cancel`, `windows_remove`, `windows_share_log`; events `windows-progress`
+`{component, name, phase: "download"|"unpack", done, total}` and `windows-stage` `{id, title,
+state: "running"|"passed"|"warning"|"failed"|"skipped", seconds, detail, command}`. One job at a
+time. Nothing launches a game with it.
