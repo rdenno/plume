@@ -24,11 +24,62 @@ pub async fn open(config: &Config) -> anyhow::Result<SqlitePool> {
         .connect_with(opts)
         .await
         .with_context(|| format!("opening database {}", config.db_path().display()))?;
-    sqlx::migrate!("./migrations")
-        .run(&pool)
+    let migrator = sqlx::migrate!("./migrations");
+    heal_line_endings(&pool, &migrator)
         .await
-        .context("running migrations")?;
+        .context("checking applied migrations")?;
+    migrator.run(&pool).await.context("running migrations")?;
     Ok(pool)
+}
+
+/// sqlx checks each applied migration against a checksum of the file's bytes, so a server built
+/// from a checkout with the other line endings (Windows `CRLF` vs `LF`) refuses to start with
+/// "migration N was previously applied but has been modified", although nothing changed. An
+/// applied migration whose stored checksum is that of the same file with the other line
+/// endings is updated to the current one.
+async fn heal_line_endings(
+    pool: &SqlitePool,
+    migrator: &sqlx::migrate::Migrator,
+) -> sqlx::Result<()> {
+    use sha2::{Digest, Sha384};
+    let table: Option<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
+    )
+    .fetch_optional(pool)
+    .await?;
+    if table.is_none() {
+        return Ok(());
+    }
+    let applied: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations")
+            .fetch_all(pool)
+            .await?;
+    for m in migrator.iter() {
+        let Some((_, stored)) = applied.iter().find(|(v, _)| *v == m.version) else {
+            continue;
+        };
+        if stored.as_slice() == &*m.checksum {
+            continue;
+        }
+        let sql: &str = &m.sql;
+        let other = if sql.contains("\r\n") {
+            sql.replace("\r\n", "\n")
+        } else {
+            sql.replace('\n', "\r\n")
+        };
+        if Sha384::digest(other.as_bytes()).as_slice() == stored.as_slice() {
+            sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+                .bind(&*m.checksum)
+                .bind(m.version)
+                .execute(pool)
+                .await?;
+            tracing::info!(
+                version = m.version,
+                "migration was applied from a file with other line endings; checksum updated"
+            );
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- games
