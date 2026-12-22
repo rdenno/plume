@@ -48,6 +48,9 @@ pub enum Error {
     /// `pending`, `unpacking`, `failed` or `unsupported`).
     #[error("game is not ready ({0}): {1}")]
     NotReady(String, String),
+    /// Android: installing or testing Windows support failed.
+    #[error("{0}")]
+    WindowsSupport(String),
     /// The game is not installed on this device.
     #[error("game '{0}' is not installed (run `plume install {0}`)")]
     NotInstalled(String),

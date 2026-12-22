@@ -34,6 +34,7 @@ mod savesync;
 mod state;
 mod steam;
 mod types;
+pub mod winsupport;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
