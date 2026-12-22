@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use common::{spawn_router, write_game, TestServer};
 use plume_core::api::*;
@@ -1184,4 +1184,105 @@ async fn no_recommendations_without_a_taste() {
     let (s, _m, _) = start(|_| {}).await;
     let h: DiscoverHome = get_json(&s, "/discover").await;
     assert!(h.sections.iter().all(|x| x.id != "recommended"));
+}
+
+#[tokio::test]
+async fn igdb_similar_games_lead_the_recommendations() {
+    // Fake Twitch token + IGDB: the library game (IGDB 100) lists two similar games, one sold on
+    // GOG and Steam, one on Steam only, and one with no store page (left out).
+    async fn token() -> Json<Value> {
+        Json(json!({"access_token": "t", "expires_in": 3600}))
+    }
+    async fn games(body: String) -> Json<Value> {
+        if body.contains("similar_games.") {
+            return Json(
+                json!([{ "id": 100, "themes": [{"name": "Business"}], "similar_games": [
+                    {"id": 201, "name": "Shapez 2: Factory", "genres": [{"name": "Puzzle"}, {"name": "Simulator"}],
+                     "themes": [{"name": "Business"}], "total_rating": 88.0, "total_rating_count": 9,
+                     "cover": {"image_id": "abc"}, "game_type": 0,
+                     "external_games": [{"category": 1, "uid": "2162800"}, {"category": 5, "uid": "1200000001"}]},
+                    {"id": 202, "name": "Rise of Industry", "genres": [{"name": "Strategy"}],
+                     "total_rating": 65.0, "game_type": 0,
+                     "external_games": [{"external_game_source": 1, "uid": "671440"}]},
+                    {"id": 204, "name": "Molek-Syntez", "genres": [{"name": "Puzzle"}], "game_type": 0,
+                     "external_games": [{"category": 1, "uid": "1168880"}]},
+                    {"id": 205, "name": "7 Billion Humans", "genres": [{"name": "Puzzle"}], "game_type": 0,
+                     "external_games": [{"category": 1, "uid": "792100"}]},
+                    {"id": 206, "name": "Some DLC", "genres": [{"name": "Puzzle"}], "game_type": 1,
+                     "external_games": [{"category": 1, "uid": "1"}]},
+                    {"id": 203, "name": "Dragon City", "genres": [{"name": "Simulator"}], "game_type": 0}
+                ]}]),
+            );
+        }
+        Json(json!([]))
+    }
+    let igdb = spawn_router(
+        Router::new()
+            .route("/oauth2/token", post(token))
+            .route("/v4/games", post(games)),
+    )
+    .await;
+    let (m, base) = mock().await;
+    let (b, i) = (base.clone(), igdb.clone());
+    let s = TestServer::start_prepared(
+        |lib| common::write_game(lib, "kaizen", &[("k.exe", b"MZ")], None),
+        move |c| {
+            c.discover.enabled = true;
+            c.discover.gog_catalog_base_url = Some(b.clone());
+            c.discover.gog_api_base_url = Some(b.clone());
+            c.metadata.steam_store_base_url = Some(b.clone());
+            c.metadata.steam_cdn_base_url = Some(b.clone());
+            // No enrichment: it would replace the metadata the test writes below.
+            c.metadata.enabled = false;
+            c.metadata.igdb_client_id = Some("id".into());
+            c.metadata.igdb_client_secret = Some("secret".into());
+            c.metadata.twitch_token_url = Some(format!("{i}/oauth2/token"));
+            c.metadata.igdb_base_url = Some(format!("{i}/v4"));
+            c.metadata.igdb_image_base_url = Some(format!("{i}/img"));
+        },
+    )
+    .await;
+    let _ = m;
+    let md = json!({"source": "igdb", "title": "Kaizen", "igdb_id": 100,
+                    "genres": ["Puzzle", "Simulator", "Strategy"], "fetched_at": 0});
+    sqlx::query("INSERT INTO game_metadata (game_id, metadata_json) VALUES (?, ?)")
+        .bind("kaizen")
+        .bind(md.to_string())
+        .execute(s.state.db())
+        .await
+        .unwrap();
+
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    let rec = h
+        .sections
+        .iter()
+        .find(|x| x.id == "recommended")
+        .expect("row");
+    // Similar games lead, each with the library game that lists it.
+    assert_eq!(rec.items[0].key, "gog:1200000001");
+    for key in [
+        "gog:1200000001",
+        "steam:671440",
+        "steam:1168880",
+        "steam:792100",
+    ] {
+        let it = rec
+            .items
+            .iter()
+            .position(|i| i.key == key)
+            .unwrap_or_else(|| panic!("{key} missing"));
+        assert!(it < 4, "{key} is not among the first four");
+        assert_eq!(rec.items[it].reason.as_deref(), Some("Similar to Kaizen"));
+    }
+    let shapez = &rec.items[0];
+    assert_eq!(shapez.title, "Shapez 2: Factory");
+    assert_eq!(shapez.steam_appid, Some(2162800));
+    assert_eq!(
+        shapez.cover_url.as_deref(),
+        Some(format!("{igdb}/img/t_cover_big_2x/abc.jpg").as_str())
+    );
+    assert!(
+        rec.items.iter().all(|i| i.title != "Dragon City"),
+        "no store page, left out"
+    );
 }

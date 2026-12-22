@@ -260,8 +260,12 @@ from both stores are merged by normalised title (GOG data wins). Each item is an
 request as owned (`owned_game_id`) or wishlisted (`wishlist_id`), and can be added to the
 wishlist in one click. Item keys are `gog:<id>` or `steam:<id>`.
 
-**Recommended for you** ranks the games Discover already fetched against a taste profile built
-on the server, so it works without IGDB and without any other app. Signals:
+**Recommended for you** ranks candidate games against a taste profile built on the server; it
+needs no other app. Candidates are the games Discover already fetched and, **when IGDB is
+configured**, the games IGDB lists as similar to your library games (up to 10, strongest first)
+plus well-rated games (rating 75+, 20+ ratings) in your top genres and themes, each linked to its
+GOG or Steam page (IGDB games sold on neither are left out). IGDB results are cached for 6 hours.
+Signals:
 
 - every library game's genres (from its metadata), weighted by play time: an unplayed game counts
   0.6, ten hours or more 1.0;
@@ -270,9 +274,15 @@ on the server, so it works without IGDB and without any other app. Signals:
   show it, so it can be undone).
 
 Genre names from IGDB, Steam and GOG are put on one scale (`Role-playing (RPG)`, `RPG` and
-`Role-playing` match). A candidate scores the mean affinity of its genres, plus a bonus when
-critics rate it 80 or more; owned, wishlisted and hidden games are left out, and each pick says
-why it is there ("Because you play Undertale"). With no library metadata and no feedback the row
+`Role-playing` match); with IGDB, library games' themes count too. A candidate scores its genre
+match (x3) and theme match (x2), a large bonus when IGDB lists it as similar to a library game
+(x3, by that game's weight), and a bonus when critics rate it 80 or more. Owned, wishlisted and
+hidden games are left out; the row takes picks in turns from each library game, and each pick
+says why it is there ("Similar to Kaizen", "Because you play Undertale").
+
+IGDB only helps once library games have IGDB metadata: games matched before IGDB was configured
+keep their Steam metadata until it is refreshed (`[metadata] refresh_days`, or **Refresh
+metadata** on the game). With no library metadata and no feedback the row
 is not shown. Feedback is stored in `discover_feedback` (`GET /api/v1/discover/feedback`).
 
 The home page is curated per request from cached, ranked provider pools (48 deep): a game
