@@ -11,6 +11,7 @@
   import { backLayer } from "./back";
   import RemoteInstall from "./RemoteInstall.svelte";
   import Progress from "./Progress.svelte";
+  import CompatChips from "./CompatChips.svelte";
 
   let { game, onclose }: { game: GameView; onclose: () => void } = $props();
   const info = $derived(game.info);
@@ -107,6 +108,7 @@
           {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
           {#each info.platforms as p}<span class="chip">{platformLabel[p] ?? p}</span>{/each}
           {#if md?.rating != null}<span class="chip info" title="Aggregated rating">★ {Math.round(md.rating)}</span>{/if}
+          {#if info.linux_compat && store.showCompat}<CompatChips c={info.linux_compat} />{/if}
         </div>
       </div>
     </div>

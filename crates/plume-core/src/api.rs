@@ -87,6 +87,9 @@ pub struct GameInfo {
     /// An acquisition tool's report for this game, such as an update on its way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acquisition: Option<AcquisitionProgress>,
+    /// ProtonDB and Steam Deck ratings, when the game has a Steam app id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_compat: Option<LinuxCompat>,
     /// Unix seconds of last (re)scan that changed this game.
     pub updated_at: i64,
 }
@@ -978,4 +981,33 @@ pub struct DiscoverDetail {
     pub videos: Vec<VideoLink>,
     #[serde(default)]
     pub similar: Vec<DiscoverItem>,
+    /// ProtonDB and Steam Deck ratings, for Steam items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_compat: Option<LinuxCompat>,
+}
+
+/// How well a game runs on Linux / Steam Deck: ProtonDB's community tier and Valve's Deck
+/// review, looked up by Steam app id.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LinuxCompat {
+    pub steam_appid: u64,
+    /// ProtonDB tier: `native`, `platinum`, `gold`, `silver`, `bronze`, `borked`, or `pending`
+    /// (no reports yet). `None` while not looked up.
+    #[serde(default)]
+    pub proton_tier: Option<String>,
+    /// Tier of recent reports, when it differs in trend.
+    #[serde(default)]
+    pub proton_trending: Option<String>,
+    #[serde(default)]
+    pub proton_confidence: Option<String>,
+    #[serde(default)]
+    pub proton_reports: Option<u32>,
+    /// Steam Deck: `verified`, `playable`, `unsupported` or `unknown`.
+    #[serde(default)]
+    pub deck_status: Option<String>,
+    /// What Valve's review flagged ("Controller glyphs do not match the Deck"...).
+    #[serde(default)]
+    pub deck_notes: Vec<String>,
+    /// Unix seconds of the last lookup.
+    pub checked_at: i64,
 }

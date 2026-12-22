@@ -96,6 +96,23 @@ plume config set umu_run /home/deck/.local/bin/umu-run
 Native Linux builds need nothing extra. Plume manages one Wine prefix per game under
 `~/.local/share/plume/prefixes/`.
 
+### Per-game fixes and ratings
+
+Steam applies fixes for specific games inside Proton, keyed by the game's Steam app id. Plume
+gets the same: when it knows a game's app id (from `plume.toml`, `steam_appid.txt` or the
+game's metadata) it starts the game with `GAMEID=umu-<appid>`, so Proton's own per-game fixes and
+umu's [protonfixes](https://github.com/Open-Wine-Components/umu-protonfixes) (the database of
+tweaks the community keeps for specific games: DLL overrides, winetricks, launch options) are
+applied. A game without one runs as `umu-default`. A game matched by mistake can be pinned in its
+`plume.toml` (`[compat] umu_game_id = "umu-<appid>"`).
+
+What Steam does not share is which Proton version it picks for each game. Plume uses
+`GE-Proton` (or `default_proton`, or a game's `[compat] proton`) for all of them. To help you
+choose, game pages show the [ProtonDB](https://www.protondb.com) tier and the Steam Deck review
+(Verified, Playable, Unsupported, and what Valve's review flagged); the ProtonDB chip opens the
+game's page there, where players say which Proton version and settings worked
+([SELF_HOSTING.md](SELF_HOSTING.md#linux-compatibility-ratings)).
+
 ## Recommended Steam Deck setup
 
 1. In Desktop Mode install Plume Desktop (a build of `apps/desktop`) and `umu-run` (above).

@@ -182,6 +182,7 @@ export interface GameInfo {
   achievements?: AchievementSummary;
   /** An update on its way, reported by the acquisition tool. */
   acquisition?: AcquisitionProgress | null;
+  linux_compat?: LinuxCompat | null;
 }
 
 export type PlayPlatform = "windows" | "linux" | "macos" | "proton";
@@ -543,6 +544,19 @@ export interface DiscoverDetail {
   screenshots?: string[];
   videos?: VideoLink[];
   similar?: DiscoverItem[];
+  linux_compat?: LinuxCompat | null;
+}
+
+/** ProtonDB tier and Steam Deck review, by Steam app id. */
+export interface LinuxCompat {
+  steam_appid: number;
+  proton_tier?: string | null;
+  proton_trending?: string | null;
+  proton_confidence?: string | null;
+  proton_reports?: number | null;
+  deck_status?: "verified" | "playable" | "unsupported" | "unknown" | null;
+  deck_notes?: string[];
+  checked_at: number;
 }
 
 // ---- Devices --------------------------------------------------------------------------------

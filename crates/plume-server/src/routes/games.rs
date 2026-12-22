@@ -154,3 +154,22 @@ pub(crate) async fn serve_file(abs: std::path::PathBuf, req: Request) -> AppResu
 pub async fn scan(State(state): State<AppState>) -> AppResult<Json<ScanReport>> {
     Ok(Json(state.scan().await?))
 }
+
+/// `POST /games/{id}/compat/refresh`: look the game's ProtonDB / Steam Deck rating up now.
+pub async fn compat_refresh(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<plume_core::api::LinuxCompat>> {
+    let info = crate::gameinfo::get(&state, &id)
+        .await?
+        .ok_or_else(|| AppError::not_found(format!("game {id} not found")))?;
+    let appid = info
+        .meta
+        .steam_appid
+        .ok_or_else(|| AppError::bad_request("this game has no Steam app id"))?;
+    let c = state
+        .refresh_compat(appid)
+        .await
+        .map_err(AppError::Internal)?;
+    Ok(Json(c))
+}

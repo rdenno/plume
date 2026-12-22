@@ -160,6 +160,17 @@
       </fieldset>
 
       <fieldset>
+        <legend>Linux</legend>
+        <label class="check">
+          <input type="checkbox" checked={store.showCompat} onchange={(e) => prefs.setShowCompat(e.currentTarget.checked)} />
+          <span>
+            <strong>Show ProtonDB and Steam Deck ratings</strong>
+            <span class="muted small">How well each Windows game runs on Linux, on game and store pages. On by default only on Linux and Steam Deck.</span>
+          </span>
+        </label>
+      </fieldset>
+
+      <fieldset>
         <legend>Remote management</legend>
         <label class="check">
           <input type="checkbox" bind:checked={draft.remote_manage} />

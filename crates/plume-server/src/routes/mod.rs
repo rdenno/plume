@@ -51,6 +51,7 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/launch/{platform}", delete(launch::unpin))
         .route("/games/{id}/metadata/match", post(metadata::match_game))
         .route("/games/{id}/metadata/refresh", post(metadata::refresh))
+        .route("/games/{id}/compat/refresh", post(games::compat_refresh))
         .route("/metadata/search", get(metadata::search))
         .route("/games/{id}/saves", get(saves::history).put(saves::upload))
         .route("/games/{id}/saves/latest", get(saves::latest))

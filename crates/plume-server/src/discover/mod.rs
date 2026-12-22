@@ -777,6 +777,7 @@ async fn build_gog_detail(
             .filter(|i| i.key != key)
             .take(8)
             .collect(),
+        linux_compat: None,
     };
     Ok(if partial {
         Fetched::with_ttl(detail, TTL_PARTIAL)
@@ -804,6 +805,7 @@ async fn build_steam_detail(steam: Steam, id: u64) -> anyhow::Result<Fetched<Dis
         screenshots: d.screenshots,
         videos: d.videos,
         similar: Vec::new(),
+        linux_compat: None,
     }))
 }
 
