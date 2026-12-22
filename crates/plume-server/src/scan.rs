@@ -1,15 +1,13 @@
 //! Incremental library scanner.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::Context;
 use plume_core::api::{events, ScanReport, WishlistItem, WishlistStatus};
 use plume_core::manifest::{build_manifest, GameManifest, ScannedFile};
-use plume_core::meta::{
-    is_valid_slug, normalize_title, title_from_slug, GameMeta, META_DIR, META_FILE,
-};
+use plume_core::meta::{normalize_title, title_from_slug, GameMeta, META_DIR, META_FILE};
 use serde_json::json;
 use sqlx::{FromRow, SqlitePool};
 
@@ -98,34 +96,49 @@ fn inspect_dir(
     })
 }
 
-/// Valid game directories directly under the library root, as `(slug, path)`.
-fn discover(library: &Path, errors: &mut Vec<String>) -> anyhow::Result<Vec<(String, PathBuf)>> {
-    let mut out = Vec::new();
+/// Game directories directly under the library root, as `slug -> directory name`, plus a
+/// warning per directory that got no slug. Names that are not slugs are slugified
+/// (`Kaizen - A Factory Story` -> `kaizen-a-factory-story`).
+pub(crate) fn library_dirs(
+    library: &Path,
+) -> anyhow::Result<(BTreeMap<String, String>, Vec<String>)> {
     let rd = match std::fs::read_dir(library) {
         Ok(rd) => rd,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             tracing::warn!(dir = %library.display(), "library directory does not exist");
-            return Ok(out);
+            return Ok(Default::default());
         }
         Err(e) => return Err(e).with_context(|| format!("reading {}", library.display())),
     };
+    let mut names = Vec::new();
     for entry in rd {
         let entry = entry?;
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
+        if entry.path().is_dir() {
+            names.push(entry.file_name().to_string_lossy().into_owned());
         }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !is_valid_slug(&name) {
-            if !name.starts_with('.') {
-                tracing::warn!(dir = %name, "skipping directory with invalid game slug");
-                errors.push(format!("{name}: invalid slug, directory skipped"));
-            }
-            continue;
-        }
-        out.push((name, path));
     }
-    out.sort();
+    Ok(crate::unpack::slug::assign_dir_slugs(
+        names.iter().map(String::as_str),
+    ))
+}
+
+/// Game directories under the library root, as `(slug, path)`; refreshes the server's
+/// slug -> directory map.
+fn discover(
+    state: &AppState,
+    library: &Path,
+    errors: &mut Vec<String>,
+) -> anyhow::Result<Vec<(String, PathBuf)>> {
+    let (dirs, warnings) = library_dirs(library)?;
+    for w in warnings {
+        tracing::warn!("{w}");
+        errors.push(w);
+    }
+    let out = dirs
+        .iter()
+        .map(|(slug, name)| (slug.clone(), library.join(name)))
+        .collect();
+    state.set_game_dirs(dirs);
     Ok(out)
 }
 
@@ -137,11 +150,14 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
     let mut report = ScanReport::default();
 
     let library = state.config().library_dir.clone();
-    let (mut found, mut discover_errors) = tokio::task::spawn_blocking(move || {
-        let mut errs = Vec::new();
-        discover(&library, &mut errs).map(|f| (f, errs))
-    })
-    .await??;
+    let (mut found, mut discover_errors) = {
+        let state = state.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut errs = Vec::new();
+            discover(&state, &library, &mut errs).map(|f| (f, errs))
+        })
+        .await??
+    };
     report.errors.append(&mut discover_errors);
 
     // Archives / installers become games too: unpack sources decide which directories are
@@ -162,7 +178,7 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
                 src.slug.clone(),
                 GameDirs {
                     root: ready.then(|| unpack_dir.join(&src.slug)),
-                    meta_dir: state.config().library_dir.join(&src.slug),
+                    meta_dir: state.library_game_dir(&src.slug),
                 },
             ));
         }
@@ -208,6 +224,10 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         .map(|f| (f.path, (f.size.max(0) as u64, f.mtime_ns, f.sha256)))
         .collect();
 
+        let meta_dir_name = dirs
+            .meta_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
         let inspected = {
             let slug = slug.clone();
             tokio::task::spawn_blocking(move || inspect_dir(&slug, &dirs, &cache)).await?
@@ -238,11 +258,18 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
             continue;
         }
         let is_new = !existing.contains_key(&slug);
+        // A directory renamed to a slug keeps its own name as the default title.
         let title = inspected
             .meta
             .title
             .clone()
             .filter(|t| !t.trim().is_empty())
+            .or_else(|| {
+                let name = meta_dir_name.as_deref()?;
+                (name != slug)
+                    .then(|| crate::unpack::slug::title_from_dir_name(name))
+                    .flatten()
+            })
             .unwrap_or_else(|| title_from_slug(&slug));
         store_game(pool, &slug, &title, &meta_json, &inspected).await?;
         changed_ids.push(slug.clone());
@@ -297,6 +324,9 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
     // analysed before); it runs before wishlist fulfilment and save-path matching so learned ids can feed them.
     if let Err(e) = state.detect_launch_for(Some(&changed_ids)).await {
         tracing::warn!(error = %format!("{e:#}"), "launch detection failed");
+    }
+    if let Err(e) = state.refresh_override_schemas().await {
+        tracing::warn!(error = %format!("{e:#}"), "achievement overrides failed");
     }
 
     let fulfilled = fulfil_wishlist(pool).await?;

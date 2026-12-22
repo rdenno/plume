@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover, SORTS } from "./discover.svelte";
+  import { discover, SORTS } from "./discover-state.svelte";
   import { trapScope } from "./nav";
   import type { BrowseQuery, DiscoverItem } from "./types";
   import BPStoreTile from "./BPStoreTile.svelte";
@@ -67,21 +67,21 @@
 </div>
 
 <style>
-  .browse { position: absolute; inset: 0 0 64px 0; z-index: 30; background: #060a12f2; backdrop-filter: blur(12px); padding: 32px 64px 0; display: flex; flex-direction: column; gap: 16px; animation: fade .15s; }
+  .browse { position: absolute; inset: 0 0 64px 0; z-index: 30; background: rgb(var(--deep-rgb) / .94901961); backdrop-filter: blur(12px); padding: 32px 64px 0; display: flex; flex-direction: column; gap: 16px; animation: fade .15s; }
   @keyframes fade { from { opacity: 0; } }
   .bar { display: flex; gap: 16px; align-items: center; color: var(--accent); }
-  input { font-size: 26px; padding: 12px 20px; border-radius: 14px; border: 2px solid var(--line); background: var(--bg); }
-  input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px #38bdf844; }
+  input { font-size: 26px; padding: 12px 20px; border-radius: calc(14px * var(--rs)); border: 2px solid var(--line); background: var(--bg); }
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / .26666667); }
   .filters { display: flex; gap: 10px; overflow-x: auto; padding: 8px 6px 10px; scrollbar-width: none; flex: none; }
   .filters::-webkit-scrollbar { display: none; }
-  .f { flex: none; background: var(--panel); border: 2px solid transparent; color: #cfe3f5; font-size: 17px; border-radius: 99px; padding: 8px 20px; cursor: pointer; transition: transform .12s, border-color .12s, box-shadow .12s; }
+  .f { flex: none; background: var(--panel); border: 2px solid transparent; color: var(--text-soft); font-size: 17px; border-radius: var(--r-pill); padding: 8px 20px; cursor: pointer; transition: transform .12s, border-color .12s, box-shadow .12s; }
   .f b { color: var(--accent); }
-  .f.on { background: #0c4a6e; border-color: var(--accent-dim); color: white; }
-  .f:focus { outline: none; border-color: var(--accent); transform: scale(1.06); box-shadow: 0 0 20px #38bdf866; }
+  .f.on { background: var(--art-deep); border-color: var(--accent-dim); color: white; }
+  .f:focus { outline: none; border-color: var(--accent); transform: scale(1.06); box-shadow: 0 0 20px rgb(var(--accent-rgb) / .4); }
   .sep { width: 2px; background: var(--line); flex: none; margin: 4px 6px; }
   .grid { flex: 1; overflow-y: auto; display: flex; flex-wrap: wrap; min-height: 0; gap: 24px 24px; align-content: flex-start; padding: 22px 14px 80px; position: relative; }
   .msg { width: 100%; text-align: center; font-size: 22px; padding: 30px; }
   .err { color: var(--danger); }
-  .sk { width: 188px; height: 251px; border-radius: 14px; background: linear-gradient(100deg, #0f1d33 30%, #17294a 50%, #0f1d33 70%); background-size: 200% 100%; animation: shim 1.4s infinite linear; }
+  .sk { width: 188px; height: 251px; border-radius: calc(14px * var(--rs)); background: linear-gradient(100deg, var(--art-base) 30%, var(--art-hi) 50%, var(--art-base) 70%); background-size: 200% 100%; animation: shim 1.4s infinite linear; }
   @keyframes shim { from { background-position: 150% 0; } to { background-position: -50% 0; } }
 </style>

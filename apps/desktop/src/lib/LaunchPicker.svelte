@@ -99,8 +99,8 @@
 </div>
 
 <style>
-  .backdrop { position: fixed; inset: 0; background: #020617d9; backdrop-filter: blur(6px); display: grid; place-items: center; z-index: 50; }
-  .modal { width: min(700px, 94vw); max-height: 88vh; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--accent-dim); border-radius: 14px; padding: 22px 24px; box-shadow: 0 20px 60px #000a; }
+  .backdrop { position: fixed; inset: 0; background: rgb(var(--scrim-rgb) / .85098039); backdrop-filter: blur(6px); display: grid; place-items: center; z-index: 50; }
+  .modal { width: min(700px, 94vw); max-height: 88vh; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--accent-dim); border-radius: calc(14px * var(--rs)); padding: 22px 24px; box-shadow: 0 20px 60px #000a; }
   h2 { font-size: 20px; }
   .lead { margin: 6px 0 14px; font-size: 13px; }
   .lead strong { color: var(--text); }
@@ -109,28 +109,28 @@
   h3 .src { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 400; }
   .reset { margin-left: auto; padding: 4px 10px; font-size: 12px; text-transform: none; letter-spacing: 0; }
   section { display: grid; gap: 6px; }
-  .cand { display: grid; gap: 5px; text-align: left; background: var(--panel); border: 2px solid transparent; border-radius: 10px; padding: 10px 14px; cursor: pointer; transition: border-color .12s, background .12s, transform .12s; }
+  .cand { display: grid; gap: 5px; text-align: left; background: var(--panel); border: 2px solid transparent; border-radius: calc(10px * var(--rs)); padding: 10px 14px; cursor: pointer; transition: border-color .12s, background .12s, transform .12s; }
   .cand:hover:not(:disabled), .cand:focus-visible { border-color: var(--accent); background: var(--panel-2); outline: none; }
-  .cand.cur { border-color: #075985; background: #0d2640; }
+  .cand.cur { border-color: var(--info-line); background: var(--panel-current); }
   .cand:disabled { opacity: .6; cursor: progress; }
   .top { display: flex; gap: 8px; align-items: center; }
   .exe { font-family: ui-monospace, monospace; font-size: 13px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
   .why { font-size: 12px; }
-  .bar { height: 4px; background: var(--bg-deep); border-radius: 99px; overflow: hidden; }
-  .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent-dim), var(--accent)); border-radius: 99px; }
+  .bar { height: 4px; background: var(--bg-deep); border-radius: var(--r-pill); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent-dim), var(--accent)); border-radius: var(--r-pill); }
   .actions { display: flex; justify-content: flex-end; margin-top: 14px; }
   .err { color: var(--danger); } .pad { padding: 30px; text-align: center; }
-  .skel { display: grid; gap: 8px; } .sk { height: 62px; border-radius: 10px; background: linear-gradient(100deg, #0f1d33 30%, #17294a 50%, #0f1d33 70%); background-size: 200% 100%; animation: shim 1.4s infinite linear; }
+  .skel { display: grid; gap: 8px; } .sk { height: 62px; border-radius: calc(10px * var(--rs)); background: linear-gradient(100deg, var(--art-base) 30%, var(--art-hi) 50%, var(--art-base) 70%); background-size: 200% 100%; animation: shim 1.4s infinite linear; }
   @keyframes shim { from { background-position: 150% 0; } to { background-position: -50% 0; } }
   .hints { display: flex; gap: 22px; justify-content: center; margin-top: 14px; color: var(--muted); font-size: 14px; }
   .hints span { display: inline-flex; align-items: center; gap: 8px; }
 
-  .console .modal { width: min(980px, 94vw); padding: 32px 38px; border-radius: 24px; border-width: 2px; }
+  .console .modal { width: min(980px, 94vw); padding: 32px 38px; border-radius: calc(24px * var(--rs)); border-width: 2px; }
   .console h2 { font-size: 32px; } .console .lead { font-size: 18px; }
   .console h3 { font-size: 17px; } .console .reset { font-size: 16px; padding: 8px 16px; }
-  .console .cand { padding: 14px 20px; border-radius: 14px; } .console .exe { font-size: 18px; } .console .why { font-size: 15px; }
+  .console .cand { padding: 14px 20px; border-radius: calc(14px * var(--rs)); } .console .exe { font-size: 18px; } .console .why { font-size: 15px; }
   .console .bar { height: 6px; } .console .chip { font-size: 13px; padding: 3px 10px; }
-  .console .cand:focus, .console .btn:focus { border-color: var(--accent); box-shadow: 0 0 0 4px #38bdf866, 0 0 28px #38bdf888; outline: none; }
-  .console .btn { padding: 12px 28px; font-size: 18px; border-radius: 12px; }
+  .console .cand:focus, .console .btn:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / .4), 0 0 28px rgb(var(--accent-rgb) / .53333333); outline: none; }
+  .console .btn { padding: 12px 28px; font-size: 18px; border-radius: calc(12px * var(--rs)); }
   .console .hints { font-size: 17px; }
 </style>

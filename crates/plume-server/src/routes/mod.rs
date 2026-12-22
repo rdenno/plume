@@ -1,17 +1,20 @@
 //! HTTP routing.
 
+mod achievements;
 mod dashboard;
+mod devices;
 mod discover;
 mod games;
 mod launch;
 mod metadata;
+mod playtime;
 mod saves;
 mod wishlist;
 
 use axum::extract::State;
 use axum::http::header;
 use axum::middleware;
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use plume_core::api::ServerInfo;
 use tower_http::cors::CorsLayer;
@@ -49,6 +52,20 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/saves", get(saves::history).put(saves::upload))
         .route("/games/{id}/saves/latest", get(saves::latest))
         .route("/games/{id}/saves/{rev}", get(saves::download))
+        .route("/games/{id}/playtime", get(playtime::get))
+        .route("/games/{id}/playtime/sessions", post(playtime::sessions))
+        .route(
+            "/games/{id}/playtime/now",
+            put(playtime::put_now).delete(playtime::delete_now),
+        )
+        .route(
+            "/games/{id}/achievements",
+            get(achievements::get).post(achievements::sync),
+        )
+        .route(
+            "/games/{id}/achievements/{key}/icon",
+            get(achievements::icon),
+        )
         .route("/discover", get(discover::home))
         .route("/discover/browse", get(discover::browse))
         .route("/discover/categories", get(discover::categories))
@@ -60,6 +77,16 @@ pub fn router(state: AppState) -> Router {
             patch(wishlist::update).delete(wishlist::remove),
         )
         .route("/library/scan", post(games::scan))
+        .route("/devices", get(devices::list))
+        .route(
+            "/devices/{id}",
+            put(devices::heartbeat).delete(devices::forget),
+        )
+        .route("/devices/{id}/commands", post(devices::create_command))
+        .route(
+            "/devices/{id}/commands/{cmd_id}",
+            patch(devices::update_command).delete(devices::cancel_command),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,

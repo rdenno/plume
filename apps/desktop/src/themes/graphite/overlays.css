@@ -1,0 +1,49 @@
+/*
+ * Graphite, floating surfaces. Real backdrop blur is used only here, on panels over still content,
+ * never on anything that scrolls or repeats. Without support the panels are solid.
+ */
+:root[data-theme="graphite"] .backdrop > .modal,
+:root[data-theme="graphite"] .toasts .toast {
+  background: var(--grain), var(--acrylic-solid);
+  border: 1px solid rgb(255 255 255 / .1);
+  box-shadow: inset 0 1px 0 var(--edge), 0 24px 60px rgb(0 0 0 / .6);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  :root[data-theme="graphite"] .backdrop > .modal,
+  :root[data-theme="graphite"] .toasts .toast {
+    background: var(--grain), var(--acrylic);
+    -webkit-backdrop-filter: blur(22px) saturate(1.4);
+    backdrop-filter: blur(22px) saturate(1.4);
+  }
+}
+/* The full-screen scrim only dims: one blur layer (the panel) instead of two. */
+:root[data-theme="graphite"] div.backdrop:has(> .modal) { background: rgb(var(--scrim-rgb) / .58); -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-theme="graphite"] .backdrop > .modal { animation: g-rise .2s var(--ease); }
+:root[data-theme="graphite"] .backdrop > .modal h2 { text-transform: uppercase; letter-spacing: .1em; font-weight: 700; }
+:root[data-theme="graphite"] .backdrop:not(.console) > .modal[aria-labelledby] { padding: 18px 20px; }
+:root[data-theme="graphite"] .backdrop:not(.console) > .modal[aria-labelledby] h2 { font-size: 13px; letter-spacing: .14em; }
+:root[data-theme="graphite"] .backdrop .cand { background: rgb(255 255 255 / .045); }
+:root[data-theme="graphite"] .backdrop .cand:hover:not(:disabled),
+:root[data-theme="graphite"] .backdrop .cand:focus-visible,
+:root[data-theme="graphite"] .backdrop .cand:focus-within { background: rgb(255 255 255 / .09); border-color: var(--accent); }
+:root[data-theme="graphite"] .backdrop .cand.cur { background: rgb(var(--accent-rgb) / .14); border-color: rgb(var(--accent-rgb) / .5); }
+:root[data-theme="graphite"] .backdrop .card { background: rgb(0 0 0 / .24); border-color: rgb(255 255 255 / .07); }
+:root[data-theme="graphite"] .backdrop .card h3 { text-transform: uppercase; letter-spacing: .1em; font-size: .9em; color: var(--text-mid); }
+
+/* menus and toasts */
+:root[data-theme="graphite"] .lib .detail .menu { padding: 4px; min-width: 210px; border: 1px solid rgb(255 255 255 / .1); box-shadow: inset 0 1px 0 var(--edge), 0 18px 44px rgb(0 0 0 / .65); animation: g-rise .14s var(--ease); background: var(--grain), rgb(34 38 46 / .96); }
+:root[data-theme="graphite"] .lib .detail .menu button { padding: 6px 10px; }
+:root[data-theme="graphite"] .lib .detail .menu button:hover:not(:disabled),
+:root[data-theme="graphite"] .lib .detail .menu button:focus-visible { background: rgb(var(--accent-rgb) / .28); }
+:root[data-theme="graphite"] .toasts .toast { border-left: 3px solid var(--accent); color: var(--text); }
+:root[data-theme="graphite"] .toasts .toast.success { border-left-color: var(--ok); }
+:root[data-theme="graphite"] .toasts .toast.error { border-left-color: var(--danger); color: var(--danger-text); }
+
+/* media viewer */
+:root[data-theme="graphite"] .lb { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgb(var(--lightbox-rgb) / .95); }
+:root[data-theme="graphite"] .lb img,
+:root[data-theme="graphite"] .lb video { box-shadow: 0 30px 80px #000, 0 0 0 1px var(--edge); }
+:root[data-theme="graphite"] .lb .x { border-radius: 2px; background: var(--panel); border-color: transparent; }
+:root[data-theme="graphite"] .lb .a { border: 0; background: rgb(255 255 255 / .07); }
+:root[data-theme="graphite"] .lb .a:hover { background: rgb(255 255 255 / .16); }
+:root[data-theme="graphite"] .lb figcaption { letter-spacing: .14em; font-size: 11px; }

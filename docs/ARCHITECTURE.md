@@ -47,7 +47,8 @@ for installed games.
 ## Library and installs
 
 The server watches `library_dir`; each subdirectory is a game whose id (slug) is the directory
-name (lowercase ASCII letters, digits, `-`, `_`, `.`). Optional `plume.toml` and
+name (lowercase ASCII letters, digits, `-`, `_`, `.`), or a slug derived from it when the name
+has other characters (`Kaizen - A Factory Story` → `kaizen-a-factory-story`). Optional `plume.toml` and
 `.plume/cover.*` are metadata and are excluded from manifests.
 
 - A **manifest** lists every relative path, size and SHA-256. The manifest hash (SHA-256 over the
@@ -154,6 +155,22 @@ gamescope) and a compact `--play <id>` launch screen used by Steam shortcuts. `p
 writes the shortcuts (`steam.rs`, binary `shortcuts.vdf` plus grid art). See
 [STEAMOS.md](STEAMOS.md).
 
+## Play time and achievements
+
+The client times each launch (monotonic clock; on Linux the game's whole process group,
+ignoring Wine helpers), checkpoints running sessions to `playtime-active.json` and queues
+finished ones in `state.json` until the server accepts them (`plume-client/src/playtime.rs`).
+The server keeps an append-only session log and derives Steam-style totals
+(`plume-server/src/playtime.rs`).
+
+Achievements use a store-agnostic model in `plume_core::achievements`: definitions
+(`AchievementSchema`, with an origin), progress (`AchievementState`) and a conflict-free merge.
+Capture happens on the client (`plume-client/src/achievements/`): Goldberg-style setups are
+found on disk and their files read and merged; GOG Galaxy builds talk to a local stand-in for
+the Galaxy service (`plume-client/src/galaxy/`, a small hand-written protobuf codec). The server
+stores schemas and merged progress and fetches Steam's public rarity data
+(`plume-server/src/achievements.rs`). See [ACHIEVEMENTS.md](ACHIEVEMENTS.md).
+
 ## Save sync
 
 The protocol is a Git-style fast-forward check without Git concepts in the UI. Full user and
@@ -213,6 +230,19 @@ computes `local_rev` and asks the server for the head. `plume_core::sync::decide
 On a conflict the losing side is archived to `save-backups/<id>/` and kept for 30 days. If the
 post-exit upload fails, the game is marked `pending_upload` and handled at the next launch.
 
+## Remote management
+
+One device can install and uninstall games on another. Nothing connects to a device: each one polls.
+It sends a heartbeat (`PUT /api/v1/devices/{id}`) with its installed games, and the reply carries
+the commands queued for it, so this works behind NAT and commands simply wait while it is off. The
+device claims a command before acting (`pending` -> `running`), runs the normal install engine,
+reports progress and finishes with `done` or `failed`.
+
+The device decides whether to obey: `remote_manage` is off by default and is checked before every
+command. A remote uninstall is weaker than a local one: saves are uploaded first (or it refuses),
+prefixes are never touched, and only unchanged downloaded files are deleted. Routes are in
+[API.md](API.md#devices-and-remote-installs), details in [CONTRACTS.md](CONTRACTS.md#62-remote-uninstall).
+
 ## Wishlist and integrations
 
 `/api/v1/wishlist` stores desired games (`wanted`, `downloading`, `available`) with `igdb_id`,
@@ -229,6 +259,10 @@ Static bearer tokens (`tokens` / `PLUME_TOKENS`) are already implemented: every 
 token is configured, auth is disabled and the server warns. TLS is expected to be terminated by a
 reverse proxy ([SELF_HOSTING.md](SELF_HOSTING.md#reverse-proxy)). Paths served from the library are
 validated against the manifest, so traversal is not possible.
+
+Tokens have no scopes, so any token holder can queue installs and uninstalls on every device that
+opted in to [remote management](#remote-management). A command can only name a game and one of those
+two actions; it cannot run a program or choose a path.
 
 ## Deviations from the original design
 

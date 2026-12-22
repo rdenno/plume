@@ -1,0 +1,108 @@
+/* Graphite, Big Picture and the --play launch screen. */
+
+:root[data-theme="graphite"] svg[role="img"] :is(circle, path, rect) { fill: var(--bg); }
+
+/* ---- chrome ---- */
+:root[data-theme="graphite"] .bp .top { background: var(--grain), linear-gradient(to bottom, rgb(var(--deep-rgb) / .85), rgb(var(--deep-rgb) / .5)); box-shadow: inset 0 -1px 0 rgb(255 255 255 / .08); }
+:root[data-theme="graphite"] .bp .brand img { width: 30px; height: 30px; }
+:root[data-theme="graphite"] .bp .tabs { align-self: stretch; gap: 0; }
+:root[data-theme="graphite"] .bp .tabs button { border-radius: 0; padding: 3px 24px 0; font-size: 17px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; border-bottom: 3px solid transparent; }
+:root[data-theme="graphite"] .bp .tabs button.on { background: linear-gradient(to top, rgb(var(--accent-rgb) / .18), transparent 75%); border-bottom-color: var(--accent); }
+:root[data-theme="graphite"] .bp .tabs button:focus { background: var(--text); color: var(--bg-deep); border-bottom-color: var(--accent); box-shadow: 0 0 22px rgb(var(--accent-rgb) / .45); }
+:root[data-theme="graphite"] .bp .hintbar { background: var(--grain), rgb(var(--bg-rgb) / .92); border-top: 0; box-shadow: inset 0 1px 0 rgb(255 255 255 / .09); }
+
+/* ---- stages and shelves ---- */
+:root[data-theme="graphite"] .bp .bglayer { filter: brightness(.58) saturate(.85) blur(1px); }
+:root[data-theme="graphite"] .bp .stage h1 { letter-spacing: -.02em; }
+:root[data-theme="graphite"] .bp .stage > * { animation: g-rise .35s var(--ease); }
+:root[data-theme="graphite"] .bp .shelf h3 { font-size: 14px; letter-spacing: .16em; align-items: center; }
+:root[data-theme="graphite"] .bp .shelf h3::after { content: ""; flex: 1; height: 1px; background: linear-gradient(to right, rgb(255 255 255 / .16), transparent); }
+:root[data-theme="graphite"] .bp .shelf .row { gap: 18px; }
+
+/* ---- tiles: square, a hard white edge and a light sweep on focus ---- */
+:root[data-theme="graphite"] .bp .tile { transition: transform .2s var(--ease); }
+:root[data-theme="graphite"] .bp .tile:focus { transform: scale(1.09); }
+:root[data-theme="graphite"] .bp .tile .cover { border-color: transparent; box-shadow: 0 6px 18px rgb(0 0 0 / .55), inset 0 0 0 1px var(--edge); }
+:root[data-theme="graphite"] .bp .tile:focus .cover { border-color: var(--text); box-shadow: 0 0 26px rgb(var(--accent-rgb) / .45), 0 20px 36px rgb(0 0 0 / .75); }
+:root[data-theme="graphite"] .bp .tile .cover::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(115deg, transparent 35%, rgb(255 255 255 / .2) 48%, transparent 61%) 130% 0 / 260% 100% no-repeat; }
+:root[data-theme="graphite"] .bp .tile:focus .cover::after { background-position: -30% 0; transition: background-position .7s var(--ease); }
+:root[data-theme="graphite"] .bp .wish,
+:root[data-theme="graphite"] .bp .more { border-style: solid; border-color: rgb(255 255 255 / .09); transition: transform .2s var(--ease), border-color .16s, box-shadow .16s; }
+:root[data-theme="graphite"] .bp .wish:focus,
+:root[data-theme="graphite"] .bp .more:focus { transform: scale(1.09); border-color: var(--text); box-shadow: 0 0 26px rgb(var(--accent-rgb) / .45), 0 20px 36px rgb(0 0 0 / .75); }
+:root[data-theme="graphite"] .bp .more { background: rgb(var(--bg-rgb) / .8); }
+:root[data-theme="graphite"] .bp :is(.badges .b, .chip) { text-transform: uppercase; letter-spacing: .07em; }
+
+/* ---- focus on buttons and rows ---- */
+:root[data-theme="graphite"] .bp .btn:focus,
+:root[data-theme="graphite"] .console .btn:focus,
+:root[data-theme="graphite"] .play .btn:focus { border-color: var(--text); box-shadow: 0 0 24px rgb(var(--accent-rgb) / .5); }
+:root[data-theme="graphite"] .bp .detail .actions .btn { text-transform: uppercase; letter-spacing: .1em; font-size: 18px; }
+:root[data-theme="graphite"] .bp .detail .actions .btn.primary { min-width: 250px; }
+:root[data-theme="graphite"] .bp .detail .poster { box-shadow: 0 24px 60px rgb(0 0 0 / .8), 0 0 0 1px var(--edge); }
+:root[data-theme="graphite"] .bp .detail .shots img { border-color: rgb(255 255 255 / .1); }
+:root[data-theme="graphite"] .bp .detail .shot:focus { border-color: var(--text); }
+
+/* ---- menu ---- */
+:root[data-theme="graphite"] .bp .menu { gap: 4px; }
+:root[data-theme="graphite"] .bp .menu h3 { color: var(--text-mid); }
+:root[data-theme="graphite"] .bp .menu .item { background: rgb(var(--bg-rgb) / .82); border-width: 2px; padding: 12px 20px; }
+:root[data-theme="graphite"] .bp .menu .item:focus { border-color: transparent; background: linear-gradient(to right, rgb(var(--accent-rgb) / .38), rgb(var(--accent-rgb) / .1)); box-shadow: inset 4px 0 0 var(--accent), 0 8px 22px rgb(0 0 0 / .45); transform: translateX(6px); }
+
+/* ---- options: an acrylic drawer from the right ---- */
+:root[data-theme="graphite"] .bp > .backdrop { place-items: stretch end; }
+:root[data-theme="graphite"] .bp > .backdrop > .modal { width: 440px; height: 100%; max-height: 100%; grid-auto-rows: max-content; align-content: start; gap: 2px; padding: 30px 22px; border-width: 0 0 0 1px; border-radius: 0; animation: g-drawer .24s var(--ease); }
+:root[data-theme="graphite"] .bp > .backdrop > .modal h2 { font-size: 18px; margin-bottom: 14px; }
+:root[data-theme="graphite"] .bp > .backdrop > .modal .item { background: none; padding: 11px 16px; font-size: 19px; }
+:root[data-theme="graphite"] .bp > .backdrop > .modal .item:focus { transform: none; border-color: transparent; background: rgb(var(--accent-rgb) / .3); box-shadow: inset 4px 0 0 var(--accent); }
+@keyframes g-drawer { from { transform: translateX(40px); opacity: 0; } }
+
+/* ---- search and store browse: solid slate, no blur behind a scrolling grid ---- */
+:root[data-theme="graphite"] .bp > :is(.search, .browse) { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--grain), rgb(var(--deep-rgb) / .97); }
+:root[data-theme="graphite"] .bp > :is(.search, .browse) input { border-radius: 2px; }
+:root[data-theme="graphite"] .bp .filters .f { border-radius: 2px; font-size: 15px; letter-spacing: .04em; }
+:root[data-theme="graphite"] .bp .filters .f.on { background: rgb(var(--accent-rgb) / .3); border-color: transparent; }
+:root[data-theme="graphite"] .bp .filters .f:focus { border-color: var(--text); }
+
+/* ---- dialogs at console size ---- */
+:root[data-theme="graphite"] .console > .modal h2 { letter-spacing: .06em; }
+:root[data-theme="graphite"] .console .btn { text-transform: uppercase; letter-spacing: .08em; }
+:root[data-theme="graphite"] .console .cand .btn { font-size: 15px; }
+
+/* ---- --play launch screen: title and progress along the bottom edge ---- */
+:root[data-theme="graphite"] .play:has(> .foot) { place-items: end stretch; }
+:root[data-theme="graphite"] .play > .bg :is(img) { filter: brightness(.9) saturate(.95); }
+:root[data-theme="graphite"] .play > .bg .portrait :is(img) { filter: none; }
+:root[data-theme="graphite"] .play > .bg .shade { background: linear-gradient(to top, rgb(var(--deep-rgb) / .97) 8%, rgb(var(--deep-rgb) / .7) 38%, rgb(var(--deep-rgb) / .1) 75%); }
+:root[data-theme="graphite"] .play > .center { justify-items: start; text-align: left; max-width: none; gap: 22px; padding: 0 56px 46px; animation: g-rise .5s var(--ease); }
+:root[data-theme="graphite"] .play > .center .logo { justify-content: flex-start; height: 130px; width: 520px; }
+:root[data-theme="graphite"] .play > .center .logo img { object-position: left bottom; }
+:root[data-theme="graphite"] .play > .center h1 { font-size: 52px; }
+:root[data-theme="graphite"] .play > .center .state { justify-items: start; gap: 10px; min-height: 130px; }
+:root[data-theme="graphite"] .play .status { font-size: 16px; text-transform: uppercase; letter-spacing: .16em; }
+:root[data-theme="graphite"] .play .sub { font-size: 15px; }
+:root[data-theme="graphite"] .play .spinner { width: min(420px, 70vw); height: 3px; border: 0; border-radius: 0; background: linear-gradient(90deg, transparent, var(--accent), transparent) -40% 0 / 40% 100% no-repeat, rgb(255 255 255 / .14); animation: g-sweep 1.3s linear infinite; }
+:root[data-theme="graphite"] .play .spinner.slow { background-image: linear-gradient(90deg, transparent, var(--ok), transparent), linear-gradient(rgb(255 255 255 / .14), rgb(255 255 255 / .14)); animation-duration: 3s; }
+@keyframes g-sweep { from { background-position: -70% 0, 0 0; } to { background-position: 170% 0, 0 0; } }
+:root[data-theme="graphite"] .play .check { border-radius: 2px; width: 42px; height: 42px; box-shadow: none; }
+:root[data-theme="graphite"] .play .check svg { width: 24px; height: 24px; }
+:root[data-theme="graphite"] .play .btn.big { text-transform: uppercase; letter-spacing: .1em; font-size: 16px; }
+:root[data-theme="graphite"] .play > .foot { right: 40px; bottom: 26px; color: rgb(255 255 255 / .28); }
+
+/* ---- small windows (960x600): keep the header and game page from overlapping ---- */
+@media (max-width: 1100px) {
+  :root[data-theme="graphite"] .bp .top { white-space: nowrap; }
+  :root[data-theme="graphite"] .bp .tabs { transform: none; }
+  :root[data-theme="graphite"] .bp .tabs button { padding: 3px 14px 0; font-size: 15px; letter-spacing: .09em; }
+}
+@media (max-height: 700px) {
+  :root[data-theme="graphite"] .bp .detail { padding: 24px 40px 14px; }
+  :root[data-theme="graphite"] .bp .detail .content { gap: 32px; }
+  :root[data-theme="graphite"] .bp .detail .poster { width: 220px; }
+  :root[data-theme="graphite"] .bp .detail .main { gap: 9px; }
+  :root[data-theme="graphite"] .bp .detail .logo { height: 68px; }
+  :root[data-theme="graphite"] .bp .detail h1 { font-size: 38px; }
+  :root[data-theme="graphite"] .bp .detail .summary { -webkit-line-clamp: 2; line-clamp: 2; font-size: 16px; }
+  :root[data-theme="graphite"] .bp .detail .btn.big { padding: 10px 22px; font-size: 16px; }
+  :root[data-theme="graphite"] .bp .detail .shots img { height: 76px; }
+}

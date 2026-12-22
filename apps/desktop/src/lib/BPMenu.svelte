@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { api } from "./api";
   import { store } from "./store.svelte";
+  import ThemePicker from "./ThemePicker.svelte";
 
   let { onrescan }: { onrescan: () => Promise<void> } = $props();
   const installed = $derived(store.games.filter((g) => g.install));
@@ -27,6 +28,11 @@
   <button class="item" disabled={store.loading} onclick={() => store.refresh()}>
     <span class="t">Refresh</span><span class="s">Reload games from {store.config?.server_url ?? "the server"}</span>
   </button>
+
+  <div class="group appearance">
+    <h3>Theme</h3>
+    <ThemePicker console />
+  </div>
 
   <div class="group">
     <h3>Steam</h3>
@@ -60,8 +66,8 @@
   h2 { font-size: 34px; margin-bottom: 6px; }
   h3 { font-size: 15px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
   .group { display: grid; gap: 10px; margin-top: 14px; }
-  .item { display: grid; gap: 2px; text-align: left; background: var(--panel); border: 2px solid transparent; border-radius: 14px; padding: 14px 22px; cursor: pointer; transition: transform .12s, border-color .12s, box-shadow .12s; }
-  .item:focus { outline: none; border-color: var(--accent); background: var(--panel-2); transform: scale(1.025); box-shadow: 0 0 26px #38bdf855; }
+  .item { display: grid; gap: 2px; text-align: left; background: var(--panel); border: 2px solid transparent; border-radius: calc(14px * var(--rs)); padding: 14px 22px; cursor: pointer; transition: transform .12s, border-color .12s, box-shadow .12s; }
+  .item:focus { outline: none; border-color: var(--accent); background: var(--panel-2); transform: scale(1.025); box-shadow: 0 0 26px rgb(var(--accent-rgb) / .33333333); }
   .item:disabled { opacity: .45; }
   .t { font-size: 22px; font-weight: 600; }
   .s { color: var(--muted); font-size: 15px; }

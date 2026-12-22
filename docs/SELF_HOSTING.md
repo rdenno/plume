@@ -290,6 +290,29 @@ hide_adult = true    # leave out adult-only games (GOG nsfw/hentai tags)
 needs outbound HTTPS to `catalog.gog.com`, `api.gog.com` and `store.steampowered.com` when enabled (the apps also fetch
 images from the stores' CDNs). API: [API.md](API.md#discover).
 
+## Play time and achievements
+
+Nothing to set up for play time: clients upload sessions and the server adds them up
+([API](API.md#play-time)).
+
+Achievements are captured on the clients ([ACHIEVEMENTS.md](ACHIEVEMENTS.md)); the server
+stores definitions and merged progress. It can show how rare each achievement is, using
+Steam's public global unlock percentages (no key, no account). Only games whose files show a
+capturable SDK and that have a Steam app id (from `plume.toml`, `steam_appid.txt` or metadata)
+are looked up.
+
+```toml
+[achievements]
+steam_rarity = true   # fetch Steam's public unlock percentages (api.steampowered.com)
+refresh_days = 7      # how often they are refetched
+```
+
+With `steam_rarity = false` the server makes no achievement-related requests. For a GOG build
+whose achievement keys are not otherwise known, the Steam list also serves as a names-only
+guess (marked as such); to give exact definitions, put a Goldberg-format
+`achievements.json` (and optionally `stats.json`) into `<game>/.plume/`. Icons referenced
+there are relative to `.plume/`.
+
 ## Library layout
 
 ```text
@@ -297,6 +320,7 @@ images from the stores' CDNs). API: [API.md](API.md#discover).
   celeste/
     plume.toml            optional metadata (excluded from the manifest)
     .plume/cover.png      optional art override: cover/hero/logo/header, png/jpg/jpeg/webp (excluded)
+    .plume/achievements.json  optional achievement definitions (Goldberg format, excluded)
     Celeste.exe
     Content/...
   hello-plume/
@@ -489,6 +513,10 @@ already compressed and `Range` must map to the original bytes.
   are bearer secrets and also travel in `?token=` URLs if you use them.
 - Tokens are shared; there are no per-user accounts or scopes. Anyone with a token can read all
   games, upload saves and modify the wishlist. Rotate by changing `tokens` and restarting.
+- Anyone with a token can also queue installs and uninstalls on every device that turned on remote
+  management (`remote_manage`, off by default), fill its disk up to what your library holds, and
+  see each device's name, installed games and free space. With no tokens configured, that is anyone
+  who can reach the server, including web pages open in a browser on your network.
 - `GET /api/v1/info` and the dashboard are public by design. They reveal the server version and
   whether auth is required.
 - File serving only accepts paths present in the manifest; traversal is rejected.

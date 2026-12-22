@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use plume_client::{
-    Config, ConflictChoice, ConflictInfo, Error, InstallPhase, InstallProgress, NullProgress,
-    PlayOptions, Plume, ProgressSink, SyncOutcome, SyncUi,
+    CommandAction, CommandStatus, Config, ConflictChoice, ConflictInfo, DeviceCommand, Error,
+    InstallPhase, InstallProgress, NullProgress, PlayOptions, Plume, ProgressSink, SyncOutcome,
+    SyncUi,
 };
 
 const GAME: &str = "testgame";
@@ -517,6 +518,12 @@ async fn full_scenario() {
     assert!(a.record().pending_upload);
     assert!(a.plume.list_games().await.unwrap_err().is_unreachable());
     assert_eq!(a.plume.installed().len(), 1, "installed() works offline");
+    assert!(
+        std::fs::read_to_string(root.join("a/data/state.json"))
+            .unwrap()
+            .contains("pending_sessions"),
+        "offline play session must be queued"
+    );
 
     // Server comes back (same port, same data): pending upload is pushed on next launch.
     let _server = TestServer::start(&library, &server_data, port);
@@ -529,6 +536,23 @@ async fn full_scenario() {
     assert_eq!(a.record().last_synced_rev.as_deref(), Some(pushed.as_str()));
     let hist = a.plume.save_history(GAME).await.unwrap();
     assert_eq!(hist[0].revision_id, pushed);
+
+    // --- play time: every real launch is one session, offline ones included -----------
+    // A: A1, A2, A3, A4, pre-offline, offline, after restart. B: first, B2, B3, B4.
+    let pt = a.plume.playtime(GAME).await.unwrap();
+    assert_eq!(pt.summary.sessions, 11, "{pt:?}");
+    let per = |dev: &str| pt.recent.iter().filter(|s| s.device_id == dev).count();
+    assert_eq!(per("device-a"), 7);
+    assert_eq!(per("device-b"), 4);
+    assert!(pt.summary.last_played_at.is_some());
+    assert!(pt.summary.now_playing.is_empty(), "{pt:?}");
+    assert_eq!(pt.by_platform.len(), 1);
+    assert!(!std::fs::read_to_string(root.join("a/data/state.json"))
+        .unwrap()
+        .contains("pending_sessions"));
+    assert!(!root.join("a/data/playtime-active.json").exists());
+    let view = a.plume.game(GAME).await.unwrap();
+    assert_eq!(view.info.playtime.sessions, 11);
 
     // --- uninstall -------------------------------------------------------------------
     b.plume.uninstall(GAME, true).await.unwrap();
@@ -826,4 +850,352 @@ async fn wrong_ludusavi_entry_is_corrected_by_detection() {
     // The detected directory (slot1.sav plus the game's own log files inside it) was uploaded.
     let head = &a.plume.save_history(AUTO).await.unwrap()[0];
     assert!(head.file_count >= 1);
+}
+
+// ---------------------------------------------------------------------------------------
+// Remote management: one device queues commands, another executes them.
+// ---------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct CommandLog(Mutex<Vec<CommandStatus>>);
+
+impl ProgressSink for CommandLog {
+    fn on_progress(&self, _: &InstallProgress) {}
+    fn on_command(&self, c: &DeviceCommand) {
+        self.0.lock().unwrap().push(c.status);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_commands_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let library = make_library(tmp.path());
+    let server = TestServer::start(&library, &tmp.path().join("server-data"), 0);
+    let desk = Device::new(tmp.path(), "desk", &server.url());
+    let deck = Device::new(tmp.path(), "deck", &server.url());
+    let deck_id = "device-deck";
+    let sync = |d: &Device| {
+        let plume = d.plume.clone();
+        async move { plume.device_sync(NullProgress::arc()).await.unwrap() }
+    };
+
+    // Not opted in: reports itself, refuses commands.
+    let r = sync(&deck).await;
+    assert!(!r.accepts_commands && r.executed.is_empty());
+    let err = desk
+        .plume
+        .send_device_command(deck_id, CommandAction::Install, GAME)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Api { status: 400, .. }), "{err}");
+
+    let mut cfg = deck.plume.config();
+    cfg.remote_manage = true;
+    deck.plume.set_config(cfg).unwrap();
+    sync(&deck).await;
+
+    // Queued while the device is away, executed on its next pass.
+    let cmd = desk
+        .plume
+        .send_device_command(deck_id, CommandAction::Install, GAME)
+        .await
+        .unwrap();
+    assert_eq!(cmd.status, CommandStatus::Pending);
+    let log = Arc::new(CommandLog::default());
+    let r = deck.plume.device_sync(log.clone()).await.unwrap();
+    assert_eq!(r.executed.len(), 1);
+    assert_eq!(
+        r.executed[0].status,
+        CommandStatus::Done,
+        "{:?}",
+        r.executed
+    );
+    assert_eq!(
+        *log.0.lock().unwrap(),
+        [CommandStatus::Running, CommandStatus::Done]
+    );
+    assert!(deck.install_dir().join("data/big.bin").exists());
+    let devices = desk.plume.devices().await.unwrap();
+    let seen = devices.iter().find(|d| d.id == deck_id).unwrap();
+    assert!(seen.online && seen.free_bytes.is_some());
+    assert_eq!(seen.installed[0].game_id, GAME);
+    assert_eq!(seen.commands.last().unwrap().progress, Some(1.0));
+
+    // Installing what is already current leaves files the game changed alone.
+    let small = deck.install_dir().join("data/small.txt");
+    write(&small, "changed by the game");
+    desk.plume
+        .send_device_command(deck_id, CommandAction::Install, GAME)
+        .await
+        .unwrap();
+    assert_eq!(sync(&deck).await.executed[0].status, CommandStatus::Done);
+    assert_eq!(
+        std::fs::read_to_string(&small).unwrap(),
+        "changed by the game"
+    );
+
+    // A cancelled command never runs.
+    let cmd = desk
+        .plume
+        .send_device_command(deck_id, CommandAction::Uninstall, GAME)
+        .await
+        .unwrap();
+    desk.plume
+        .cancel_device_command(deck_id, cmd.id)
+        .await
+        .unwrap();
+    assert!(sync(&deck).await.executed.is_empty());
+    assert!(deck.install_dir().join("run.sh").exists());
+
+    // Saves that were never uploaded are uploaded before an uninstall; player files and
+    // the prefix stay.
+    deck.script_next_save("from the deck");
+    deck.plume
+        .play(GAME, Arc::new(NoDialogs), PlayOptions::default())
+        .await
+        .unwrap();
+    write(&deck.save_file(), "changed, not uploaded");
+    write(
+        &deck.install_dir().join("data/small.txt"),
+        "edited by the game",
+    );
+    write(&deck.install_dir().join("data/user.cfg"), "settings");
+    let prefix_file = deck.root.join("prefixes").join(GAME).join("marker");
+    write(&prefix_file, "prefix");
+    desk.plume
+        .send_device_command(deck_id, CommandAction::Uninstall, GAME)
+        .await
+        .unwrap();
+    let r = sync(&deck).await;
+    assert_eq!(
+        r.executed[0].status,
+        CommandStatus::Done,
+        "{:?}",
+        r.executed
+    );
+    assert!(deck.plume.installed().is_empty());
+    assert!(!deck.install_dir().join("data/big.bin").exists());
+    assert!(deck.install_dir().join("data/small.txt").exists());
+    assert!(deck.install_dir().join("data/user.cfg").exists());
+    assert!(prefix_file.exists());
+    assert_eq!(deck.read_save(), "changed, not uploaded");
+    assert_eq!(desk.plume.save_history(GAME).await.unwrap().len(), 2);
+
+    // With a save conflict the uninstall is refused and nothing is removed.
+    desk.plume
+        .send_device_command(deck_id, CommandAction::Install, GAME)
+        .await
+        .unwrap();
+    // A command left `running` by an interrupted session is resumed.
+    let queued = desk.plume.devices().await.unwrap();
+    let id = queued
+        .iter()
+        .find(|d| d.id == deck_id)
+        .and_then(|d| d.commands.last())
+        .unwrap()
+        .id;
+    reqwest::Client::new()
+        .patch(format!(
+            "{}/api/v1/devices/{deck_id}/commands/{id}",
+            server.url()
+        ))
+        .bearer_auth(TOKEN)
+        .header("content-type", "application/json")
+        .body(r#"{"status":"running"}"#)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(sync(&deck).await.executed[0].status, CommandStatus::Done);
+    sync_cloud(&deck).await;
+    desk.plume.install(GAME, NullProgress::arc()).await.unwrap();
+    sync_cloud(&desk).await;
+    write(&desk.save_file(), "newer on the desk");
+    sync_cloud(&desk).await;
+    write(&deck.save_file(), "diverged on the deck");
+    desk.plume
+        .send_device_command(deck_id, CommandAction::Uninstall, GAME)
+        .await
+        .unwrap();
+    let r = sync(&deck).await;
+    assert_eq!(r.executed[0].status, CommandStatus::Failed);
+    let why = r.executed[0].message.clone().unwrap();
+    assert!(why.contains("not uploaded"), "{why}");
+    assert!(deck.install_dir().join("data/big.bin").exists());
+    assert_eq!(deck.read_save(), "diverged on the deck");
+
+    desk.plume.forget_device(deck_id).await.unwrap();
+    assert!(desk.plume.devices().await.unwrap().is_empty());
+}
+
+/// Sync a device's saves with the server; no dialog is expected.
+async fn sync_cloud(d: &Device) {
+    d.plume.sync_saves(GAME, Arc::new(NoDialogs)).await.unwrap();
+}
+
+// ---------------------------------------------------------------------------------------
+// Achievements from a Goldberg-style setup the user added after install
+// ---------------------------------------------------------------------------------------
+
+const ACH: &str = "achgame";
+
+/// Plays the emulator: copies what it finds in its progress file to `seen.json`, then writes
+/// `next.json` as the new progress (the real emulator also rewrites the whole file).
+const ACH_RUN_SH: &str = r#"#!/bin/sh
+here=$(cd "$(dirname "$0")" && pwd)
+d="$here/../../home/.local/share/GSE Saves/480"
+mkdir -p "$d"
+if [ -f "$d/achievements.json" ]; then cp "$d/achievements.json" "$here/seen.json"; fi
+if [ -f "$here/next.json" ]; then
+  cp "$here/next.json" "$d/achievements.json"
+  rm "$here/next.json"
+fi
+exit 0
+"#;
+
+const ACH_DEFS: &str = r#"[
+  {"name":"ACH_A","displayName":"First","description":"Do the first thing","hidden":"0",
+   "icon":"img/a.png","icongray":"img/a_gray.png"},
+  {"name":"ACH_B","displayName":{"english":"Second"},"description":"","hidden":"1"}
+]"#;
+
+#[derive(Default)]
+struct Notices(Mutex<Vec<plume_client::AchievementNotice>>);
+
+#[async_trait]
+impl SyncUi for Notices {
+    async fn confirm_offline(&self, _: &str, _: &str) -> bool {
+        panic!("offline dialog not expected")
+    }
+    async fn resolve_conflict(&self, _: &ConflictInfo) -> ConflictChoice {
+        panic!("conflict dialog not expected")
+    }
+    fn on_achievement(&self, n: &plume_client::AchievementNotice) {
+        self.0.lock().unwrap().push(n.clone());
+    }
+}
+
+fn add_goldberg(install: &Path) {
+    // What a user does by hand: settings next to the (already shipped) Steam API library.
+    write(&install.join("steam_settings/achievements.json"), ACH_DEFS);
+    write(&install.join("steam_settings/steam_appid.txt"), "480");
+    write(&install.join("steam_settings/img/a.png"), "PNGDATA");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn goldberg_achievements_follow_the_player() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("plume_client=debug")
+        .with_test_writer()
+        .try_init();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let lib = root.join("server-library");
+    let g = lib.join(ACH);
+    write(
+        &g.join("plume.toml"),
+        "title = \"Ach Game\"\n[launch.linux]\nexe = \"run.sh\"\n[launch.macos]\nexe = \"run.sh\"\n\
+         [saves]\nlinux = [\"<home>/achsaves\"]\nmacos = [\"<home>/achsaves\"]\n",
+    );
+    write(&g.join("run.sh"), ACH_RUN_SH);
+    std::fs::set_permissions(g.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    write(&g.join("libsteam_api.so"), "fake steam api");
+    let server = TestServer::start(&lib, &root.join("server-data"), 0);
+    let a = Device::new(root, "a", &server.url());
+    let b = Device::new(root, "b", &server.url());
+
+    // The server only sees a Steam API library: not capturable on its own.
+    let info = a.plume.game(ACH).await.unwrap().info;
+    assert_eq!(
+        info.achievements.sdk,
+        plume_client::plume_core::achievements::AchievementSdk::Steam
+    );
+
+    // --- device A: unlock ACH_A -------------------------------------------------------
+    a.plume.install(ACH, NullProgress::arc()).await.unwrap();
+    let ia = a.root.join("games").join(ACH);
+    add_goldberg(&ia);
+    write(
+        &ia.join("next.json"),
+        r#"{"ACH_A":{"earned":true,"earned_time":1700000000}}"#,
+    );
+    let ui = Arc::new(Notices::default());
+    let r = a
+        .plume
+        .play(ACH, ui.clone(), PlayOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(r.achievements_unlocked, vec!["ACH_A".to_string()]);
+    {
+        let n = ui.0.lock().unwrap();
+        assert_eq!(n.len(), 1, "{n:?}");
+        assert_eq!(n[0].name, "First");
+        assert_eq!(n[0].total, 2);
+        assert_eq!(n[0].unlocked, 1);
+        assert_eq!(n[0].unlocked_at, 1_700_000_000);
+    }
+    let got = a.plume.achievements(ACH).await.unwrap();
+    assert_eq!(
+        got.sdk,
+        plume_client::plume_core::achievements::AchievementSdk::Goldberg
+    );
+    let schema = got
+        .schema
+        .as_ref()
+        .expect("schema uploaded from the install");
+    assert_eq!(schema.achievements.len(), 2);
+    assert_eq!(schema.achievements[1].name, "Second");
+    assert!(got.state.is_unlocked("ACH_A"));
+    // Icons of client-found definitions come from the local install.
+    let (ct, bytes) = a
+        .plume
+        .achievement_icon(ACH, "ACH_A", false)
+        .await
+        .unwrap()
+        .expect("local icon");
+    assert_eq!(ct, "image/png");
+    assert_eq!(bytes, b"PNGDATA");
+    let summary = a.plume.game(ACH).await.unwrap().info.achievements;
+    assert_eq!((summary.unlocked, summary.total), (1, 2));
+
+    // --- device B: A's unlock is in the emulator's file before launch; unlock ACH_B -----
+    b.plume.install(ACH, NullProgress::arc()).await.unwrap();
+    let ib = b.root.join("games").join(ACH);
+    add_goldberg(&ib);
+    write(
+        &ib.join("next.json"),
+        r#"{"ACH_A":{"earned":true,"earned_time":1700000000},
+            "ACH_B":{"earned":true,"earned_time":1700000500}}"#,
+    );
+    let ui = Arc::new(Notices::default());
+    let r = b
+        .plume
+        .play(ACH, ui.clone(), PlayOptions::default())
+        .await
+        .unwrap();
+    let seen = std::fs::read_to_string(ib.join("seen.json")).expect("progress file written");
+    assert!(
+        seen.contains("ACH_A") && seen.contains("1700000000"),
+        "{seen}"
+    );
+    assert_eq!(r.achievements_unlocked, vec!["ACH_B".to_string()]);
+    assert_eq!(ui.0.lock().unwrap().len(), 1);
+    assert_eq!(ui.0.lock().unwrap()[0].unlocked, 2);
+    let got = a.plume.achievements(ACH).await.unwrap();
+    assert_eq!(got.state.unlocks.len(), 2);
+    assert_eq!(
+        got.state.unlock("ACH_B").unwrap().unlocked_at,
+        1_700_000_500
+    );
+
+    // Playing again without new unlocks uploads nothing new and notifies nothing.
+    let ui = Arc::new(Notices::default());
+    let r = b
+        .plume
+        .play(ACH, ui.clone(), PlayOptions::default())
+        .await
+        .unwrap();
+    assert!(r.achievements_unlocked.is_empty());
+    assert!(ui.0.lock().unwrap().is_empty());
 }

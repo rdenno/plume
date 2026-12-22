@@ -1,14 +1,16 @@
 import { store } from "./store.svelte";
 
+const scrollBehavior = (): ScrollBehavior => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+
 /** Scrolls a focused tile into view inside its shelf row and shelves container (manual, so nothing else scrolls). */
 export function reveal(el: HTMLElement) {
   const row = el.closest<HTMLElement>("[data-row]");
   if (row) {
-    row.scrollTo({ left: Math.max(0, el.offsetLeft - (row.clientWidth - el.offsetWidth) / 2), behavior: "smooth" });
+    row.scrollTo({ left: Math.max(0, el.offsetLeft - (row.clientWidth - el.offsetWidth) / 2), behavior: scrollBehavior() });
   }
   const shelves = el.closest<HTMLElement>("[data-shelves]");
   const shelf = el.closest<HTMLElement>("[data-shelf]");
-  if (shelves && shelf) shelves.scrollTo({ top: Math.max(0, shelf.offsetTop - 6), behavior: "smooth" });
+  if (shelves && shelf) shelves.scrollTo({ top: Math.max(0, shelf.offsetTop - 6), behavior: scrollBehavior() });
 }
 
 /** `focusin` delegate: tracks the focused game (hero backdrop) and reveals its tile. */

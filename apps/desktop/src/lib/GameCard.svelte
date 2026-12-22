@@ -46,24 +46,24 @@
 </button>
 
 <style>
-  .card { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; border-radius: 10px; display: grid; gap: 8px; transition: transform .12s; }
+  .card { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; border-radius: calc(10px * var(--rs)); display: grid; gap: 8px; transition: transform .12s; }
   .card:hover { transform: translateY(-2px); }
-  .art { position: relative; aspect-ratio: 342 / 482; border-radius: 10px; overflow: hidden; border: 2px solid var(--line);
-    background: linear-gradient(160deg, hsl(var(--h) 70% 22%), #0b1320 80%); display: grid; place-items: center; transition: border-color .12s, box-shadow .12s; }
+  .art { position: relative; aspect-ratio: 342 / 482; border-radius: calc(10px * var(--rs)); overflow: hidden; border: 2px solid var(--line);
+    background: linear-gradient(160deg, hsl(var(--h) var(--ph-sat) 22%), var(--bg) 80%); display: grid; grid-template: 100% / 100%; place-items: center; transition: border-color .12s, box-shadow .12s; }
   .card:hover .art { border-color: var(--accent-dim); }
   .card:focus-visible { outline: none; }
-  .card:focus-visible .art, .card.selected .art { border-color: var(--accent); box-shadow: 0 0 0 3px #38bdf844, 0 8px 24px #0008; }
+  .card:focus-visible .art, .card.selected .art { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / .26666667), 0 8px 24px #0008; }
   .fallback { padding: 14px; font-weight: 700; font-size: 18px; text-align: center; line-height: 1.2; text-shadow: 0 2px 8px #000a; }
   .badges { position: absolute; top: 6px; left: 6px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
   .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: #0008; }
   .bar div { height: 100%; background: var(--accent); transition: width .2s; }
-  .running { position: absolute; bottom: 8px; right: 8px; background: var(--ok); color: #052e16; font-weight: 700; font-size: 11px; padding: 2px 8px; border-radius: 99px; }
+  .running { position: absolute; bottom: 8px; right: 8px; background: var(--ok); color: var(--ok-ink); font-weight: 700; font-size: 11px; padding: 2px 8px; border-radius: var(--r-pill); }
   .notready .art :global(img) { filter: saturate(.4) brightness(.5); }
-  .status { position: absolute; inset: auto 0 0 0; padding: 26px 10px 10px; display: grid; justify-items: center; gap: 4px; text-align: center; background: linear-gradient(to top, #060a12f2 40%, transparent); font-size: 12px; font-weight: 700; }
+  .status { position: absolute; inset: auto 0 0 0; padding: 26px 10px 10px; display: grid; justify-items: center; gap: 4px; text-align: center; background: linear-gradient(to top, rgb(var(--deep-rgb) / .94901961) 40%, transparent); font-size: 12px; font-weight: 700; }
   .status.failed { color: var(--danger); } .status.unsupported { color: var(--warn); } .status.unpacking, .status.pending { color: var(--accent); }
-  .sm { font-weight: 400; color: #cfe3f5; font-size: 10.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .sm { font-weight: 400; color: var(--text-soft); font-size: 10.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .ico { width: 22px; height: 22px; border-radius: 50%; border: 2px solid currentColor; display: grid; place-items: center; font-size: 12px; }
-  .spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid #38bdf833; border-top-color: var(--accent); animation: spin .9s linear infinite; }
+  .spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid rgb(var(--accent-rgb) / .2); border-top-color: var(--accent); animation: spin .9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .meta { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; padding: 0 2px; }
   .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

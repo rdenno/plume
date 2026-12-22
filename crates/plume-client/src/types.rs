@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use plume_core::api::{GameInfo, SavePathSource};
+use plume_core::api::{DeviceCommand, GameInfo, SavePathSource};
 use plume_core::meta::Platform;
 use plume_core::sync::ConflictChoice;
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,9 @@ pub struct InstallRecord {
 /// Receives install / verify progress. Calls are throttled and may come from any thread.
 pub trait ProgressSink: Send + Sync {
     fn on_progress(&self, p: &InstallProgress);
+    /// A remote command started (`running`) or stopped during `device_sync`. Any other
+    /// status means this device is no longer working on it (`pending`: it will retry).
+    fn on_command(&self, _command: &DeviceCommand) {}
 }
 
 /// A [`ProgressSink`] that ignores everything.
@@ -93,6 +96,17 @@ pub struct InstallReport {
     pub up_to_date_files: usize,
 }
 
+/// What one [`crate::Plume::device_sync`] pass did.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DeviceSyncReport {
+    /// This device is opted in (`remote_manage`).
+    pub accepts_commands: bool,
+    /// Commands this pass executed, in their final state.
+    pub executed: Vec<DeviceCommand>,
+    /// Commands left queued because their game was busy (playing, installing, ...).
+    pub deferred: usize,
+}
+
 /// User interaction needed by save sync.
 #[async_trait]
 pub trait SyncUi: Send + Sync {
@@ -102,6 +116,22 @@ pub trait SyncUi: Send + Sync {
     async fn resolve_conflict(&self, conflict: &ConflictInfo) -> ConflictChoice;
     /// Informational status line ("Downloading cloud save...").
     fn on_status(&self, _game_id: &str, _message: &str) {}
+    /// An achievement was unlocked while the game runs (or just before it exited).
+    fn on_achievement(&self, _notice: &AchievementNotice) {}
+}
+
+/// An achievement unlocked during play, for a notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AchievementNotice {
+    pub game_id: String,
+    pub key: String,
+    pub name: String,
+    pub description: String,
+    pub unlocked_at: i64,
+    /// Unlocked achievements of the game, this one included.
+    pub unlocked: u32,
+    /// Defined achievements (0 when unknown).
+    pub total: u32,
 }
 
 /// A [`SyncUi`] that answers every question with fixed values. Used for `--yes`.
@@ -183,6 +213,9 @@ pub struct PlayReport {
     pub exit_code: Option<i32>,
     pub played_secs: u64,
     pub post_sync: Option<SyncOutcome>,
+    /// Achievement keys unlocked during the session.
+    #[serde(default)]
+    pub achievements_unlocked: Vec<String>,
 }
 
 /// Effective save path templates of a game on this device and where they came from.
@@ -226,4 +259,22 @@ pub struct SteamShortcutResult {
     pub user: String,
     /// Grid art files written (`<appid>p.jpg`, ...).
     pub art_written: Vec<String>,
+}
+
+/// An installed game with its launch metadata.
+#[derive(Debug, Clone)]
+pub struct LocalGame {
+    pub record: InstallRecord,
+    pub meta: plume_core::meta::GameMeta,
+}
+
+/// Whether a game's saves can be read on this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveReach {
+    Reachable,
+    /// The game saves outside its folder, inside an app Plume cannot read.
+    Sandboxed,
+    /// No save locations are known.
+    None,
 }

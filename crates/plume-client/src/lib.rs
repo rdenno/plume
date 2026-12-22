@@ -12,14 +12,23 @@
 //! manifest, paths other devices detected) and the client falls back to detecting them by
 //! diffing the filesystem around a play session. `Config::ludusavi_manifest` is only an
 //! optional offline fallback.
+//!
+//! Play time is tracked for every launch (`playtime`); achievements are captured from
+//! Goldberg-style Steam API setups the user configured and, through a local stand-in for the
+//! GOG Galaxy service, from GOG builds (`achievements`, `galaxy`).
 
+mod achievements;
+pub mod android;
 mod api;
 pub mod config;
 mod detect;
+mod devices;
 pub mod error;
 pub mod fmt;
+mod galaxy;
 mod install;
 pub mod launch;
+mod playtime;
 pub mod saves;
 mod savesync;
 mod state;
@@ -28,16 +37,18 @@ mod types;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 pub use plume_core;
 pub use plume_core::api::{
-    BrowsePage, BrowseQuery, DetectedSavePaths, DiscoverCategory, DiscoverDetail, DiscoverHome,
-    DiscoverItem, DiscoverSection, GameArt, GameInfo, GameMetadata, GameSource, LaunchCandidate,
-    LaunchPin, LaunchSource, LaunchSources, MetadataCandidate, MetadataMatchRequest,
-    MetadataSource, NewWishlistItem, SavePathSet, SavePathSource, SaveRevision, ScanReport,
-    SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus, VideoLink, WishlistItem,
-    ART_KINDS,
+    BrowsePage, BrowseQuery, CommandAction, CommandStatus, DetectedSavePaths, Device,
+    DeviceCommand, DevicePlatform, DeviceReport, DiscoverCategory, DiscoverDetail, DiscoverHome,
+    DiscoverItem, DiscoverSection, GameArt, GameInfo, GameMetadata, GameSource, InstalledGame,
+    LaunchCandidate, LaunchPin, LaunchSource, LaunchSources, MetadataCandidate,
+    MetadataMatchRequest, MetadataSource, NewWishlistItem, SavePathSet, SavePathSource,
+    SaveRevision, ScanReport, SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus,
+    VideoLink, WishlistItem, ART_KINDS,
 };
 pub use plume_core::meta::Platform;
 pub use plume_core::sync::ConflictChoice;
@@ -47,11 +58,28 @@ pub use crate::error::{Error, Result};
 pub use crate::steam::default_launcher;
 pub use crate::types::*;
 
+use sha2::{Digest, Sha256};
+
 use crate::api::ApiClient;
 use crate::savesync::GameCtx;
 use crate::state::{State, StateStore};
 use plume_core::meta::GameMeta;
 use plume_core::savepath::{effective_templates, resolve_roots};
+
+fn icon_type(path: &str) -> &'static str {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else {
+        "application/octet-stream"
+    }
+}
 
 fn now_secs() -> i64 {
     chrono::Utc::now().timestamp()
@@ -64,7 +92,17 @@ pub(crate) struct Inner {
     api: RwLock<Arc<ApiClient>>,
     state: Mutex<StateStore>,
     busy: Mutex<HashSet<String>>,
+    /// One `device_sync` pass at a time.
+    device_sync: tokio::sync::Mutex<()>,
     ludusavi: Mutex<Option<(PathBuf, Arc<saves::LudusaviIndex>)>>,
+    /// Running-session checkpoints (`playtime-active.json`).
+    active: playtime::ActiveFile,
+    /// Ids of sessions this process is running right now.
+    live_sessions: Mutex<HashSet<String>>,
+    /// Achievement cache and upload queue (`achievements/`).
+    ach: achievements::Store,
+    /// Games run inside other apps (Android): only saves in the game folder are readable.
+    sandboxed_saves: AtomicBool,
 }
 
 impl Inner {
@@ -85,9 +123,18 @@ impl Inner {
         f(&g.state)
     }
 
-    /// Mutate state and persist it atomically.
+    pub(crate) fn reload_state(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reload();
+    }
+
+    /// Mutate state and persist it atomically. The file is re-read first, so changes made
+    /// by another process meanwhile are not overwritten.
     pub(crate) fn with_state<R>(&self, f: impl FnOnce(&mut State) -> R) -> Result<R> {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.reload();
         let r = f(&mut g.state);
         g.save()?;
         Ok(r)
@@ -191,7 +238,10 @@ impl Inner {
         let lud = index
             .as_ref()
             .and_then(|i| saves::find_ludusavi(i, meta, title));
-        let templates = effective_templates(meta, Some(set), platform, lud);
+        let mut templates = effective_templates(meta, Some(set), platform, lud);
+        if self.sandboxed() {
+            templates = android::templates_in_install_dir(templates);
+        }
         let source = saves::template_source(meta, set, platform, lud.is_some());
         let pctx = saves::path_context(&cfg, id, install_dir, mode);
         let roots = resolve_roots(&pctx, &templates);
@@ -249,7 +299,15 @@ impl Inner {
         ctx.source = SavePathSource::Detected;
     }
 
-    fn mode_for(meta: &plume_core::meta::GameMeta) -> launch::RunMode {
+    fn sandboxed(&self) -> bool {
+        self.sandboxed_saves.load(Ordering::Relaxed)
+    }
+
+    fn mode_for(&self, meta: &plume_core::meta::GameMeta) -> launch::RunMode {
+        // Android runs Windows builds in another app's Wine, so Windows save paths apply.
+        if self.sandboxed() {
+            return launch::RunMode::Proton;
+        }
         let platform = plume_core::meta::Platform::current();
         launch::select_target(meta, platform)
             .map(|(m, _)| m)
@@ -265,10 +323,12 @@ struct DetectPlan {
     manifest: HashSet<String>,
 }
 
-/// Marks a game as busy until dropped.
+/// Marks a game as busy until dropped, in this process and (through a file lock) in every
+/// other Plume process that shares the data directory.
 struct BusyGuard {
     inner: Arc<Inner>,
     id: String,
+    lock: Option<std::fs::File>,
 }
 
 impl BusyGuard {
@@ -277,15 +337,51 @@ impl BusyGuard {
         if !set.insert(id.to_string()) {
             return Err(Error::Busy(id.to_string()));
         }
-        Ok(BusyGuard {
-            inner: inner.clone(),
-            id: id.to_string(),
-        })
+        match lock_game(&inner.cfg().data_dir, id) {
+            Ok(lock) => Ok(BusyGuard {
+                inner: inner.clone(),
+                id: id.to_string(),
+                lock,
+            }),
+            Err(GameLocked) => {
+                set.remove(id);
+                Err(Error::Busy(id.to_string()))
+            }
+        }
+    }
+}
+
+struct GameLocked;
+
+/// Take the OS lock of a game. It is released when the file is closed, also when the process
+/// dies. `Ok(None)` where the filesystem cannot lock: only the in-process guard applies.
+fn lock_game(data_dir: &Path, id: &str) -> Result<Option<std::fs::File>, GameLocked> {
+    let dir = data_dir.join("locks");
+    let name = format!("{}.lock", hex::encode(Sha256::digest(id.as_bytes())));
+    let file = std::fs::create_dir_all(&dir).and_then(|()| {
+        std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(name))
+    });
+    let Ok(file) = file else {
+        return Ok(None);
+    };
+    match fs4::fs_std::FileExt::try_lock_exclusive(&file) {
+        Ok(true) => Ok(Some(file)),
+        Ok(false) => Err(GameLocked),
+        Err(_) => Ok(None),
     }
 }
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
+        // Unlock explicitly: closing is not enough while a child process being spawned on
+        // another thread still holds a duplicate of the descriptor.
+        if let Some(file) = &self.lock {
+            let _ = fs4::fs_std::FileExt::unlock(file);
+        }
         self.inner
             .busy
             .lock()
@@ -313,6 +409,16 @@ impl Plume {
         Self::open(Config::default_path())
     }
 
+    /// Like [`Plume::open`], creating the config file from `default()` when it is absent.
+    pub fn open_or_create(
+        path: impl Into<PathBuf>,
+        default: impl FnOnce() -> Config,
+    ) -> Result<Plume> {
+        let path = path.into();
+        let config = Config::load_or_create(&path, default)?;
+        Self::build(config, Some(path))
+    }
+
     /// Like [`Plume::load`] with an explicit config file.
     pub fn open(path: impl Into<PathBuf>) -> Result<Plume> {
         let path = path.into();
@@ -323,6 +429,8 @@ impl Plume {
     fn build(config: Config, config_path: Option<PathBuf>) -> Result<Plume> {
         let api = ApiClient::new(&config)?;
         let state = StateStore::open(&config.data_dir)?;
+        let active = playtime::ActiveFile::new(&config.data_dir);
+        let ach = achievements::Store::new(&config.data_dir);
         Ok(Plume {
             inner: Arc::new(Inner {
                 config: RwLock::new(config),
@@ -330,8 +438,65 @@ impl Plume {
                 api: RwLock::new(Arc::new(api)),
                 state: Mutex::new(state),
                 busy: Mutex::new(HashSet::new()),
+                device_sync: tokio::sync::Mutex::new(()),
                 ludusavi: Mutex::new(None),
+                active,
+                live_sessions: Mutex::new(HashSet::new()),
+                ach,
+                sandboxed_saves: AtomicBool::new(cfg!(target_os = "android")),
             }),
+        })
+    }
+
+    /// Treat games as running inside other apps, where only saves in the game folder can be
+    /// read; games that save elsewhere are not synced at all. Always on for Android builds.
+    pub fn set_sandboxed_saves(&self, on: bool) {
+        self.inner.sandboxed_saves.store(on, Ordering::Relaxed);
+    }
+
+    /// Install record and launch metadata of an installed game (cached when offline).
+    pub async fn local_game(&self, id: &str) -> Result<LocalGame> {
+        let record = self.inner.record(id)?;
+        let (meta, _) = self.inner.game_data(id).await?;
+        Ok(LocalGame { record, meta })
+    }
+
+    /// Whether this device can read a game's saves.
+    pub async fn save_reach(&self, id: &str) -> Result<SaveReach> {
+        let (meta, set) = self.inner.game_data(id).await?;
+        let platform = saves::mode_platform(self.inner.mode_for(&meta));
+        let known = effective_templates(&meta, Some(&set), platform, None);
+        Ok(if known.is_empty() {
+            SaveReach::None
+        } else if self.inner.sandboxed() && android::templates_in_install_dir(known).is_empty() {
+            SaveReach::Sandboxed
+        } else {
+            SaveReach::Reachable
+        })
+    }
+
+    /// Are there local saves that differ from what this device last synced?
+    pub async fn has_unsynced_saves(&self, id: &str) -> Result<bool> {
+        let rec = self.inner.record(id)?;
+        let (meta, set) = self.inner.game_data(id).await?;
+        let mode = self.inner.mode_for(&meta);
+        let ctx = self
+            .inner
+            .game_ctx(id, &rec.title, &rec.install_dir, &meta, &set, mode)
+            .await;
+        if ctx.roots.is_empty() {
+            return Ok(false);
+        }
+        let local = self.inner.local_saves(&ctx).await?.revision;
+        Ok(local != plume_core::bundle::EMPTY_REV && rec.last_synced_rev != Some(local))
+    }
+
+    /// Note that a game was started by something other than [`Plume::play`].
+    pub fn mark_played(&self, id: &str) -> Result<()> {
+        self.inner.with_state(|s| {
+            if let Some(r) = s.games.get_mut(id) {
+                r.last_played_at = Some(now_secs());
+            }
         })
     }
 
@@ -360,6 +525,7 @@ impl Plume {
 
     /// All library games, merged with local install state.
     pub async fn list_games(&self) -> Result<Vec<GameView>> {
+        self.flush_pending().await;
         let infos = self.inner.api().games().await?;
         Ok(infos.into_iter().map(|i| self.view(i)).collect())
     }
@@ -370,7 +536,89 @@ impl Plume {
         Ok(self.view(info))
     }
 
-    fn view(&self, info: GameInfo) -> GameView {
+    /// Recover play sessions interrupted by a crash and upload queued ones. Never fails:
+    /// whatever cannot be uploaded stays queued.
+    pub async fn flush_pending(&self) {
+        self.inner.recover_stale_sessions();
+        self.inner.flush_sessions(None).await;
+        self.inner.flush_achievements(None).await;
+    }
+
+    /// Play time across all devices with per-device and per-platform totals.
+    pub async fn playtime(&self, id: &str) -> Result<plume_core::playtime::Playtime> {
+        self.inner.flush_sessions(Some(id)).await;
+        self.inner.api().playtime(id).await
+    }
+
+    /// Achievement definitions and progress (the server's, with anything not uploaded yet).
+    /// Works offline from the last server answer.
+    pub async fn achievements(
+        &self,
+        id: &str,
+    ) -> Result<plume_core::achievements::GameAchievements> {
+        self.inner.flush_achievements(Some(id)).await;
+        let g = self.inner.achievements_known(id).await;
+        if g.schema.is_none() && g.state.is_empty() && self.inner.ach.cached(id).is_none() {
+            // Nothing known at all: surface the server error instead of an empty answer.
+            self.inner.api().achievements(id).await?;
+        }
+        Ok(g)
+    }
+
+    /// Icon of an achievement as `(content-type, bytes)`: from the server (or the CDN it
+    /// redirects to), else from this device's install when the definitions were found here.
+    pub async fn achievement_icon(
+        &self,
+        id: &str,
+        key: &str,
+        locked: bool,
+    ) -> Result<Option<(String, Vec<u8>)>> {
+        match self.inner.api().achievement_icon(id, key, locked).await {
+            Ok(Some(icon)) => return Ok(Some(icon)),
+            Ok(None) => {}
+            Err(e) if !e.is_unreachable() => return Err(e),
+            Err(_) => {}
+        }
+        let schema = self
+            .inner
+            .ach
+            .pending(id)
+            .and_then(|p| p.schema)
+            .or_else(|| self.inner.ach.cached(id).and_then(|c| c.schema));
+        let Some(def) = schema.as_ref().and_then(|s| s.achievement(key)) else {
+            return Ok(None);
+        };
+        let rel = if locked {
+            def.icon_locked.as_ref().or(def.icon.as_ref())
+        } else {
+            def.icon.as_ref()
+        };
+        let Some(rel) = rel.filter(|r| !r.contains("://") && !r.split('/').any(|s| s == ".."))
+        else {
+            return Ok(None);
+        };
+        let Some(rec) = self.inner.read_state(|s| s.games.get(id).cloned()) else {
+            return Ok(None);
+        };
+        let path = rec.install_dir.join(rel);
+        match tokio::fs::read(&path).await {
+            Ok(bytes) => Ok(Some((icon_type(rel).to_string(), bytes))),
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn view(&self, mut info: GameInfo) -> GameView {
+        // Sessions still waiting for upload count already (Steam shows offline play too).
+        self.inner.read_state(|s| {
+            for p in s.pending_sessions.get(&info.id).into_iter().flatten() {
+                let pt = &mut info.playtime;
+                pt.total_secs += p.secs;
+                pt.sessions += 1;
+                pt.last_two_weeks_secs +=
+                    p.secs_since(now_secs() - plume_core::playtime::TWO_WEEKS_SECS);
+                pt.last_played_at = pt.last_played_at.max(Some(p.ended_at));
+            }
+        });
         let install = self.inner.read_state(|s| s.games.get(&info.id).cloned());
         let update_available = install
             .as_ref()
@@ -408,6 +656,16 @@ impl Plume {
         force_rehash: bool,
     ) -> Result<InstallReport> {
         let _guard = BusyGuard::acquire(&self.inner, id)?;
+        self.install_locked(id, progress, force_rehash).await
+    }
+
+    /// [`Plume::install_impl`] for a caller that already holds the game's [`BusyGuard`].
+    async fn install_locked(
+        &self,
+        id: &str,
+        progress: Arc<dyn ProgressSink>,
+        force_rehash: bool,
+    ) -> Result<InstallReport> {
         let cfg = self.inner.cfg();
         let api = self.inner.api();
         let info = api.game(id).await?;
@@ -498,7 +756,7 @@ impl Plume {
         let _guard = BusyGuard::acquire(&self.inner, id)?;
         let rec = self.inner.record(id)?;
         let (meta, set) = self.inner.game_data(id).await?;
-        let mode = Inner::mode_for(&meta);
+        let mode = self.inner.mode_for(&meta);
         let ctx = self
             .inner
             .game_ctx(id, &rec.title, &rec.install_dir, &meta, &set, mode)
@@ -540,6 +798,7 @@ impl Plume {
             exit_code: None,
             played_secs: 0,
             post_sync: None,
+            achievements_unlocked: Vec::new(),
         };
         if report.pre_sync == SyncOutcome::Cancelled {
             return Ok(report);
@@ -584,10 +843,44 @@ impl Plume {
             }
             None => None,
         };
+        let files: Vec<String> = self
+            .inner
+            .read_state(|s| s.files.get(id).map(|f| f.keys().cloned().collect()))
+            .unwrap_or_default();
+        let time_played_secs = self.inner.read_state(|s| {
+            let pending: u64 = s
+                .pending_sessions
+                .get(id)
+                .map_or(0, |v| v.iter().map(|p| p.secs).sum());
+            s.games.get(id).map_or(0, |r| r.playtime_secs).max(pending)
+        });
+        let capture = self
+            .inner
+            .achievements_prepare(
+                id,
+                achievements::LaunchInfo {
+                    install_dir: &rec.install_dir,
+                    pctx: &ctx.pctx,
+                    mode: cmd.mode,
+                    files,
+                    time_played_secs,
+                },
+                ui.clone(),
+            )
+            .await;
         ui.on_status(id, "Launching game...");
-        let (exit_code, played_secs) = launch::run(&cmd, || ui.on_status(id, "Running")).await?;
+        let mut tracker = playtime::Tracker::new(self.inner.clone(), id, cmd.mode);
+        let (exit_code, played_secs) = launch::run(&cmd, || {
+            tracker.started();
+            ui.on_status(id, "Running");
+        })
+        .await?;
         report.exit_code = exit_code;
         report.played_secs = played_secs;
+        tracker.finish(played_secs).await;
+        if let Some(c) = capture {
+            report.achievements_unlocked = self.inner.achievements_finish(c).await;
+        }
         if let (Some(plan), Some(before)) = (&plan, before) {
             if ctx.templates.is_empty() || roots_empty(&ctx.roots).await {
                 ui.on_status(id, "Detecting save locations...");
@@ -676,7 +969,7 @@ impl Plume {
             Some(r) => (r.title, r.install_dir),
             None => (id.to_string(), self.inner.cfg().library_dir.join(id)),
         };
-        let mode = Inner::mode_for(&meta);
+        let mode = self.inner.mode_for(&meta);
         let ctx = self
             .inner
             .game_ctx(id, &title, &install_dir, &meta, &set, mode)

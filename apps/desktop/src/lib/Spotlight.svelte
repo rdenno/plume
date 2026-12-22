@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover, releaseLabel, storeName } from "./discover.svelte";
+  import { discover, releaseLabel, storeName } from "./discover-state.svelte";
   import type { DiscoverItem } from "./types";
   import RImg from "./RImg.svelte";
+  import { theme } from "./theme.svelte";
+  import { ambient } from "./ambient-state.svelte";
 
   let { items, interval = 7000 }: { items: DiscoverItem[]; interval?: number } = $props();
   let i = $state(0);
@@ -18,6 +20,9 @@
     return () => clearInterval(t);
   });
   $effect(() => { if (i >= items.length) i = 0; });
+  $effect(() => {
+    if (theme.graphite && cur) ambient.src = cur.hero_url ?? cur.header_url ?? cur.cover_url ?? null;
+  });
 </script>
 
 {#if cur}
@@ -67,24 +72,24 @@
 {/if}
 
 <style>
-  .spot { position: relative; height: 380px; margin: 20px 28px 8px; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: #0b1320; box-shadow: 0 18px 50px #000a; }
+  .spot { position: relative; height: 380px; margin: 20px 28px 8px; border-radius: calc(18px * var(--rs)); overflow: hidden; border: 1px solid var(--line); background: var(--bg); box-shadow: 0 18px 50px #000a; }
   .slide { position: absolute; inset: 0; opacity: 0; transition: opacity .6s ease; pointer-events: none; }
   .slide.on { opacity: 1; pointer-events: auto; }
   .bg { position: absolute; inset: 0; transform: scale(1.04); transition: transform 8s ease-out; }
   .slide.on .bg { transform: scale(1); }
-  .shade { position: absolute; inset: 0; background: linear-gradient(90deg, #060a12 0%, #060a12ee 24%, #060a1288 52%, #060a1210 78%), linear-gradient(to top, #060a12cc 0%, transparent 42%); }
+  .shade { position: absolute; inset: 0; background: linear-gradient(90deg, var(--bg-deep) 0%, rgb(var(--deep-rgb) / .93333333) 24%, rgb(var(--deep-rgb) / .53333333) 52%, rgb(var(--deep-rgb) / .0627451) 78%), linear-gradient(to top, rgb(var(--deep-rgb) / .8) 0%, transparent 42%); }
   .sinfo { position: absolute; left: 36px; bottom: 46px; max-width: 520px; display: grid; gap: 12px; }
   .chips { display: flex; gap: 6px; min-height: 22px; }
   h2 { font-size: 40px; line-height: 1.05; letter-spacing: -.015em; text-shadow: 0 4px 24px #000; font-weight: 800; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .meta { margin: 0; display: flex; gap: 6px 12px; flex-wrap: wrap; color: #b6cde6; font-size: 13.5px; }
+  .meta { margin: 0; display: flex; gap: 6px 12px; flex-wrap: wrap; color: var(--text-mid); font-size: 13.5px; }
   .meta span + span::before { content: "·"; margin-right: 12px; color: var(--muted); }
   .buy { display: flex; gap: 10px; align-items: center; margin-top: 4px; flex-wrap: wrap; }
-  .nav { position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 72px; border: 1px solid #ffffff1a; background: #060a12b3; color: var(--text); font-size: 28px; cursor: pointer; opacity: 0; transition: opacity .15s; z-index: 4; }
+  .nav { position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 72px; border: 1px solid #ffffff1a; background: rgb(var(--deep-rgb) / .70196078); color: var(--text); font-size: 28px; cursor: pointer; opacity: 0; transition: opacity .15s; z-index: 4; }
   .spot:hover .nav, .nav:focus-visible { opacity: 1; }
-  .nav.l { left: 0; border-radius: 0 12px 12px 0; border-left: 0; }
-  .nav.r { right: 0; border-radius: 12px 0 0 12px; border-right: 0; }
+  .nav.l { left: 0; border-radius: 0 calc(12px * var(--rs)) calc(12px * var(--rs)) 0; border-left: 0; }
+  .nav.r { right: 0; border-radius: calc(12px * var(--rs)) 0 0 calc(12px * var(--rs)); border-right: 0; }
   .dots { position: absolute; right: 24px; bottom: 18px; display: flex; gap: 8px; z-index: 4; }
-  .dots button { width: 26px; height: 6px; border-radius: 99px; border: 0; background: #ffffff33; cursor: pointer; padding: 0; overflow: hidden; position: relative; }
+  .dots button { width: 26px; height: 6px; border-radius: var(--r-pill); border: 0; background: #ffffff33; cursor: pointer; padding: 0; overflow: hidden; position: relative; }
   .dots button.on { background: #ffffff55; }
   .dots button:hover { background: #ffffff88; }
   .prog { position: absolute; inset: 0; background: var(--accent); transform-origin: left; animation: fill linear forwards; }

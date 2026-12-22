@@ -2,9 +2,11 @@
 // rendered (and screenshotted) in a plain browser. Enabled only by `npm run dev` + `?mock`.
 //
 // Query flags: `bp` (Big Picture), `play=<id>` (launch screen), `conflict` / `offline`
-// (prompt during play), `detail=<id>`, `fail` (play error), `discoverfail` (Discover errors), `discoverslow`.
+// (prompt during play), `detail=<id>`, `fail` (play error), `discoverfail` (Discover errors), `discoverslow`,
+// `setup` (first run, nothing configured). Installing a game reports progress and never finishes.
 import type {
   GameView, GameInfo, Config, DiscoverHome, DiscoverItem, DiscoverDetail, BrowseQuery, LaunchCandidate, WishlistItem, Platform, LaunchPin,
+  CommandAction, Device, DeviceCommand,
 } from "../src/lib/types";
 import fixture from "./fixtures/discover.json";
 
@@ -103,8 +105,31 @@ function mkInfo(s: Seed): GameInfo {
     save_paths: { source: s.src ?? "none", windows: s.src && s.src !== "none" ? ["<winAppData>/LanternWorks/" + s.title] : [], linux: [], macos: [] },
     latest_save: s.installed ? { game_id: s.id, revision_id: "9f3c2a71beef", parent_rev: null, device_id: "d1", device_name: "Living room PC", created_at: now - 7200, size_bytes: 40000, content_size: 52000, file_count: 4 } : null,
     updated_at: now,
+    playtime: s.installed ? { total_secs: s.installed * 3600 + 1260, last_two_weeks_secs: s.id === "nebula-drifter" ? 4 * 3600 + 900 : 0, last_played_at: s.played ? now - s.played : null, sessions: s.installed * 2, now_playing: s.id === "tidal-run" ? [{ session_id: "np1", device_id: "d1", device_name: "Living room PC", platform: "windows", started_at: now - 1800, secs: 1800, heartbeat_at: now - 30 }] : [] } : undefined,
+    achievements: achSummary(s.id),
   };
 }
+function achSummary(id: string): GameInfo["achievements"] {
+  if (id === "nebula-drifter") return { sdk: "galaxy", total: mockAchievements.length, unlocked: 5, schema_origin: "override", last_unlocked_at: now - 3700 };
+  if (id === "ember-keep") return { sdk: "goldberg", total: 0, unlocked: 0, schema_origin: null, last_unlocked_at: null };
+  if (id === "mossglade") return { sdk: "steam", total: 0, unlocked: 0, schema_origin: null, last_unlocked_at: null };
+  return { sdk: "none", total: 0, unlocked: 0, schema_origin: null, last_unlocked_at: null };
+}
+const mockAchievements = [
+  ["FIRST_JUMP", "First Jump", "Complete your first warp jump.", 92.4],
+  ["SALVAGER", "Salvager", "Strip 25 derelicts for parts.", 61.0],
+  ["TUNED", "Fine Tuned", "Upgrade an engine to level 5.", 44.7],
+  ["DIPLOMAT", "Diplomat", "Settle a dispute without firing a shot.", 28.3],
+  ["CARTOGRAPHER", "Cartographer", "Chart every sector of the Rim.", 12.9],
+  ["IRONMAN", "Iron Hull", "Finish a run without repairs.", 4.1],
+  ["FRONTIER", "Home on the Frontier", "See the true ending.", 2.2],
+  ["SECRET_DOG", "Good Boy", "Find the station dog.", 7.5],
+].map(([key, name, description, pct], i) => ({ key: key as string, name: name as string, description: description as string, hidden: i === 7, icon: `icons/${key}.png`, icon_locked: null, global_percent: pct as number }));
+const achIcon = (key: string, locked: boolean) => {
+  const n = [...key].reduce((x, c) => x + c.charCodeAt(0), 0);
+  const hue = (n * 47) % 360;
+  return svg(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="10" fill="hsl(${hue} 60% ${locked ? 18 : 32}%)"/><circle cx="32" cy="28" r="14" fill="hsl(${hue} 80% ${locked ? 40 : 65}%)"/><rect x="22" y="44" width="20" height="6" rx="3" fill="hsl(${hue} 80% ${locked ? 40 : 70}%)"/></svg>`);
+};
 const games: GameView[] = seeds.map((s) => ({
   info: mkInfo(s),
   install: s.installed ? { game_id: s.id, title: s.title, install_dir: `/home/deck/Games/${s.id}`, version: "1.4.2", manifest_hash: "ab", installed_at: now - 86400 * 20, size_bytes: 3e9, last_synced_rev: "9f3c2a71beef", last_synced_at: now - 7200, pending_upload: !!s.pending, last_played_at: s.played ? now - s.played : null, playtime_secs: s.installed * 3600 } : null,
@@ -112,7 +137,25 @@ const games: GameView[] = seeds.map((s) => ({
   pending_upload: !!s.pending,
 }));
 
-const config: Config = { server_url: "http://192.168.1.10:7878", token: "t", device_id: "6f1c0a52-aaaa-bbbb-cccc-111122223333", device_name: "Steam Deck", library_dir: "/home/deck/Games", prefixes_dir: "/home/deck/Games/prefixes", data_dir: "/home/deck/.local/share/plume", umu_run: "umu-run", default_proton: null, ludusavi_manifest: null, download_concurrency: 4 };
+const config: Config = { server_url: "http://192.168.1.10:7878", token: "t", device_id: "6f1c0a52-aaaa-bbbb-cccc-111122223333", device_name: "Steam Deck", library_dir: "/home/deck/Games", prefixes_dir: "/home/deck/Games/prefixes", data_dir: "/home/deck/.local/share/plume", umu_run: "umu-run", default_proton: null, ludusavi_manifest: null, download_concurrency: 4, remote_manage: true, galaxy_stand_in: true, winlator_container: 1 };
+
+// ---- devices -------------------------------------------------------------------------------
+const onDevice = (...ids: string[]) => ids.map((id) => ({ game_id: id, manifest_hash: id === "ember-keep" ? "old" : "ab", size_bytes: 3e9 }));
+const command = (id: number, device_id: string, action: CommandAction, game_id: string, over: Partial<DeviceCommand>): DeviceCommand =>
+  ({ id, device_id, action, game_id, status: "pending", message: null, progress: null, created_at: now - 600, updated_at: now - 300, ...over });
+let devices: Device[] = [
+  { id: "pc", name: "Living room PC", platform: "windows", accepts_commands: true, installed: onDevice("nebula-drifter", "ember-keep"), free_bytes: 412e9, last_seen_at: now - 10, online: true, commands: [
+    command(3, "pc", "uninstall", "iron-circuit", { status: "done", message: "uninstalled (3.0 GB freed)", updated_at: now - 7200 }),
+    command(4, "pc", "install", "dustline", { status: "failed", message: "not enough space on the disk", updated_at: now - 3600 }),
+    command(5, "pc", "install", "paper-moons", { status: "running", progress: 0.62, updated_at: now - 2 }),
+  ] },
+  { id: config.device_id, name: config.device_name, platform: "linux", accepts_commands: true, installed: onDevice("tidal-run", "mossglade"), free_bytes: 88e9, last_seen_at: now - 4, online: true, commands: [] },
+  { id: "phone", name: "Pixel 9", platform: "android", accepts_commands: false, installed: onDevice("mossglade"), free_bytes: 51e9, last_seen_at: now - 86400 * 2, online: false, commands: [] },
+  { id: "laptop", name: "Old laptop", platform: "macos", accepts_commands: true, installed: [], free_bytes: null, last_seen_at: now - 5400, online: false, commands: [
+    command(6, "laptop", "install", "hollow-signal", {}),
+  ] },
+];
+let commandSeq = 100;
 
 // ---- fake IPC ------------------------------------------------------------------------------
 type Cb = (e: unknown) => void;
@@ -207,12 +250,41 @@ const candidatesFor = (g: GameView): LaunchCandidate[] => {
   return out.filter((c, i, a) => a.findIndex((o) => o.exe === c.exe && o.platform === c.platform) === i);
 };
 
+// ---- Android (an Android user agent, or `?android`) ------------------------------------------
+const android = q.has("android") || /Android/.test(navigator.userAgent);
+if (android) {
+  config.device_name = "Pixel 8a";
+  config.library_dir = "/storage/emulated/0/Download/Plume";
+  const self = devices.find((d) => d.id === config.device_id)!;
+  Object.assign(self, { name: config.device_name, platform: "android", accepts_commands: false, commands: [] });
+  devices = devices.filter((d) => d.id !== "phone");
+  const sep = (p: string) => p.replace("/home/deck/Games", config.library_dir);
+  // Play time is not measured for games handed to another app.
+  for (const g of games) if (g.install) Object.assign(g.install, { install_dir: sep(g.install.install_dir), playtime_secs: 0 });
+}
+const androidStatus = {
+  storage_access: true, can_install_packages: false, library_dir: config.library_dir,
+  apps: [
+    { id: "winlator-cmod", name: "Winlator (cmod)", installed: false, direct: false },
+    { id: "gamenative", name: "GameNative", installed: true, direct: true },
+    { id: "gamehub", name: "GameHub", installed: true, direct: false },
+  ],
+};
+
 async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
   const g = games.find((x) => x.info.id === a.id);
+  // `?setup` (nothing configured) and `?down`: the server cannot be reached.
+  if ((q.has("setup") || q.has("down")) && ["server_info", "list_games", "wishlist", "devices"].includes(cmd)) {
+    throw `Plume server unreachable: error sending request for url (${config.server_url}/api/v1/${cmd})`;
+  }
   switch (cmd) {
+    case "platform_info": return { android };
+    case "android_status": return androidStatus;
+    case "android_request_storage": case "android_request_install_permission": return null;
+    case "save_reach": return a.id === "nebula-drifter" ? "sandboxed" : "reachable";
     case "get_launch_args":
       return { big_picture: q.has("bp"), forced: q.has("bp"), play: q.get("play") };
-    case "get_config": return config;
+    case "get_config": return q.has("setup") ? { ...config, server_url: android ? "http://localhost:7878" : "", token: null } : config;
     case "server_info": case "save_config": case "test_connection": return { name: "Plume", version: "0.2.0", api_version: "1", auth_required: true };
     case "list_games": return games;
     case "game": return g;
@@ -223,8 +295,32 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
       if (!info.art?.[k as "cover"]) return null;
       return k === "cover" ? coverArt(info.id, info.title) : k === "hero" ? heroArt(info.id) : k === "logo" ? logoArt(info.id, info.title) : headerArt(info.id);
     }
+    case "playtime": {
+      const p = g?.info.playtime;
+      return { ...(p ?? { total_secs: 0, last_two_weeks_secs: 0, last_played_at: null, sessions: 0, now_playing: [] }), by_device: p ? [{ device_id: "d0", device_name: "Steam Deck", total_secs: Math.round(p.total_secs * 0.6), last_played_at: p.last_played_at }, { device_id: "d1", device_name: "Living room PC", total_secs: Math.round(p.total_secs * 0.4), last_played_at: now - 86400 * 4 }] : [], by_platform: p ? { proton: p.total_secs } : {}, recent: [] };
+    }
+    case "achievements": {
+      const sum = g?.info.achievements;
+      if (!sum || sum.sdk !== "galaxy") return { sdk: sum?.sdk ?? "none", schema: null, state: { unlocks: [], stats: [] } };
+      return { sdk: "galaxy", schema: { origin: "override", achievements: mockAchievements, stats: [] }, state: { unlocks: mockAchievements.slice(0, 5).map((m, i) => ({ key: m.key, unlocked_at: now - 3700 - i * 86400 * 3 })), stats: [] } };
+    }
+    case "achievement_icon": return achIcon(a.key as string, !!a.locked);
     case "save_history": return g?.install ? [{ game_id: g.info.id, revision_id: "9f3c2a71beef", parent_rev: null, device_id: "d1", device_name: "Living room PC", created_at: now - 7200, size_bytes: 40000, content_size: 52000, file_count: 4 }] : [];
     case "save_paths": return { game_id: a.id, source: g?.info.save_paths?.source ?? "none", platform: "windows", templates: g?.info.save_paths?.windows ?? [], roots: [] };
+    case "devices": return structuredClone(devices);
+    case "send_device_command": {
+      const d = devices.find((x) => x.id === a.deviceId);
+      if (!d) throw "unknown device";
+      const c = command(++commandSeq, d.id, a.action as CommandAction, a.gameId as string, { created_at: now, updated_at: now });
+      d.commands.push(c);
+      return c;
+    }
+    case "cancel_device_command": {
+      const c = devices.find((x) => x.id === a.deviceId)?.commands.find((x) => x.id === a.commandId);
+      if (c) Object.assign(c, { status: "cancelled", message: "cancelled" });
+      return null;
+    }
+    case "forget_device": devices = devices.filter((d) => d.id !== a.id); return null;
     case "wishlist": return wishlistItems;
     case "wishlist_remove": wishlistItems = wishlistItems.filter((w) => w.id !== a.id); return null;
     case "open_url": console.info("[mock] open_url", a.url); return null;
@@ -254,6 +350,13 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
       const w: WishlistItem = { id: ++wishSeq, title: it.title, igdb_id: null, steam_appid: null, platform: null, status: "wanted", game_id: null, notes: null, gog_id: it.gog_id ?? null, cover_url: it.cover_url ?? null, store_url: it.stores?.[0]?.url ?? null, created_at: now, updated_at: now };
       wishlistItems.push(w);
       return w;
+    }
+    case "install": case "verify": {
+      // Report part of an install and stay there, so the progress UI can be looked at.
+      await sleep(100);
+      emit("install-progress", { game_id: a.id, phase: "downloading", files_done: 712, files_total: 1842, bytes_done: 1.4e9, bytes_total: 3.4e9, current_file: "data/sectors/outer_rim.pak" });
+      await sleep(600000);
+      return null;
     }
     case "launch_candidates": return g ? candidatesFor(g) : [];
     case "pin_launch": {
@@ -296,6 +399,7 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
         if (choice === "abort") return { game_id: a.id, pre_sync: { outcome: "cancelled" }, command: [], exit_code: null, played_secs: 0, post_sync: null };
       }
       emit("sync-status", { game_id: a.id, message: "Running" });
+      if (g?.info.achievements?.total) setTimeout(() => emit("achievement-unlocked", { game_id: a.id, key: "IRONMAN", name: "Iron Hull", description: "Finish a run without repairs.", unlocked_at: now, unlocked: 6, total: 8 }), 700);
       await sleep(q.has("running") ? 600000 : 1200);
       return { game_id: a.id, pre_sync: { outcome: "pulled", revision: "x" }, command: [], exit_code: 0, played_secs: 2520, post_sync: { outcome: "pushed", revision: "y" } };
     }

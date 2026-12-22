@@ -39,12 +39,26 @@ zips, GOG installers) on your server and install them on any device as easily as
   (name, Steam id, title, install dir). For games it does not know, the first play session
   detects the save folders and every other device reuses them. `plume.toml` `[saves]` is only an
   override.
+- **Play time, Steam style.** Every launch is timed (sleep excluded, launchers that exit early
+  still counted) and added up across devices: total, last two weeks, last played, per device and
+  platform, and "playing now on…". Offline sessions upload later.
+- **Achievements without accounts.** GOG builds report to a local stand-in for the Galaxy
+  service, and Steam API emulator setups you configured yourself (`steam_settings/`) are found and
+  read automatically. Unlocks sync between devices and show Steam rarity. Plume never signs in to
+  a store and never touches `steam_api` files. See [docs/ACHIEVEMENTS.md](docs/ACHIEVEMENTS.md).
 - **Metadata and art.** The server fetches descriptions, genres and cover/hero/logo/header art
   from IGDB (optional Twitch credentials) or, with no setup, the Steam store. Wrong match? Fix it
   from the dashboard, the desktop app or `plume meta`. Local `.plume/*` images always win.
+- **Manage other devices.** See what is installed on your other machines and install or uninstall
+  games there, from the desktop app or `plume devices`. Opt-in per device; requests wait while a
+  device is offline. See [Other devices](#other-devices).
 - **Controller / SteamOS mode.** A fullscreen Big Picture layout (auto-enabled on Steam Deck),
   and one-command "add to Steam" shortcuts that keep cloud saves working in Gaming Mode. See
   [docs/STEAMOS.md](docs/STEAMOS.md).
+- **Android app.** Manages the games on your other devices, or installs them onto the phone or
+  tablet: native APKs directly, Windows games handed to an app such as GameNative or Winlator.
+  Early and not yet tested on devices; see
+  [docs/ANDROID.md](docs/ANDROID.md) for what does and does not work.
 - **Wishlist and webhooks.** A small REST API plus HMAC-signed webhooks let tools such as
   Questarr hand finished downloads to Plume. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 - **Token auth** on every API route except `GET /api/v1/info`.
@@ -56,6 +70,8 @@ Non-goals: no indexer/torrent/Usenet support, no DRM, no manual snapshot UI.
 
 | | |
 | --- | --- |
+| ![Library in the Graphite theme](apps/desktop/docs/screenshots/desktop-library.jpg) | ![Library in the Classic theme](apps/desktop/docs/screenshots/classic-library.jpg) |
+| Library in Graphite, the default theme | The same library in the Classic theme |
 | ![Big Picture shelves](apps/desktop/docs/screenshots/bigpicture-shelves.jpg) | ![Game detail in the desktop app](apps/desktop/docs/screenshots/desktop-detail.jpg) |
 | Big Picture mode (controller / Steam Deck) | Desktop game detail with metadata and art |
 | ![Save conflict in Big Picture](apps/desktop/docs/screenshots/bigpicture-conflict.jpg) | ![Launch screen used by Steam shortcuts](apps/desktop/docs/screenshots/play-launching.jpg) |
@@ -139,6 +155,8 @@ plume games | info <id> | status | scan
 plume install <id> | verify <id> | uninstall <id> [--prefix]
 plume play <id> [--skip-sync] [--dry-run]
 plume sync <id> | saves <id>
+plume playtime [id]              # play time across devices (all games, or one in detail)
+plume achievements <id> [--all]  # definitions, unlocks, rarity and where they come from
 plume paths <id>                 # alias: saves-paths; source, templates and folders of a game's saves
 plume meta search <query>
 plume meta match <id> (--igdb N | --steam N | --search TITLE)
@@ -153,6 +171,9 @@ plume discover [--section ID]    # store front page (trending, new, top rated, .
 plume discover browse [--category C] [--sort S] [--drm-free] [--page N] [QUERY...]
 plume discover show <key> | want <key> | categories     # key: gog:ID or steam:ID
 plume wishlist [list] | wishlist add <title> [--igdb N] [--steam N] [--platform P] | wishlist rm <id>
+plume devices [list] | devices install <device> <game> | devices uninstall <device> <game>
+plume devices cancel <device> <command> | devices forget <device>
+plume agent [--interval SECS] [--once]    # headless: stay online and run queued commands
 ```
 
 `--platform` is `windows`, `linux` or `macos` (default: this device). `--sort` is `trending`,
@@ -164,9 +185,29 @@ Global flags: `--config <file>` (env `PLUME_CLIENT_CONFIG`) and `-y/--yes` (non-
 when offline, abort on save conflicts). Config keys for `config set`: `server_url`, `token`,
 `device_name`, `library_dir`, `prefixes_dir`, `data_dir`, `umu_run`, `default_proton`,
 `ludusavi_manifest` (optional offline fallback; normally unneeded because the server owns the
-Ludusavi manifest), `download_concurrency`. The config file lives in the platform config dir
+Ludusavi manifest), `download_concurrency`, `remote_manage` (`true`/`false`, default `false`),
+`galaxy_stand_in` (`true`/`false`: capture achievements of GOG builds, default `true`).
+The config file lives in the platform config dir
 (`~/.config/plume/config.toml` on Linux); data (games, prefixes, `save-backups/`, `state.json`)
 in `~/.local/share/plume/`.
+
+### Other devices
+
+Every device running the desktop app or `plume agent` appears on the *Devices* page and in
+`plume devices`, with its installed games and free space. To let others manage a device, turn on
+*Settings -> Remote management* there, or:
+
+```sh
+plume config set remote_manage true
+plume agent                      # not needed while the desktop app is open
+```
+
+Then, from anywhere: `plume devices install "Steam Deck" celeste`. A remote uninstall never deletes
+Wine prefixes or saves: it uploads changed saves first (and refuses if it cannot), then removes only
+the files Plume downloaded that are still unchanged.
+
+**Security:** server tokens are shared secrets. Anyone who has one (or anyone who can reach a
+server with authentication disabled) can queue installs and uninstalls on every opted-in device.
 
 ### Discover
 
@@ -204,8 +245,9 @@ controller-first Big Picture layout on Steam Deck/SteamOS (or with `--big-pictur
 crates/plume-core     shared types: manifests, save bundles, sync decisions, plume.toml
 crates/plume-server   axum + SQLite server (binary: plume-server)
 crates/plume-client   client library and `plume` CLI
-apps/desktop          Tauri v2 desktop app (web UI in apps/desktop/src)
-docs/                 library guide, architecture, API, self-hosting, save sync, integrations, SteamOS
+apps/desktop          Tauri v2 desktop and Android app (web UI in apps/desktop/src)
+docs/                 library guide, architecture, API, self-hosting, save sync, integrations,
+                      SteamOS, Android
 examples/             sample server config and demo library
 assets/               logo
 ```
@@ -235,6 +277,7 @@ Done:
 - Controller / SteamOS Big Picture mode, `--play` launch screen and Steam shortcuts with grid art
 - IGDB and Steam metadata and art, with match fixing
 - Automatic save detection: server-side Ludusavi matching plus client detection for unknown games
+- Play time across devices and achievements from GOG Galaxy builds and Steam API emulator setups
 
 Not yet done:
 

@@ -1,5 +1,6 @@
 // Renders the UI against the mock IPC (dev/mock.ts) and saves screenshots.
 // Usage: npm run dev (port 1420) in another shell, then `node dev/screenshots.mjs`.
+// Shots use the default Graphite theme; the `classic-*` ones show the Classic theme.
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -18,9 +19,10 @@ async function settle(page, ms = 9000) {
 const nav = (p, name) => p.getByRole("tab", { name }).click();
 
 const only = process.env.ONLY?.split(",");
-async function shot(name, query, act) {
+async function shot(name, query, act, theme) {
   if (only && !only.some((o) => name.startsWith(o))) return;
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  if (theme) await ctx.addInitScript((t) => localStorage.setItem("plume.theme", t), theme);
   const page = await ctx.newPage();
   page.on("console", (m) => ["error", "warning"].includes(m.type()) && console.log(`[${name}] ${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => console.log(`[${name}] pageerror: ${e.message}`));
@@ -41,6 +43,12 @@ await shot("desktop-metadata-match", "detail=nebula-drifter", async (p) => {
   await p.waitForTimeout(500);
 });
 await shot("desktop-settings", "", async (p) => { await p.getByRole("tab", { name: "Settings" }).click(); });
+await shot("desktop-settings-theme", "", async (p) => {
+  await p.getByRole("tab", { name: "Settings" }).click();
+  await p.getByRole("group", { name: "Theme" }).evaluate((el) => el.closest("fieldset").scrollIntoView({ block: "center" }));
+});
+await shot("classic-library", "", null, "classic");
+await shot("classic-detail", "detail=nebula-drifter", null, "classic");
 await shot("bigpicture-shelves", "bp", async (p) => { await key(p, "ArrowRight", 2); });
 await shot("bigpicture-shelves-all", "bp", async (p) => { await key(p, "ArrowDown", 2); await key(p, "ArrowRight", 1); });
 await shot("bigpicture-detail", "bp", async (p) => { await p.keyboard.press("Enter"); });
@@ -52,6 +60,7 @@ await shot("play-launching", "play=nebula-drifter&slow");
 await shot("play-running", "play=nebula-drifter&running", async (p) => { await p.waitForTimeout(1500); });
 await shot("play-conflict", "play=ember-keep&conflict");
 await shot("play-result", "play=nebula-drifter", async (p) => { await p.waitForTimeout(2200); });
+await shot("desktop-devices", "", async (p) => { await nav(p, "Devices"); });
 // ---- Discover / launch picker / unpacking ----
 await shot("discover-home", "", async (p) => { await nav(p, "Discover"); await p.mouse.move(760, 330); /* hover pauses the spotlight */ await settle(p); });
 await shot("discover-browse", "", async (p) => {

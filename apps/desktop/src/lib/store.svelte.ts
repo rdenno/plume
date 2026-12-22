@@ -2,13 +2,16 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, errMsg } from "./api";
 import { configure, start as startNav } from "./nav";
+import { enableBack } from "./back";
+import { prefs } from "./prefs.svelte";
 import type {
   Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, LaunchArgs,
-  LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem,
+  LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem, AchievementNotice,
+  DeviceCommand,
 } from "./types";
 
 export type Toast = { id: number; kind: "error" | "success" | "info"; text: string };
-export type View = "library" | "discover" | "wishlist" | "settings";
+export type View = "library" | "discover" | "wishlist" | "devices" | "settings";
 
 class Store {
   view = $state<View>("library");
@@ -27,6 +30,8 @@ class Store {
   /** Big Picture (controller) mode. */
   bp = $state(false);
   lastInput = $state<"keyboard" | "gamepad">("keyboard");
+  /** Running as the Android app. */
+  android = $state(false);
   focusedId = $state<string | null>(null);
   steam = $state<SteamStatus | null>(null);
   /** Dialog targets (shared by desktop and Big Picture). */
@@ -40,6 +45,11 @@ class Store {
   private artPending = new Set<string>();
   private static ART_LIMIT = 320;
 
+  /** The start screen; on Android it follows the "primary behavior" setting. */
+  get home(): View {
+    return this.android && prefs.primary === "manage" ? "devices" : "library";
+  }
+
   /** Controller-friendly chrome (Big Picture or `--play` launch screen). */
   get consoleUi(): boolean {
     return this.bp || !!this.launch?.play;
@@ -49,6 +59,7 @@ class Store {
   }
 
   async setBigPicture(on: boolean) {
+    if (on && this.android) return; // a TV layout, not a phone one
     this.bp = on;
     try { localStorage.setItem("plume.bigpicture", on ? "1" : "0"); } catch { /* ignore */ }
     configure({ consoleMode: on || !!this.playId });
@@ -59,10 +70,12 @@ class Store {
     void this.setBigPicture(!this.bp);
   }
 
-  toast(kind: Toast["kind"], text: string) {
+  toast(kind: Toast["kind"], text: string, ms = kind === "error" ? 8000 : 4000) {
+    // A message already on screen says nothing more the second time.
+    if (this.toasts.some((t) => t.kind === kind && t.text === text)) return;
     const id = ++this.toastSeq;
     this.toasts.push({ id, kind, text });
-    setTimeout(() => this.dismiss(id), kind === "error" ? 8000 : 4000);
+    setTimeout(() => this.dismiss(id), ms);
   }
   dismiss(id: number) {
     this.toasts = this.toasts.filter((t) => t.id !== id);
@@ -75,11 +88,27 @@ class Store {
     return this.games.find((g) => g.info.id === this.selectedId) ?? null;
   }
 
+  /** Android with no server set: ask for one instead of sending requests nowhere. */
+  get setupPending(): boolean {
+    return this.android && this.needsSetup();
+  }
+
   needsSetup(): boolean {
-    return !this.config || !this.config.server_url;
+    // A phone is never its own server, so Android's untouched default means "not set up".
+    const unset = this.android && this.config?.server_url === "http://localhost:7878";
+    return !this.config || !this.config.server_url || unset;
   }
 
   async init() {
+    try {
+      this.android = (await api.platformInfo()).android;
+    } catch {
+      // browser preview
+    }
+    if (this.android) {
+      document.documentElement.dataset.mobile = "";
+      enableBack();
+    }
     let launch: LaunchArgs;
     try {
       launch = await api.getLaunchArgs();
@@ -87,7 +116,7 @@ class Store {
       launch = { big_picture: false, forced: false, play: null };
     }
     const pref = (() => { try { return localStorage.getItem("plume.bigpicture"); } catch { return null; } })();
-    const wantBp = !launch.play && (launch.forced || (pref !== null ? pref === "1" : launch.big_picture));
+    const wantBp = !this.android && !launch.play && (launch.forced || (pref !== null ? pref === "1" : launch.big_picture));
     configure({
       consoleMode: wantBp || !!launch.play,
       onSelect: () => this.toggleBigPicture(),
@@ -103,8 +132,13 @@ class Store {
       const cur = this.activity[p.game_id];
       if (cur?.kind === "installing") this.activity[p.game_id] = { ...cur, progress: p };
     });
+    await listen<DeviceCommand>("remote-command", (e) => this.remoteCommand(e.payload));
     await listen<ConflictEvent>("sync-conflict", (e) => (this.conflict = e.payload));
     await listen<OfflineEvent>("sync-offline", (e) => (this.offline = e.payload));
+    await listen<AchievementNotice>("achievement-unlocked", (e) => {
+      const n = e.payload;
+      this.toast("success", `Achievement unlocked: ${n.name}${n.total ? ` (${n.unlocked}/${n.total})` : ""}`);
+    });
     await listen<SyncStatusEvent>("sync-status", (e) => {
       const { game_id, message } = e.payload;
       const cur = this.activity[game_id];
@@ -125,6 +159,7 @@ class Store {
       this.view = "settings";
       if (this.bp) await this.setBigPicture(false);
     } else {
+      this.view = this.home;
       this.ready = true;
       await this.refresh();
     }
@@ -132,6 +167,7 @@ class Store {
   }
 
   async refresh() {
+    if (this.setupPending) return;
     this.loading = true;
     try {
       this.server = await api.serverInfo();
@@ -163,7 +199,24 @@ class Store {
     }
   }
 
+  /** Another device's install/uninstall started or stopped on this machine. */
+  private remoteCommand(c: DeviceCommand) {
+    if (c.status === "running") {
+      this.activity[c.game_id] = c.action === "install"
+        ? { kind: "installing", progress: null, verify: false }
+        : { kind: "syncing", message: "Uninstalling (requested remotely)…" };
+      return;
+    }
+    delete this.activity[c.game_id];
+    const game = this.games.find((g) => g.info.id === c.game_id);
+    const what = `Remote ${c.action} of ${game?.info.title ?? c.game_id}`;
+    if (c.status === "done") this.toast("success", `${what} finished`);
+    else if (c.status === "failed") this.toast("error", `${what} failed: ${c.message ?? "unknown error"}`);
+    if (game) void this.reloadGame(c.game_id);
+  }
+
   async loadWishlist() {
+    if (this.setupPending) return;
     try {
       this.wishlist = await api.wishlist();
     } catch (e) {
@@ -303,6 +356,7 @@ class Store {
       const r = await api.play(id);
       const pre = r.pre_sync.outcome;
       if (pre === "cancelled") this.toast("info", "Launch cancelled");
+      else if (r.handoff) this.toast("info", r.handoff, 12000);
       else this.toast("success", `Session ended${r.played_secs ? ` after ${Math.round(r.played_secs / 60)} min` : ""}`);
     } catch (e) {
       this.fail(e);

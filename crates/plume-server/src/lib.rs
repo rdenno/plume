@@ -3,6 +3,7 @@
 //! Embed it with [`build_app`] (returns an `axum::Router` plus [`AppState`]) or run it with
 //! [`serve`].
 
+pub mod achievements;
 pub mod auth;
 pub mod config;
 pub mod db;
@@ -13,6 +14,7 @@ pub mod gameinfo;
 pub mod launch;
 pub mod ludusavi;
 pub mod metadata;
+pub mod playtime;
 pub mod routes;
 pub mod savepaths;
 pub mod scan;
@@ -37,6 +39,7 @@ struct Inner {
     db: SqlitePool,
     scan_lock: Mutex<()>,
     save_lock: Mutex<()>,
+    device_lock: Mutex<()>,
     webhooks: webhooks::Webhooks,
     http: reqwest::Client,
     providers: metadata::Providers,
@@ -44,6 +47,10 @@ struct Inner {
     enrich_queue: enrich::Queue,
     discover: Option<Arc<discover::Discover>>,
     unpack: unpack::Shared,
+    rarity_wake: tokio::sync::Notify,
+    /// Library directory name of each game slug (they differ when a directory name had to be
+    /// slugified). Refreshed by every scan.
+    game_dirs: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
 }
 
 /// Shared, cheaply clonable server state.
@@ -82,15 +89,42 @@ impl AppState {
     pub(crate) fn unpack(&self) -> &unpack::Shared {
         &self.inner.unpack
     }
+    pub(crate) fn rarity_wake(&self) -> &tokio::sync::Notify {
+        &self.inner.rarity_wake
+    }
     pub(crate) fn scan_lock(&self) -> &Mutex<()> {
         &self.inner.scan_lock
     }
     pub(crate) fn save_lock(&self) -> &Mutex<()> {
         &self.inner.save_lock
     }
+    /// Serialises changes to devices and their commands.
+    pub(crate) fn device_lock(&self) -> &Mutex<()> {
+        &self.inner.device_lock
+    }
     /// Absolute path of a stored save blob (`blob_path` is relative to the data dir).
     pub(crate) fn blob_path(&self, rel: &str) -> PathBuf {
         self.inner.config.data_dir.join(rel)
+    }
+
+    /// The game's directory in the library: `<library>/<directory name>`, falling back to
+    /// `<library>/<id>` for games with no directory (archives, removed games).
+    pub fn library_game_dir(&self, id: &str) -> PathBuf {
+        let dirs = self
+            .inner
+            .game_dirs
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        let name = dirs.get(id).map(String::as_str).unwrap_or(id);
+        self.inner.config.library_dir.join(name)
+    }
+
+    pub(crate) fn set_game_dirs(&self, dirs: std::collections::BTreeMap<String, String>) {
+        *self
+            .inner
+            .game_dirs
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = dirs;
     }
 
     /// Scan the library now (serialized with other scans).
@@ -141,8 +175,16 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
     } else {
         None
     };
+    // Known before the background workers start, so they resolve renamed directories too.
+    let game_dirs = {
+        let library = config.library_dir.clone();
+        tokio::task::spawn_blocking(move || scan::library_dirs(&library))
+            .await??
+            .0
+    };
     let state = AppState {
         inner: Arc::new(Inner {
+            game_dirs: std::sync::RwLock::new(game_dirs),
             webhooks: webhooks::Webhooks::new(config.webhooks.clone()),
             providers: metadata::Providers::new(http.clone(), config.metadata.clone()),
             http,
@@ -150,15 +192,18 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
             enrich_queue: enrich::Queue::default(),
             discover,
             unpack: unpack::Shared::default(),
+            rarity_wake: tokio::sync::Notify::new(),
             config,
             db: pool,
             scan_lock: Mutex::new(()),
             save_lock: Mutex::new(()),
+            device_lock: Mutex::new(()),
         }),
     };
     // Background work: never delays startup or scans.
     state.spawn_enrichment();
     state.spawn_unpack_worker();
+    state.spawn_rarity_worker();
     tokio::spawn(state.clone().ludusavi_task());
     state.scan().await.context("initial library scan")?;
     let router = routes::router(state.clone());

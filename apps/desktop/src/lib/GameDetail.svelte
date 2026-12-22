@@ -1,10 +1,15 @@
 <script lang="ts">
   import { api } from "./api";
   import { store } from "./store.svelte";
-  import type { GameView, SaveRevision, SavePathReport } from "./types";
+  import type { GameView, SaveReach, SaveRevision, SavePathReport } from "./types";
   import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, short, statusLabel, statusMessage, when } from "./format";
   import { platformLabel } from "./icons";
   import Art from "./Art.svelte";
+  import { theme } from "./theme.svelte";
+  import Achievements from "./Achievements.svelte";
+  import { prefs } from "./prefs.svelte";
+  import { backLayer } from "./back";
+  import RemoteInstall from "./RemoteInstall.svelte";
 
   let { game, onclose }: { game: GameView; onclose: () => void } = $props();
   const info = $derived(game.info);
@@ -21,6 +26,14 @@
   const summary = $derived(info.meta.description ?? md?.summary ?? null);
   const backdrop = $derived(hasArt(info, "hero") ? "hero" : hasArt(info, "header") ? "header" : hasArt(info, "cover") ? "cover" : null);
   const shots = $derived(info.art?.screenshots ?? []);
+  const pt = $derived(info.playtime);
+  const totalSecs = $derived(Math.max(pt?.total_secs ?? 0, game.install?.playtime_secs ?? 0));
+  // Android hands games to other apps: it notes when, but cannot measure for how long.
+  const lastPlayed = $derived(
+    store.android
+      ? Math.max(pt?.last_played_at ?? 0, game.install?.last_played_at ?? 0) || null
+      : (pt?.last_played_at ?? game.install?.last_played_at ?? null),
+  );
   let menuOpen = $state(false);
   let savePaths = $state<SavePathReport | null>(null);
   const pct = $derived(
@@ -33,6 +46,12 @@
   let historyErr = $state<string | null>(null);
   let confirmUninstall = $state(false);
   let removePrefix = $state(false);
+  /** Android: whether this device can read the game's saves at all. */
+  let reach = $state<SaveReach | null>(null);
+  /** Android, and installing elsewhere is what the app is mainly for. */
+  const remoteFirst = $derived(store.android && prefs.primary === "manage" && !game.install);
+  $effect(() => { if (menuOpen) return backLayer(() => (menuOpen = false), 2); });
+  $effect(() => { if (confirmUninstall) return backLayer(() => (confirmUninstall = false), 2); });
 
   $effect(() => {
     const id = info.id;
@@ -41,6 +60,8 @@
     confirmUninstall = false;
     menuOpen = false;
     savePaths = null;
+    reach = null;
+    if (store.android) api.saveReach(id).then((r) => { if (id === info.id) reach = r; }).catch(() => {});
     api.savePaths(id).then((r) => { if (id === info.id) savePaths = r; }).catch(() => {});
     history = [];
     historyErr = null;
@@ -49,7 +70,7 @@
 
   const playLabel = $derived.by(() => {
     if (!act && !game.install && !ready) return statusLabel(st);
-    if (!act) return game.install ? "Play" : "Install";
+    if (!act) return game.install ? "Play" : store.android ? "Install on this device" : "Install";
     if (act.kind === "installing") return act.progress?.phase === "finalizing" ? "Finalizing…" : act.verify ? "Verifying…" : "Installing…";
     if (act.kind === "syncing") return act.message || "Syncing…";
     return "Running";
@@ -91,8 +112,9 @@
   </div>
 
   <div class="body">
+    {#if remoteFirst}<RemoteInstall {game} primary />{/if}
     <div class="playrow">
-      <button class="btn primary big play" onclick={primary} disabled={busy}>
+      <button class="btn big play" class:primary={!remoteFirst} onclick={primary} disabled={busy}>
         {playLabel}
       </button>
       {#if game.install && game.update_available && !busy}
@@ -105,8 +127,10 @@
             {#if game.install}
               <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.install(info.id, true); }}>Verify files</button>
               <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.syncOnly(info.id); }}>Sync saves</button>
-              <button role="menuitem" onclick={() => { menuOpen = false; store.addToSteam([info.id]); }}>Add to Steam</button>
-              <button role="menuitem" onclick={() => { menuOpen = false; store.removeFromSteam([info.id]); }}>Remove from Steam</button>
+              {#if !store.android}
+                <button role="menuitem" onclick={() => { menuOpen = false; store.addToSteam([info.id]); }}>Add to Steam</button>
+                <button role="menuitem" onclick={() => { menuOpen = false; store.removeFromSteam([info.id]); }}>Remove from Steam</button>
+              {/if}
               <hr />
             {/if}
             <button role="menuitem" disabled={!ready} onclick={() => { menuOpen = false; store.launchFor = info.id; }}>Choose executable…</button>
@@ -119,7 +143,25 @@
           </div>
         {/if}
       </div>
+      {#if theme.graphite}
+        <dl class="g-stats">
+          {#if game.install}
+            <div><dt>Last played</dt><dd>{ago(lastPlayed)}</dd></div>
+            {#if !store.android || totalSecs}<div><dt>Play time</dt><dd>{duration(totalSecs)}</dd></div>{/if}
+            <div><dt>Cloud saves</dt><dd>{game.pending_upload ? "Upload pending" : game.install.last_synced_rev ? `Synced ${ago(game.install.last_synced_at)}` : "Not synced yet"}</dd></div>
+          {:else}
+            <div><dt>Download</dt><dd>{bytes(info.total_size)}</dd></div>
+            <div><dt>Status</dt><dd>{ready ? "Ready to install" : statusLabel(st)}</dd></div>
+          {/if}
+        </dl>
+      {/if}
     </div>
+
+    {#if store.android && !remoteFirst}<RemoteInstall {game} primary={false} />{/if}
+
+    {#if store.android && info.platforms.length && !info.platforms.includes("windows")}
+      <p class="muted nowin">No Windows build: this runs on Android only if its files include an Android app (.apk).</p>
+    {/if}
 
     {#if !ready}
       <div class="notice {st}" role="status">
@@ -156,7 +198,9 @@
       {#if confirmUninstall}
         <div class="confirm">
           <p>Remove <strong>{info.title}</strong> from this device? Cloud saves are not affected.</p>
-          <label class="check"><input type="checkbox" bind:checked={removePrefix} /> Also delete the Wine/Proton prefix</label>
+          {#if !store.android}
+            <label class="check"><input type="checkbox" bind:checked={removePrefix} /> Also delete the Wine/Proton prefix</label>
+          {/if}
           <div class="actions">
             <button class="btn danger" onclick={doUninstall}>Uninstall</button>
             <button class="btn ghost" onclick={() => (confirmUninstall = false)}>Keep</button>
@@ -165,6 +209,7 @@
       {/if}
     {/if}
 
+    <div class="col-main">
     {#if summary}<p class="desc">{summary}</p>{/if}
 
     {#if shots.length}
@@ -172,7 +217,9 @@
         {#each shots as src}<img {src} alt="Screenshot" loading="lazy" draggable="false" />{/each}
       </div>
     {/if}
+    </div>
 
+    <div class="col-side">
     <dl class="facts">
       {#if developer}<dt>Developer</dt><dd>{developer}</dd>{/if}
       {#if publisher}<dt>Publisher</dt><dd>{publisher}</dd>{/if}
@@ -183,13 +230,32 @@
       <dt>Download size</dt><dd>{bytes(info.total_size)} · {info.file_count} files</dd>
       {#if game.install}
         <dt>Installed at</dt><dd class="path" title={game.install.install_dir}>{game.install.install_dir}</dd>
-        <dt>Last played</dt><dd>{ago(game.install.last_played_at)}</dd>
-        <dt>Play time</dt><dd>{duration(game.install.playtime_secs)}</dd>
       {/if}
+      {#if totalSecs || lastPlayed}
+        {#if !store.android || totalSecs}
+          <dt>Play time</dt>
+          <dd>{duration(totalSecs)}{#if pt?.last_two_weeks_secs}<span class="muted">{` · ${duration(pt.last_two_weeks_secs)} past two weeks`}</span>{/if}</dd>
+        {/if}
+        <dt>Last played</dt><dd>{ago(lastPlayed)}</dd>
+      {/if}
+      {#each pt?.now_playing ?? [] as np (np.session_id)}
+        <dt>Playing now</dt><dd><span class="chip ok">on {np.device_name ?? "another device"}</span></dd>
+      {/each}
     </dl>
+
+    {#if store.android && game.install}
+      <p class="muted untracked">Play time and achievements are not recorded for games run on this device.</p>
+    {/if}
+
+    <Achievements {info} />
 
     <section>
       <h3>Cloud saves</h3>
+      {#if reach === "sandboxed"}
+        <p class="reach">Off for this game on this device: part of its saves lands inside the app that runs it, where Plume cannot read them.</p>
+      {:else if reach === "reachable"}
+        <p class="reach">On this device, new saves upload when you next press Play or Sync saves.</p>
+      {/if}
       <p class="savestatus" class:auto={info.save_paths?.source && info.save_paths.source !== "none"}>
         <span class="dot"></span>{saveStatus(info.save_paths?.source)}
       </p>
@@ -230,17 +296,19 @@
         </ul>
       {/if}
     </section>
+    </div>
   </div>
 </aside>
 
 <style>
+  .untracked { margin: 0; font-size: 12px; }
   .detail { border-left: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; min-height: 0; overflow: auto; }
-  .hero { position: relative; min-height: 210px; background: linear-gradient(160deg, #0c4a6e, #0b1320); display: flex; flex-direction: column; justify-content: flex-end; padding: 18px; flex: none; overflow: hidden; }
+  .hero { position: relative; min-height: 210px; background: linear-gradient(160deg, var(--art-deep), var(--bg)); display: flex; flex-direction: column; justify-content: flex-end; padding: 18px; flex: none; overflow: hidden; }
   .backdrop { position: absolute; inset: -16px; filter: blur(7px) brightness(.62) saturate(1.1); }
-  .shade { position: absolute; inset: 0; background: linear-gradient(to top, var(--bg) 2%, #0b132099 55%, #0b132044); }
+  .shade { position: absolute; inset: 0; background: linear-gradient(to top, var(--bg) 2%, rgb(var(--bg-rgb) / .6) 55%, rgb(var(--bg-rgb) / .26666667)); }
   .hero > :not(.shade):not(.backdrop) { position: relative; }
   .heroRow { display: flex; gap: 16px; align-items: flex-end; }
-  .thumb { width: 98px; aspect-ratio: 342 / 482; flex: none; border-radius: 8px; overflow: hidden; border: 1px solid #38bdf855; box-shadow: 0 8px 24px #000a; background: linear-gradient(160deg, #0c4a6e, #0b1320); display: grid; place-items: center; font-size: 34px; font-weight: 700; }
+  .thumb { width: 98px; aspect-ratio: 342 / 482; flex: none; border-radius: calc(8px * var(--rs)); overflow: hidden; border: 1px solid rgb(var(--accent-rgb) / .33333333); box-shadow: 0 8px 24px #000a; background: linear-gradient(160deg, var(--art-deep), var(--bg)); display: grid; grid-template: 100% / 100%; place-items: center; font-size: 34px; font-weight: 700; }
   .titles { min-width: 0; display: grid; gap: 10px; }
   .logo { width: 250px; height: 78px; display: flex; align-items: flex-end; }
   .logo :global(img) { filter: drop-shadow(0 2px 8px #000c); }
@@ -250,14 +318,14 @@
   .body { padding: 18px; display: grid; gap: 16px; align-content: start; }
   .playrow { display: flex; gap: 10px; align-items: center; }
   .menuwrap { position: relative; }
-  .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 200px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px; box-shadow: 0 16px 40px #000c; display: grid; }
-  .menu button { background: none; border: 0; text-align: left; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+  .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 200px; background: var(--panel); border: 1px solid var(--line); border-radius: calc(10px * var(--rs)); padding: 6px; box-shadow: 0 16px 40px #000c; display: grid; }
+  .menu button { background: none; border: 0; text-align: left; padding: 8px 10px; border-radius: calc(6px * var(--rs)); cursor: pointer; }
   .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--panel-2); }
   .menu button:disabled { opacity: .4; cursor: not-allowed; }
   .menu button.danger { color: var(--danger); }
   .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
   .shots { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin: 0 -2px; }
-  .shots img { height: 96px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); flex: none; }
+  .shots img { height: 96px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: calc(6px * var(--rs)); border: 1px solid var(--line); flex: none; }
   .savestatus { margin: 0 0 10px; display: flex; align-items: center; gap: 8px; color: var(--muted); }
   .savestatus .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
   .savestatus.auto { color: var(--text); }
@@ -266,31 +334,33 @@
   .paths summary { cursor: pointer; }
   .paths ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; word-break: break-all; }
   .play { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .notice { display: flex; gap: 12px; align-items: flex-start; border-radius: 10px; padding: 12px 14px; border: 1px solid #075985; background: #0a2236; }
-  .notice p { margin: 2px 0 0; font-size: 13px; color: #cfe3f5; }
+  .notice { display: flex; gap: 12px; align-items: flex-start; border-radius: calc(10px * var(--rs)); padding: 12px 14px; border: 1px solid var(--info-line); background: var(--info-bg); }
+  .notice p { margin: 2px 0 0; font-size: 13px; color: var(--text-soft); }
   .notice .files { font-size: 12px; word-break: break-all; }
-  .notice.failed { border-color: #7f1d1d; background: #2a1116; } .notice.failed strong, .notice.failed .ico { color: var(--danger); }
-  .notice.unsupported { border-color: #78350f; background: #2a1d09; } .notice.unsupported strong, .notice.unsupported .ico { color: var(--warn); }
+  .notice.failed { border-color: var(--danger-line); background: var(--danger-bg); } .notice.failed strong, .notice.failed .ico { color: var(--danger); }
+  .notice.unsupported { border-color: var(--warn-line); background: var(--warn-bg); } .notice.unsupported strong, .notice.unsupported .ico { color: var(--warn); }
   .notice.unpacking strong, .notice.pending strong { color: var(--accent); }
   .ico { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 2px solid currentColor; display: grid; place-items: center; font-size: 12px; margin-top: 1px; }
-  .spin { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 3px solid #38bdf833; border-top-color: var(--accent); animation: spin .9s linear infinite; }
+  .spin { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 3px solid rgb(var(--accent-rgb) / .2); border-top-color: var(--accent); animation: spin .9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .launchline { margin: -4px 0 0; font-size: 12.5px; display: flex; gap: 6px; align-items: baseline; min-width: 0; color: #bcd3ea; }
+  .launchline { margin: -4px 0 0; font-size: 12.5px; display: flex; gap: 6px; align-items: baseline; min-width: 0; color: var(--text-body); }
   .launchline span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .launchline b { font-weight: 600; color: var(--text); }
   .link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: 12.5px; margin-left: auto; }
   .link:hover { text-decoration: underline; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .progress { display: grid; gap: 6px; }
-  .track { height: 8px; background: var(--bg-deep); border-radius: 99px; overflow: hidden; border: 1px solid var(--line); }
+  .track { height: 8px; background: var(--bg-deep); border-radius: var(--r-pill); overflow: hidden; border: 1px solid var(--line); }
   .fill { height: 100%; background: linear-gradient(90deg, var(--accent-dim), var(--accent)); transition: width .2s; }
   .pinfo { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
   .pinfo span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .confirm { background: #2a1116; border: 1px solid #7f1d1d; border-radius: 10px; padding: 12px; display: grid; gap: 10px; }
+  .confirm { background: var(--danger-bg); border: 1px solid var(--danger-line); border-radius: calc(10px * var(--rs)); padding: 12px; display: grid; gap: 10px; }
   .confirm p { margin: 0; }
   .check { display: flex; align-items: center; gap: 8px; }
   .check input { width: auto; }
-  .desc { margin: 0; line-height: 1.55; color: #bcd3ea; }
+  .desc { margin: 0; line-height: 1.55; color: var(--text-body); }
+  .nowin, .reach { margin: 0 0 8px; font-size: 12.5px; }
+  .reach { color: var(--warn); }
   h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--accent); margin-bottom: 8px; }
   .facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
   .facts dt { color: var(--muted); }
@@ -298,7 +368,7 @@
   .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
   .mono { font-family: ui-monospace, monospace; color: var(--accent); }
   .history { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px; max-height: 260px; overflow: auto; }
-  .history li { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; background: var(--panel); font-size: 12px; }
-  .history li.head { border: 1px solid #075985; }
+  .history li { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: calc(8px * var(--rs)); background: var(--panel); font-size: 12px; }
+  .history li.head { border: 1px solid var(--info-line); }
   .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

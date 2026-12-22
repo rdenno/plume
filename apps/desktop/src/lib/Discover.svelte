@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover } from "./discover.svelte";
+  import { discover } from "./discover-state.svelte";
   import { ago } from "./format";
   import DiscoverHome from "./DiscoverHome.svelte";
   import DiscoverBrowse from "./DiscoverBrowse.svelte";
@@ -76,10 +76,10 @@
 
 <style>
   .disc { height: 100%; display: flex; flex-direction: column; min-height: 0; }
-  .bar { display: flex; gap: 10px; align-items: center; padding: 14px 28px; border-bottom: 1px solid var(--line); background: #0b1320cc; backdrop-filter: blur(6px); z-index: 5; }
+  .bar { display: flex; gap: 10px; align-items: center; padding: 14px 28px; border-bottom: 1px solid var(--line); background: rgb(var(--bg-rgb) / .8); backdrop-filter: blur(6px); z-index: 5; }
   .searchbox { position: relative; width: 340px; color: var(--muted); }
   .searchbox svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); pointer-events: none; }
-  .searchbox input { padding-left: 34px; border-radius: 99px; background: #060a12; }
+  .searchbox input { padding-left: 34px; border-radius: var(--r-pill); background: var(--bg-deep); }
   .grow { flex: 1; }
   .updated { font-size: 12px; }
   .back { padding: 6px 12px; }

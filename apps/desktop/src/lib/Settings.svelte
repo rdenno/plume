@@ -3,23 +3,30 @@
   import { store } from "./store.svelte";
   import type { Config, ServerInfo } from "./types";
   import logo from "./logo.svg";
+  import ThemePicker from "./ThemePicker.svelte";
+  import AndroidSettings from "./AndroidSettings.svelte";
+  import PrimaryChoice from "./PrimaryChoice.svelte";
+  import { prefs } from "./prefs.svelte";
 
   let draft = $state<Config | null>(null);
   let token = $state("");
   let proton = $state("");
   let ludusavi = $state("");
+  let primary = $state(prefs.primary);
   let testing = $state(false);
   let saving = $state(false);
   let result = $state<{ ok: boolean; text: string } | null>(null);
   const installedIds = $derived(store.games.filter((g) => g.install).map((g) => g.info.id));
 
   $effect(() => {
-    if (!store.needsSetup()) void store.loadSteam();
+    if (!store.needsSetup() && !store.android) void store.loadSteam();
   });
 
   $effect(() => {
     if (store.config && !draft) {
       draft = { ...store.config };
+      // Android's untouched default points at the phone itself; show the field as empty.
+      if (store.setupPending) draft.server_url = "";
       token = draft.token ?? "";
       proton = draft.default_proton ?? "";
       ludusavi = draft.ludusavi_manifest ?? "";
@@ -52,12 +59,13 @@
 
   async function save() {
     saving = true;
+    if (store.android && primary) prefs.setPrimary(primary);
     try {
       const info = await api.saveConfig(build());
       store.config = build();
       result = { ok: true, text: describe(info) };
       store.toast("success", "Settings saved");
-      store.view = "library";
+      store.view = store.home;
       await store.refresh();
     } catch (e) {
       store.config = build();
@@ -104,13 +112,22 @@
         </div>
       </fieldset>
 
+      {#if store.android}
+      <fieldset>
+        <legend>On this device</legend>
+        <PrimaryChoice bind:value={primary} />
+      </fieldset>
+      <AndroidSettings bind:draft={draft} />
+      {:else}
       <fieldset>
         <legend>Storage</legend>
         <label class="field"><span>Library directory (installed games)</span><input bind:value={draft.library_dir} required /></label>
         <label class="field"><span>Prefixes directory (Wine / Proton prefixes)</span><input bind:value={draft.prefixes_dir} required /></label>
         <label class="field"><span>Data directory (state, save backups)</span><input bind:value={draft.data_dir} required /></label>
       </fieldset>
+      {/if}
 
+      {#if !store.android}
       <fieldset>
         <legend>Compatibility &amp; saves</legend>
         <label class="field"><span>umu-run command</span><input bind:value={draft.umu_run} /></label>
@@ -129,9 +146,46 @@
           <input type="number" min="1" max="16" bind:value={draft.download_concurrency} />
         </label>
       </fieldset>
+      {/if}
+
+      <fieldset>
+        <legend>Remote management</legend>
+        <label class="check">
+          <input type="checkbox" bind:checked={draft.remote_manage} />
+          <span>
+            <strong>Allow other devices to manage installs on this one</strong>
+            {#if store.android}
+              <span class="muted small">Anyone with your server's access token can then install and uninstall games here. Requests run only while Plume is open: Android pauses apps in the background. Installing needs file access, a native Android game still has to be confirmed here, and a remote uninstall leaves an installed app in place.</span>
+            {:else}
+              <span class="muted small">Anyone with your server's access token can then install and uninstall games here while Plume is running. Uninstalling this way never deletes saves or prefixes.</span>
+            {/if}
+          </span>
+        </label>
+      </fieldset>
+
+      {#if !store.android}
+      <fieldset>
+        <legend>Achievements</legend>
+        <label class="check">
+          <input type="checkbox" checked={draft.galaxy_stand_in ?? true} onchange={(e) => (draft!.galaxy_stand_in = e.currentTarget.checked)} />
+          <span>
+            <strong>Capture achievements of GOG builds</strong>
+            <span class="muted small">Plume answers the GOG Galaxy SDK inside the game on this computer, without a GOG account. It needs the game's achievement definitions on the server and downloads GOG's Galaxy peer library from GOG's public servers the first time. Steam API emulator setups (<code>steam_settings/</code>) are always picked up.</span>
+          </span>
+        </label>
+      </fieldset>
+      {/if}
 
       <fieldset>
         <legend>Interface</legend>
+        <div class="themerow">
+          <div>
+            <strong>Theme</strong>
+            <p class="muted small">Applies immediately, on this device.</p>
+          </div>
+          <ThemePicker />
+        </div>
+        {#if !store.android}
         <div class="row">
           <div>
             <strong>Big Picture mode</strong>
@@ -139,7 +193,10 @@
           </div>
           <button type="button" class="btn" onclick={() => store.setBigPicture(true)}>Enter Big Picture</button>
         </div>
+        {/if}
       </fieldset>
+
+      {#if !store.android}
 
       <fieldset>
         <legend>Steam</legend>
@@ -165,9 +222,11 @@
         </div>
       </fieldset>
 
+      {/if}
+
       <div class="actions">
         <button class="btn primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Save & connect"}</button>
-        {#if !store.needsSetup()}<button type="button" class="btn ghost" onclick={() => (store.view = "library")}>Back</button>{/if}
+        {#if !store.needsSetup()}<button type="button" class="btn ghost" onclick={() => (store.view = store.home)}>Back</button>{/if}
       </div>
     </form>
   {/if}
@@ -179,7 +238,7 @@
   h1 { font-size: 26px; }
   header p { margin: 4px 0 0; }
   form { max-width: 720px; margin: 0 auto; display: grid; gap: 18px; padding-bottom: 40px; }
-  fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px 18px; display: grid; gap: 14px; background: #0b1424aa; margin: 0; }
+  fieldset { border: 1px solid var(--line); border-radius: calc(12px * var(--rs)); padding: 16px 18px 18px; display: grid; gap: 14px; background: rgb(var(--well-rgb) / .66666667); margin: 0; }
   legend { padding: 0 8px; color: var(--accent); font-weight: 600; }
   code { font-size: 11px; }
   .testrow { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
@@ -190,9 +249,14 @@
   .row { display: flex; gap: 18px; align-items: center; justify-content: space-between; }
   .row p { margin: 4px 0 0; }
   .btns { display: flex; gap: 8px; flex: none; }
+  .themerow { display: grid; gap: 10px; }
+  .themerow p { margin: 4px 0 0; }
   .small { font-size: 12px; }
+  .check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+  .check input { width: auto; margin: 2px 0 0; accent-color: var(--accent); }
+  .check span { display: grid; gap: 4px; }
   .steamrow { display: flex; gap: 10px; align-items: center; margin: 0; flex-wrap: wrap; }
   .path { font-family: ui-monospace, monospace; }
-  .warnbox { margin: 0; background: #2a1d09; border: 1px solid #78350f; color: var(--warn); border-radius: 8px; padding: 8px 12px; font-size: 13px; }
+  .warnbox { margin: 0; background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn); border-radius: calc(8px * var(--rs)); padding: 8px 12px; font-size: 13px; }
   .adv summary { cursor: pointer; color: var(--muted); margin-bottom: 10px; }
 </style>

@@ -1,12 +1,30 @@
-//! Plume desktop launcher: Tauri shell around the `plume-client` library.
+//! Plume launcher (desktop and Android): Tauri shell around the `plume-client` library.
 
+mod android;
 mod commands;
+mod remote;
 mod state;
 mod sync_ui;
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .manage(state::AppState::load())
+    let builder = tauri::Builder::default().plugin(android::plugin());
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.manage(state::AppState::load());
+    builder
+        .setup(|app| {
+            // Android has no usable XDG directories; the config needs the app's own paths.
+            #[cfg(target_os = "android")]
+            {
+                use tauri::Manager;
+                app.manage(state::AppState::load_android(app.handle()));
+            }
+            // The short-lived `--play` screen must not install or remove anything.
+            if commands::get_launch_args().play.is_none() {
+                remote::spawn(app.handle().clone());
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             commands::save_config,
@@ -21,6 +39,9 @@ pub fn run() {
             commands::sync_saves,
             commands::save_history,
             commands::art,
+            commands::playtime,
+            commands::achievements,
+            commands::achievement_icon,
             commands::metadata_search,
             commands::metadata_match,
             commands::metadata_refresh,
@@ -43,7 +64,16 @@ pub fn run() {
             commands::unpin_launch,
             commands::open_url,
             commands::scan_library,
+            commands::devices,
+            commands::send_device_command,
+            commands::cancel_device_command,
+            commands::forget_device,
             commands::resolve_sync_prompt,
+            commands::platform_info,
+            commands::android_status,
+            commands::save_reach,
+            commands::android_request_storage,
+            commands::android_request_install_permission,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Plume");

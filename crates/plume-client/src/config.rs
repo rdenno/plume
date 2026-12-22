@@ -34,6 +34,21 @@ pub struct Config {
     pub ludusavi_manifest: Option<PathBuf>,
     /// Parallel file downloads during install.
     pub download_concurrency: usize,
+    /// Opt in to remote management: other devices signed in to the same server may queue
+    /// installs and uninstalls that this device executes. Off by default.
+    pub remote_manage: bool,
+    /// Answer the GOG Galaxy SDK of GOG builds locally (on `127.0.0.1:9977`) to capture
+    /// achievements. Needs achievement definitions on the server and downloads GOG's
+    /// "GalaxyPeer" library from GOG's public CDN (no account).
+    pub galaxy_stand_in: bool,
+    /// Where the GalaxyPeer component manifest is downloaded from.
+    pub galaxy_peer_url: String,
+    /// Android: id of the preferred app for Windows games (see
+    /// [`crate::android::COMPAT_APPS`]). `None` picks one automatically.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub android_compat_app: Option<String>,
+    /// Android: Winlator container that games are started in.
+    pub winlator_container: u32,
     /// Overrides the user's home directory when expanding save path templates.
     /// Intended for tests and sandboxes.
     #[doc(hidden)]
@@ -56,6 +71,11 @@ impl Default for Config {
             default_proton: None,
             ludusavi_manifest: None,
             download_concurrency: 4,
+            remote_manage: false,
+            galaxy_stand_in: true,
+            galaxy_peer_url: crate::galaxy::peer::COMPONENT_BASE.into(),
+            android_compat_app: None,
+            winlator_container: 1,
             home_override: None,
         }
     }
@@ -103,6 +123,12 @@ impl Config {
     /// Load from `path`. A missing file (or a file without `device_id`) is completed with
     /// defaults and written back so the generated device id stays stable.
     pub fn load_from(path: &Path) -> Result<Config> {
+        Self::load_or_create(path, Config::default)
+    }
+
+    /// Like [`Config::load_from`], writing `default()` instead of [`Config::default`] when the
+    /// file is absent (Android supplies its own directories).
+    pub fn load_or_create(path: &Path, default: impl FnOnce() -> Config) -> Result<Config> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
                 let table: toml::Table = toml::from_str(&text)
@@ -118,7 +144,7 @@ impl Config {
                 Ok(cfg)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let cfg = Config::default();
+                let cfg = default();
                 cfg.save_to(path)?;
                 Ok(cfg)
             }
@@ -180,11 +206,26 @@ impl Config {
                 }
                 self.download_concurrency = n;
             }
+            "remote_manage" => {
+                self.remote_manage = match value.trim().to_ascii_lowercase().as_str() {
+                    "true" | "on" | "yes" | "1" => true,
+                    "false" | "off" | "no" | "0" => false,
+                    _ => return Err(Error::Config(format!("'{value}' is not true or false"))),
+                };
+            }
+            "galaxy_stand_in" => {
+                self.galaxy_stand_in = match value.trim().to_ascii_lowercase().as_str() {
+                    "true" | "1" | "yes" | "on" => true,
+                    "false" | "0" | "no" | "off" => false,
+                    _ => return Err(Error::Config(format!("'{value}' is not true or false"))),
+                }
+            }
             _ => {
                 return Err(Error::Config(format!(
                     "unknown config key '{key}' (valid: server_url, token, device_name, \
                      library_dir, prefixes_dir, data_dir, umu_run, default_proton, \
-                     ludusavi_manifest, download_concurrency)"
+                     ludusavi_manifest, download_concurrency, remote_manage, \
+                     galaxy_stand_in)"
                 )))
             }
         }
@@ -229,9 +270,16 @@ mod tests {
         let mut c = Config::default();
         c.set_key("download_concurrency", "8").unwrap();
         assert_eq!(c.download_concurrency, 8);
+        c.set_key("galaxy_stand_in", "off").unwrap();
+        assert!(!c.galaxy_stand_in);
+        assert!(c.set_key("galaxy_stand_in", "maybe").is_err());
         assert!(c.set_key("download_concurrency", "0").is_err());
         assert!(c.set_key("bogus", "x").is_err());
         c.set_key("token", "none").unwrap();
         assert!(c.token.is_none());
+        assert!(!c.remote_manage, "remote management is opt-in");
+        c.set_key("remote_manage", "on").unwrap();
+        assert!(c.remote_manage);
+        assert!(c.set_key("remote_manage", "maybe").is_err());
     }
 }

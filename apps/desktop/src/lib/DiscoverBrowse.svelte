@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover, SORTS, sortLabel } from "./discover.svelte";
+  import { discover, SORTS, sortLabel } from "./discover-state.svelte";
   import StoreCard from "./StoreCard.svelte";
 
   let { scroller }: { scroller?: HTMLElement } = $props();
@@ -100,14 +100,14 @@
   .tog { display: flex; gap: 8px; align-items: center; cursor: pointer; }
   .tog input { width: auto; accent-color: var(--accent); }
   .list { display: grid; gap: 1px; }
-  .list button { background: none; border: 0; text-align: left; padding: 6px 10px; border-radius: 6px; color: var(--muted); cursor: pointer; font-size: 13px; }
+  .list button { background: none; border: 0; text-align: left; padding: 6px 10px; border-radius: calc(6px * var(--rs)); color: var(--muted); cursor: pointer; font-size: 13px; }
   .list button:hover { background: var(--panel); color: var(--text); }
   .list button.on { background: var(--panel-2); color: var(--accent); box-shadow: inset 2px 0 0 var(--accent); }
   .results { padding: 20px 28px; min-width: 0; }
   header { display: flex; align-items: baseline; gap: 14px; margin-bottom: 16px; }
   h1 { font-size: 22px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 20px 16px; justify-items: start; }
-  .sk { width: 170px; height: 262px; border-radius: 12px; background: linear-gradient(100deg, #0f1d33 30%, #17294a 50%, #0f1d33 70%); background-size: 200% 100%; animation: shim 1.4s infinite linear; }
+  .sk { width: 170px; height: 262px; border-radius: calc(12px * var(--rs)); background: linear-gradient(100deg, var(--art-base) 30%, var(--art-hi) 50%, var(--art-base) 70%); background-size: 200% 100%; animation: shim 1.4s infinite linear; }
   @keyframes shim { from { background-position: 150% 0; } to { background-position: -50% 0; } }
   .sentinel { height: 1px; }
   .more { display: flex; gap: 12px; justify-content: center; align-items: center; padding: 28px; }

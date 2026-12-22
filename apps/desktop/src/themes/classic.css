@@ -1,0 +1,74 @@
+/*
+ * Design tokens, with the Classic theme's values as the defaults. Another theme overrides these
+ * under `:root[data-theme="<id>"]` (see graphite/tokens.css); components only use the tokens.
+ */
+:root {
+  --bg: #0b1320;
+  --bg-deep: #060a12;
+  --panel: #101b2e;
+  --panel-2: #162540;
+  --panel-hover: #1c3057;
+  --panel-current: #0d2640;
+  --line: #1e3354;
+  --accent: #38bdf8;
+  --accent-dim: #0284c7;
+  --accent-strong: #0369a1;
+  --accent-hover: #0ea5e9;
+  --accent-lit: #7dd3fc;
+  --on-accent: #04263a;
+  --text: #e0f2fe;
+  --text-bright: #d3e6f7;
+  --text-soft: #cfe3f5;
+  --text-body: #bcd3ea;
+  --text-mid: #b6cde6;
+  --text-dim: #9fb8d4;
+  --text-lit: #bfe3f9;
+  --muted: #7f98b8;
+  --danger: #f87171;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+
+  /* status surfaces */
+  --ok-bg: #0f2a1c;
+  --ok-line: #14532d;
+  --ok-ink: #052e16;
+  --ok-text: #bbf7d0;
+  --info-bg: #0a2236;
+  --info-line: #075985;
+  --warn-bg: #2a1d09;
+  --warn-line: #78350f;
+  --warn-ink: #3a2400;
+  --danger-bg: #2a1116;
+  --danger-line: #7f1d1d;
+  --danger-hover: #3b1219;
+  --danger-text: #fecaca;
+  --heart: #fb7185;
+  --heart-ink: #4c0519;
+
+  /* art placeholders and page washes */
+  --art-base: #0f1d33;
+  --art-hi: #17294a;
+  --art-deep: #0c4a6e;
+  --wish-top: #0e2a4a;
+  --main-glow: #11233f;
+  --ph-sat: 70%;
+
+  /* channel triplets, for `rgb(var(--x) / alpha)` */
+  --accent-rgb: 56 189 248;
+  --bg-rgb: 11 19 32;
+  --deep-rgb: 6 10 18;
+  --line-rgb: 30 51 84;
+  --shine-rgb: 30 51 85;
+  --well-rgb: 11 20 36;
+  --info-rgb: 10 34 54;
+  --scrim-rgb: 2 6 23;
+  --lightbox-rgb: 2 6 27;
+  --heart-rgb: 251 113 133;
+
+  /* shape: every corner radius is `calc(<px> * var(--rs))`, pills use --r-pill */
+  --rs: 1;
+  --r-pill: 99px;
+
+  color-scheme: dark;
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+}

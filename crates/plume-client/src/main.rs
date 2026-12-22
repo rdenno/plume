@@ -10,11 +10,13 @@ use clap::{Parser, Subcommand};
 use dialoguer::{Confirm, Select};
 use indicatif::{ProgressBar, ProgressStyle};
 use plume_client::fmt::{format_timestamp, human_bytes, human_duration, item_marks, relative_time};
+use plume_client::plume_core::achievements::{AchievementSdk, AchievementSummary, SchemaOrigin};
 use plume_client::{
-    default_launcher, BrowseQuery, Config, ConflictChoice, ConflictInfo, DiscoverItem, Error,
-    FixedUi, GameInfo, GameView, InstallPhase, InstallProgress, LaunchPin, LaunchSource,
-    MetadataMatchRequest, MetadataSource, NewWishlistItem, Platform, PlayOptions, Plume,
-    ProgressSink, SavePathSource, SaveSide, SteamLauncher, SyncOutcome, SyncUi, UnpackStatus,
+    default_launcher, BrowseQuery, CommandAction, CommandStatus, Config, ConflictChoice,
+    ConflictInfo, Device, DeviceCommand, DiscoverItem, Error, FixedUi, GameInfo, GameView,
+    InstallPhase, InstallProgress, LaunchPin, LaunchSource, MetadataMatchRequest, MetadataSource,
+    NewWishlistItem, Platform, PlayOptions, Plume, ProgressSink, SavePathSource, SaveSide,
+    SteamLauncher, SyncOutcome, SyncUi, UnpackStatus,
 };
 
 #[derive(Parser)]
@@ -77,6 +79,15 @@ enum Cmd {
     Sync { id: String },
     /// Show the cloud save history of a game.
     Saves { id: String },
+    /// Play time across devices: one game in detail, or every game you played.
+    Playtime { id: Option<String> },
+    /// Achievements of a game: definitions, unlocks and where they come from.
+    Achievements {
+        id: String,
+        /// Also list hidden achievements that are still locked.
+        #[arg(long)]
+        all: bool,
+    },
     /// Show where a game's saves are (source, templates, resolved folders on this device).
     #[command(name = "saves-paths", alias = "paths")]
     SavesPaths { id: String },
@@ -99,6 +110,21 @@ enum Cmd {
     },
     /// Ask the server to rescan its library.
     Scan,
+    /// List your devices and install or uninstall games on them.
+    Devices {
+        #[command(subcommand)]
+        action: Option<DevicesCmd>,
+    },
+    /// Stay running: report this device to the server and, with `remote_manage` on, execute
+    /// the installs and uninstalls queued for it.
+    Agent {
+        /// Seconds between checks.
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(5..=80))]
+        interval: u64,
+        /// Check once and exit.
+        #[arg(long)]
+        once: bool,
+    },
     /// Browse the store: games you don't own, new releases, top rated; add to the wishlist.
     Discover {
         /// Show only this section of the front page (e.g. `trending`, `top_rated`).
@@ -123,6 +149,20 @@ enum Cmd {
         #[arg(last = true)]
         args: Vec<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum DevicesCmd {
+    /// Show devices, their installed games and commands.
+    List,
+    /// Queue an install on a device (by id or name).
+    Install { device: String, game: String },
+    /// Queue an uninstall on a device. Saves and prefixes are never deleted.
+    Uninstall { device: String, game: String },
+    /// Cancel a command the device has not started.
+    Cancel { device: String, command: i64 },
+    /// Remove a device from the server.
+    Forget { device: String },
 }
 
 #[derive(Subcommand)]
@@ -250,6 +290,9 @@ async fn run(cli: Cli) -> Result<(), Error> {
         Cmd::Config { action } => return config_cmd(&path, action),
         _ => {}
     }
+    if let Cmd::Agent { interval, once } = cli.command {
+        return agent(&path, interval, once).await;
+    }
     let plume = Plume::open(&path)?;
     let ui: Arc<dyn SyncUi> = if cli.yes {
         Arc::new(FixedUi::non_interactive())
@@ -257,9 +300,12 @@ async fn run(cli: Cli) -> Result<(), Error> {
         Arc::new(CliUi)
     };
     match cli.command {
-        Cmd::Login { .. } | Cmd::Config { .. } => unreachable!(),
+        Cmd::Login { .. } | Cmd::Config { .. } | Cmd::Agent { .. } => unreachable!(),
+        Cmd::Devices { action } => devices(&plume, action.unwrap_or(DevicesCmd::List)).await,
         Cmd::Games => games(&plume).await,
         Cmd::Info { id } => info(&plume, &id).await,
+        Cmd::Playtime { id } => playtime_cmd(&plume, id.as_deref()).await,
+        Cmd::Achievements { id, all } => achievements_cmd(&plume, &id, all).await,
         Cmd::Install { id } => {
             let bar = Arc::new(CliProgress::new("Installing"));
             let r = plume.install(&id, bar.clone()).await;
@@ -322,6 +368,12 @@ async fn run(cli: Cli) -> Result<(), Error> {
             );
             if let Some(post) = &report.post_sync {
                 println!("Save upload: {}", describe_outcome(post));
+            }
+            if !report.achievements_unlocked.is_empty() {
+                println!(
+                    "Achievements unlocked: {}",
+                    report.achievements_unlocked.join(", ")
+                );
             }
             Ok(())
         }
@@ -532,6 +584,26 @@ async fn info(plume: &Plume, id: &str) -> Result<(), Error> {
         ),
         None => println!("  cloud save: none"),
     }
+    let pt = &i.playtime;
+    if pt.sessions > 0 || !pt.now_playing.is_empty() {
+        println!(
+            "  playtime:   {} total, {} in the last two weeks{}",
+            human_duration(pt.total_secs),
+            human_duration(pt.last_two_weeks_secs),
+            pt.last_played_at
+                .map(|t| format!(", last played {}", relative_time(now(), t)))
+                .unwrap_or_default()
+        );
+        for np in &pt.now_playing {
+            println!(
+                "  playing:    now on {}",
+                np.device_name.as_deref().unwrap_or(&np.device_id)
+            );
+        }
+    } else {
+        println!("  playtime:   never played");
+    }
+    println!("  achievements: {}", describe_achievements(&i.achievements));
     match &g.install {
         Some(r) => {
             println!(
@@ -539,9 +611,179 @@ async fn info(plume: &Plume, id: &str) -> Result<(), Error> {
                 r.install_dir.display(),
                 game_state(&g)
             );
-            println!("  playtime:   {}", human_duration(r.playtime_secs));
         }
         None => println!("  installed:  no"),
+    }
+    Ok(())
+}
+
+fn sdk_name(sdk: AchievementSdk) -> &'static str {
+    match sdk {
+        AchievementSdk::None => "none",
+        AchievementSdk::Goldberg => "Steam API emulator (steam_settings)",
+        AchievementSdk::Galaxy => "GOG Galaxy SDK",
+        AchievementSdk::Steam => "Steamworks (not capturable without a Steam API emulator)",
+        AchievementSdk::Epic => "Epic Online Services (not capturable)",
+    }
+}
+
+fn describe_achievements(a: &AchievementSummary) -> String {
+    match (a.sdk, a.total) {
+        (AchievementSdk::None, 0) => "none".into(),
+        (sdk, 0) if sdk.capturable() => format!(
+            "{} - no definitions yet (see docs/ACHIEVEMENTS.md)",
+            sdk_name(sdk)
+        ),
+        (sdk, 0) => sdk_name(sdk).to_string(),
+        (sdk, total) => format!(
+            "{}/{} unlocked ({}{})",
+            a.unlocked,
+            total,
+            sdk_name(sdk),
+            a.schema_origin
+                .filter(|o| *o == SchemaOrigin::Steam)
+                .map(|_| ", names guessed from Steam")
+                .unwrap_or_default()
+        ),
+    }
+}
+
+async fn playtime_cmd(plume: &Plume, id: Option<&str>) -> Result<(), Error> {
+    let Some(id) = id else {
+        let mut games: Vec<GameView> = plume
+            .list_games()
+            .await?
+            .into_iter()
+            .filter(|g| g.info.playtime.sessions > 0)
+            .collect();
+        games.sort_by_key(|g| std::cmp::Reverse(g.info.playtime.total_secs));
+        if games.is_empty() {
+            println!("No play time recorded yet.");
+        }
+        for g in games {
+            let pt = &g.info.playtime;
+            println!(
+                "{:<40} {:>10} total  {:>10} two weeks  {}",
+                g.info.title,
+                human_duration(pt.total_secs),
+                human_duration(pt.last_two_weeks_secs),
+                pt.last_played_at
+                    .map(|t| relative_time(now(), t))
+                    .unwrap_or_default()
+            );
+        }
+        return Ok(());
+    };
+    let p = plume.playtime(id).await?;
+    let s = &p.summary;
+    println!(
+        "{}: {} total, {} in the last two weeks, {} session(s)",
+        id,
+        human_duration(s.total_secs),
+        human_duration(s.last_two_weeks_secs),
+        s.sessions
+    );
+    for np in &s.now_playing {
+        println!(
+            "Playing now on {} ({} so far)",
+            np.device_name.as_deref().unwrap_or(&np.device_id),
+            human_duration(np.secs)
+        );
+    }
+    if !p.by_device.is_empty() {
+        println!("By device:");
+        for d in &p.by_device {
+            println!(
+                "  {:<30} {:>10}  {}",
+                d.device_name.as_deref().unwrap_or(&d.device_id),
+                human_duration(d.total_secs),
+                d.last_played_at
+                    .map(|t| format!("last {}", relative_time(now(), t)))
+                    .unwrap_or_default()
+            );
+        }
+    }
+    if !p.by_platform.is_empty() {
+        let parts: Vec<String> = p
+            .by_platform
+            .iter()
+            .map(|(k, v)| format!("{k} {}", human_duration(*v)))
+            .collect();
+        println!("By platform: {}", parts.join(", "));
+    }
+    if !p.recent.is_empty() {
+        println!("Recent sessions:");
+        for r in p.recent.iter().take(10) {
+            println!(
+                "  {}  {:>10}  {}",
+                format_timestamp(r.started_at),
+                human_duration(r.secs),
+                r.device_name.as_deref().unwrap_or(&r.device_id)
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn achievements_cmd(plume: &Plume, id: &str, all: bool) -> Result<(), Error> {
+    let g = plume.achievements(id).await?;
+    let Some(schema) = g.schema.as_ref().filter(|s| !s.achievements.is_empty()) else {
+        println!("{id}: {}", sdk_name(g.sdk));
+        if g.sdk.capturable() {
+            println!(
+                "No achievement definitions yet. For GOG builds, put them in \
+                 .plume/achievements.json in the game's library folder (docs/ACHIEVEMENTS.md)."
+            );
+        }
+        if !g.state.unlocks.is_empty() {
+            println!("{} unlock(s) recorded.", g.state.unlocks.len());
+        }
+        return Ok(());
+    };
+    let unlocked = schema
+        .achievements
+        .iter()
+        .filter(|a| g.state.is_unlocked(&a.key))
+        .count();
+    println!(
+        "{id}: {unlocked}/{} unlocked - {} (definitions: {})",
+        schema.achievements.len(),
+        sdk_name(g.sdk),
+        schema.origin.as_str()
+    );
+    let mut hidden = 0;
+    for a in &schema.achievements {
+        let u = g.state.unlock(&a.key);
+        if a.hidden && u.is_none() && !all {
+            hidden += 1;
+            continue;
+        }
+        let mark = if u.is_some() { "[x]" } else { "[ ]" };
+        let when = u
+            .map(|u| {
+                if u.unlocked_at > 0 {
+                    format!("  {}", format_timestamp(u.unlocked_at))
+                } else {
+                    "  (time unknown)".into()
+                }
+            })
+            .unwrap_or_default();
+        let rarity = a
+            .global_percent
+            .map(|p| format!("  {p:.1}% of Steam players"))
+            .unwrap_or_default();
+        println!("{mark} {}{when}{rarity}", a.name);
+        if !a.description.is_empty() {
+            println!("      {}", a.description);
+        }
+    }
+    if hidden > 0 {
+        println!("... and {hidden} hidden achievement(s) (--all to show)");
+    }
+    for s in &schema.stats {
+        if let Some(v) = g.state.stat(&s.key) {
+            println!("stat {} = {v}", s.key);
+        }
     }
     Ok(())
 }
@@ -774,6 +1016,161 @@ async fn steam(plume: &Plume, cmd: SteamCmd) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// Find a device by exact id, else by name (case-insensitive, must be unambiguous).
+async fn find_device(plume: &Plume, wanted: &str) -> Result<Device, Error> {
+    let devices = plume.devices().await?;
+    if let Some(d) = devices.iter().find(|d| d.id == wanted) {
+        return Ok(d.clone());
+    }
+    let mut named = devices
+        .iter()
+        .filter(|d| d.name.eq_ignore_ascii_case(wanted));
+    match (named.next(), named.next()) {
+        (Some(d), None) => Ok(d.clone()),
+        (Some(_), Some(_)) => Err(Error::Other(format!(
+            "several devices are named '{wanted}'; use the id from `plume devices`"
+        ))),
+        (None, _) => Err(Error::NotFound(format!("device '{wanted}'"))),
+    }
+}
+
+fn describe_command(c: &DeviceCommand) -> String {
+    let mut s = format!(
+        "#{} {} {}: {}",
+        c.id,
+        c.action.as_str(),
+        c.game_id,
+        c.status.as_str()
+    );
+    if c.status == CommandStatus::Running {
+        if let Some(p) = c.progress {
+            s.push_str(&format!(" {:.0}%", p * 100.0));
+        }
+    }
+    if let Some(m) = c.message.as_deref().filter(|m| !m.is_empty()) {
+        s.push_str(&format!(" ({m})"));
+    }
+    s
+}
+
+async fn devices(plume: &Plume, cmd: DevicesCmd) -> Result<(), Error> {
+    match cmd {
+        DevicesCmd::List => {
+            let devices = plume.devices().await?;
+            if devices.is_empty() {
+                println!("No devices yet. Run `plume agent` or the desktop app on a device.");
+                return Ok(());
+            }
+            let this = plume.config().device_id;
+            for d in devices {
+                println!(
+                    "{}{}  [{}]",
+                    d.name,
+                    if d.id == this { " (this device)" } else { "" },
+                    d.id
+                );
+                println!(
+                    "  {}, {}, remote management {}{}",
+                    d.platform.as_str(),
+                    if d.online {
+                        "online".to_string()
+                    } else {
+                        format!("last seen {}", relative_time(now(), d.last_seen_at))
+                    },
+                    if d.accepts_commands { "on" } else { "off" },
+                    d.free_bytes
+                        .map_or(String::new(), |b| format!(", {} free", human_bytes(b))),
+                );
+                if d.installed.is_empty() {
+                    println!("  installed: nothing");
+                } else {
+                    println!("  installed:");
+                    for g in &d.installed {
+                        println!("    {}  {}", g.game_id, human_bytes(g.size_bytes));
+                    }
+                }
+                if !d.commands.is_empty() {
+                    println!("  commands:");
+                    for c in &d.commands {
+                        println!("    {}", describe_command(c));
+                    }
+                }
+            }
+        }
+        DevicesCmd::Install { device, game } => {
+            queue(plume, &device, CommandAction::Install, &game).await?;
+        }
+        DevicesCmd::Uninstall { device, game } => {
+            queue(plume, &device, CommandAction::Uninstall, &game).await?;
+        }
+        DevicesCmd::Cancel { device, command } => {
+            let d = find_device(plume, &device).await?;
+            plume.cancel_device_command(&d.id, command).await?;
+            println!("Cancelled command #{command}.");
+        }
+        DevicesCmd::Forget { device } => {
+            let d = find_device(plume, &device).await?;
+            plume.forget_device(&d.id).await?;
+            println!("Forgot {}.", d.name);
+        }
+    }
+    Ok(())
+}
+
+async fn queue(
+    plume: &Plume,
+    device: &str,
+    action: CommandAction,
+    game: &str,
+) -> Result<(), Error> {
+    let d = find_device(plume, device).await?;
+    let c = plume.send_device_command(&d.id, action, game).await?;
+    println!("{}: {}", d.name, describe_command(&c));
+    if !d.online {
+        println!(
+            "{} is offline; it will run when the device is back.",
+            d.name
+        );
+    }
+    Ok(())
+}
+
+/// Prints one line per command; download progress is reported to the server.
+struct AgentProgress;
+
+impl ProgressSink for AgentProgress {
+    fn on_progress(&self, _p: &InstallProgress) {}
+    fn on_command(&self, c: &DeviceCommand) {
+        println!("{}", describe_command(c));
+    }
+}
+
+async fn agent(path: &Path, interval: u64, once: bool) -> Result<(), Error> {
+    let cfg = Config::load_from(path)?;
+    eprintln!("Reporting '{}' to {}.", cfg.device_name, cfg.server_url);
+    if !cfg.remote_manage {
+        eprintln!(
+            "Remote management is off, so nothing will be installed or removed. \
+             Turn it on with `plume config set remote_manage true`."
+        );
+    }
+    loop {
+        // Reopened every pass, so config changes apply without a restart.
+        let result = match Plume::open(path) {
+            Ok(plume) => plume.device_sync(Arc::new(AgentProgress)).await,
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(_) if once => return Ok(()),
+            Ok(_) => {}
+            Err(e) if once => return Err(e),
+            Err(e @ (Error::Unauthorized | Error::Config(_))) => return Err(e),
+            Err(e) => eprintln!("warning: {e}"),
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(interval)).await;
+    }
 }
 
 async fn saves(plume: &Plume, id: &str) -> Result<(), Error> {
@@ -1301,5 +1698,16 @@ impl SyncUi for CliUi {
 
     fn on_status(&self, _game_id: &str, message: &str) {
         eprintln!("{message}");
+    }
+
+    fn on_achievement(&self, n: &plume_client::AchievementNotice) {
+        if n.total > 0 {
+            eprintln!(
+                "Achievement unlocked: {} ({}/{})",
+                n.name, n.unlocked, n.total
+            );
+        } else {
+            eprintln!("Achievement unlocked: {}", n.name);
+        }
     }
 }

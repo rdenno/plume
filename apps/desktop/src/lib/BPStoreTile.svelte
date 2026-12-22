@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { discover } from "./discover.svelte";
+  import { discover } from "./discover-state.svelte";
   import type { DiscoverItem } from "./types";
   import Poster from "./Poster.svelte";
 
@@ -21,12 +21,12 @@
 <style>
   .tile { background: none; border: 0; padding: 0; color: inherit; width: 188px; flex: none; text-align: left; cursor: pointer; display: grid; gap: 8px; transition: transform .16s cubic-bezier(.2, .8, .3, 1); transform-origin: 50% 40%; }
   .tile:focus { outline: none; transform: scale(1.12); z-index: 2; position: relative; }
-  .cover { position: relative; aspect-ratio: 342 / 482; border-radius: 14px; overflow: hidden; border: 2px solid #1e335499; box-shadow: 0 6px 18px #0009; transition: border-color .16s, box-shadow .16s; background: #0f1d33; }
-  .tile:focus .cover { border-color: var(--accent); box-shadow: 0 0 0 4px #38bdf866, 0 0 34px #38bdf877, 0 16px 36px #000c; }
+  .cover { position: relative; aspect-ratio: 342 / 482; border-radius: calc(14px * var(--rs)); overflow: hidden; border: 2px solid rgb(var(--line-rgb) / .6); box-shadow: 0 6px 18px #0009; transition: border-color .16s, box-shadow .16s; background: var(--art-base); }
+  .tile:focus .cover { border-color: var(--accent); box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / .4), 0 0 34px rgb(var(--accent-rgb) / .46666667), 0 16px 36px #000c; }
   .badges { position: absolute; top: 8px; left: 8px; display: flex; gap: 4px; }
-  .b { font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 99px; }
-  .own { background: var(--accent); color: #04263a; }
-  .wish { background: #fb7185; color: #4c0519; }
+  .b { font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: var(--r-pill); }
+  .own { background: var(--accent); color: var(--on-accent); }
+  .wish { background: var(--heart); color: var(--heart-ink); }
   .title { font-size: 15px; font-weight: 600; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; transition: color .16s; }
   .tile:focus .title { color: var(--text); }
 </style>

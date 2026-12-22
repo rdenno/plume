@@ -32,8 +32,11 @@ secret = "hmac-secret"                            # optional, X-Plume-Signature:
 ```
 
 ### Library layout
-`<library_dir>/<slug>/` — slug must satisfy `plume_core::meta::is_valid_slug` (other dirs are
-skipped with a warning). Optional `<slug>/plume.toml` (`plume_core::meta::GameMeta`) and
+`<library_dir>/<dir>/` — the game's slug is the directory name when it satisfies
+`plume_core::meta::is_valid_slug`; any other name is slugified like a loose archive name (§5.3,
+e.g. `Kaizen - A Factory Story` → `kaizen-a-factory-story`) and, absent a `plume.toml` title,
+gives the default title. A directory with no usable slug, or whose slug another directory already
+has (an exact-slug name wins, then the first by name), is skipped with a warning. Optional `<slug>/plume.toml` (`plume_core::meta::GameMeta`) and
 `<slug>/.plume/cover.{png,jpg,jpeg,webp}`. Both are excluded from manifests. Scans are
 incremental (rehash only files whose size/mtime changed).
 
@@ -41,7 +44,7 @@ incremental (rehash only files whose size/mtime changed).
 Auth: `Authorization: Bearer <token>` (or `?token=`) on every route except `GET /api/v1/info`
 and the dashboard `GET /`. Errors are JSON `plume_core::api::ApiError` with `code` one of
 `unauthorized`, `not_found`, `no_saves`, `bad_request`, `revision_mismatch`, `conflict`,
-`payload_too_large`, `internal`.
+`payload_too_large`, `internal` (later rounds add `not_ready` and `invalid_state`).
 
 | Method | Path | Notes |
 | --- | --- | --- |
@@ -370,7 +373,7 @@ Recognised inputs in the library root:
   strip version/platform noise like `_v1.2.3`, `(GOG)`, `setup_`, `_(64bit)`, gog build
   numbers `_(12345)`), or
 * a **directory containing only installer/archive files** (plus optional `plume.toml`,
-  `.plume/`) → slug = directory name. Multi-part GOG installers (`setup_x.exe` +
+  `.plume/`) → slug = directory slug (above). Multi-part GOG installers (`setup_x.exe` +
   `setup_x-1.bin`, `-2.bin`) count as one installer.
 Formats: `.zip` (zip crate), `.7z` (sevenz-rust), `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`,
 `.tar.zst`, `.tar.bz2` (tar + flate2/xz2/zstd/bzip2), `.rar` (external `unrar` or `7z`
@@ -465,3 +468,215 @@ CLI: `plume discover [--section ID]`, `plume discover browse [--category C] [--s
 `plume discover want <key>`, `plume launch <id>` (candidates + current),
 `plume launch <id> --pin <exe> [--platform P] [-- args]`, `plume launch <id> --unpin [--platform P]`.
 `plume games` shows `source.status` for non-ready games.
+
+## 6. Round 4: managing installs on other devices
+
+Types in `plume_core::api`: `DevicePlatform` (`windows|linux|macos|android`, separate from the
+game-build `Platform`), `InstalledGame`, `DeviceReport`, `Device`, `CommandAction`, `CommandStatus`
+(`can_become` is the state machine), `DeviceCommand`, `NewDeviceCommand`, `DeviceCommandPatch`,
+`DEVICE_ONLINE_SECS` (90). Routes, status codes and transitions: [API.md](API.md#devices-and-remote-installs).
+Server tables `devices` and `device_commands` (migration `0006`).
+
+### 6.1 Client
+
+Config key `remote_manage` (bool, default `false`): the opt-in, sent as `accepts_commands`.
+
+```rust
+impl Plume {
+    pub async fn devices(&self) -> Result<Vec<Device>>;
+    pub async fn send_device_command(&self, device_id: &str, action: CommandAction, game_id: &str)
+        -> Result<DeviceCommand>;
+    pub async fn cancel_device_command(&self, device_id: &str, cmd_id: i64) -> Result<()>;
+    pub async fn forget_device(&self, id: &str) -> Result<()>;
+    pub fn device_report(&self) -> DeviceReport;
+    pub async fn device_sync(&self, progress: Arc<dyn ProgressSink>) -> Result<DeviceSyncReport>;
+}
+pub struct DeviceSyncReport { pub accepts_commands: bool, pub executed: Vec<DeviceCommand>,
+                              pub deferred: usize }
+pub trait ProgressSink: Send + Sync {
+    fn on_progress(&self, p: &InstallProgress);
+    fn on_command(&self, _command: &DeviceCommand) {}   // a remote command started or stopped
+}
+```
+
+`device_sync` is one pass: heartbeat, then (only with `remote_manage`) claim, execute and report
+each open command, heartbeating while it runs. Call it about every 30 s. A busy game's command
+stays queued. A command interrupted by an unreachable server stays `running` and is resumed.
+
+Every per-game operation also takes an OS file lock (`<data_dir>/locks/`), so the desktop app, the
+CLI and `plume agent` on one machine never work on the same game at once. `state.json` is re-read
+before each write for the same reason.
+
+### 6.2 Remote uninstall
+
+Never removes Wine prefixes or save backups. In order:
+
+1. Upload saves changed since the last sync. If that is not possible (conflict, server error), or
+   the save location is unknown while an upload is pending, fail the command and remove nothing.
+2. Delete only files Plume downloaded whose size and mtime are unchanged, partial downloads and
+   directories that became empty. Saves, settings and other files written into the install folder
+   stay, and the command message says where.
+
+### 6.3 CLI and desktop
+
+`plume devices [list]`, `plume devices install|uninstall <device> <game>` (device id or name),
+`plume devices cancel <device> <command>`, `plume devices forget <device>`,
+`plume agent [--interval SECS] [--once]` (loop for headless machines; 5 to 80 s, default 30).
+
+Desktop: Tauri commands `devices`, `send_device_command`, `cancel_device_command`, `forget_device`;
+`device_sync` runs every 30 s while the app is open (not in `--play` mode) and emits
+`install-progress` and `remote-command` (a `DeviceCommand`).
+
+## 7. Round 5: play time and achievements
+
+Store-agnostic: nothing signs in to GOG, Steam or any other account, and Plume never installs,
+downloads or modifies a Steam API library. Shared types live in `plume_core::playtime` and
+`plume_core::achievements` (+ `achievements::goldberg`, `achievements::steam`).
+
+### 7.1 Play time
+* A session is `PlaySession { id (client UUID), device_id, device_name, platform
+  (windows|linux|macos|proton), started_at, ended_at, secs }`. `secs` is measured with a
+  monotonic clock (sleep/suspend is not counted), not `ended_at - started_at`.
+* The server keeps an append-only log (`play_sessions`, primary key `id`, so uploads are
+  idempotent) and derives `PlaytimeSummary { total_secs, last_two_weeks_secs, last_played_at,
+  sessions, now_playing }` (embedded in every `GameInfo` as `playtime`) and `Playtime`
+  (summary + `by_device`, `by_platform`, `recent` (50)). A session that straddles the two-week
+  cutoff counts proportionally.
+* "Now playing": the client `PUT`s a `NowPlaying` heartbeat every 60 s; entries older than
+  `NOW_PLAYING_STALE_SECS` (180) are not reported. Uploading the session (or `DELETE`) clears it.
+* Client: the game runs in its own process group (Linux) and the session lasts until no
+  non-helper process of that group is left (launchers that exit early are still timed; Wine/
+  Proton helpers such as `wineserver` are ignored). Elsewhere only the direct child is timed.
+  `<data_dir>/playtime-active.json` is rewritten every 60 s; a checkpoint left by a Plume that
+  died becomes a session at the next start (at most one interval is lost). Finished sessions
+  are queued in `state.json` (`pending_sessions`) and uploaded from there, so offline play is
+  uploaded later; `GameView` already counts queued sessions.
+
+### 7.2 Achievements model
+* `AchievementSdk` (from the file list, `detect_sdk`, stored per game as part of launch
+  detection): `goldberg` (a `steam_settings/` folder next to a `steam_api`/`steamclient`
+  library) > `galaxy` (`Galaxy.dll`/`Galaxy64.dll`/`libGalaxy*`/`Galaxy.framework`) > `steam`
+  > `epic` > `none`. Only `goldberg` and `galaxy` are capturable. A game whose server files
+  show `steam` but for which a client uploaded definitions (`origin = client`) is reported as
+  `goldberg`.
+* `AchievementSchema { origin, achievements: Vec<AchievementDef>, stats: Vec<StatDef> }`.
+  Origins, strongest first: `override` (`<game>/.plume/achievements.json` + optional
+  `stats.json`, Goldberg format, icons relative to `.plume/`), `library` (`steam_settings/` in
+  the server's copy), `client` (`steam_settings/` found in a client's install and uploaded;
+  only replaces another `client` schema), `steam` (API names only, from Steam's public global
+  percentages; a guess for GOG builds).
+* `AchievementState { unlocks: [{key, unlocked_at}], stats: [{key, value, updated_at}] }`.
+  `merge_state` is commutative and idempotent: unlocks are a union (earliest known time wins,
+  0 = unknown), increment-only stats keep the maximum, other stats the newest `updated_at`.
+  Clearing an achievement is therefore local to one device.
+* Rarity: with `[achievements] steam_rarity = true` (default) the server fetches
+  `ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2` (no key) for capturable games with
+  a Steam app id (plume.toml, launch detection or metadata), every `refresh_days` (7), and
+  fills `AchievementDef.global_percent`. Failures are retried after a day; old values are kept.
+
+### 7.3 Achievements API
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/v1/games/{id}/playtime` | `Playtime` |
+| POST | `/api/v1/games/{id}/playtime/sessions` | `Vec<PlaySession>` (≤ 500) → `PlaytimeSummary`; duplicates ignored; fires `playtime.session` per new session |
+| PUT | `/api/v1/games/{id}/playtime/now` | `NowPlaying` heartbeat → 204 |
+| DELETE | `/api/v1/games/{id}/playtime/now` | clears the heartbeat of `x-plume-device-id` → 204 |
+| GET | `/api/v1/games/{id}/achievements` | `GameAchievements { sdk, schema, state }` |
+| POST | `/api/v1/games/{id}/achievements` | `AchievementSync { source, state, schema? }` → merged `GameAchievements`; fires `achievement.unlocked` for first unlocks |
+| GET | `/api/v1/games/{id}/achievements/{key}/icon[?locked=true]` | icon file from the library, 307 to an icon URL, or 404 |
+
+`GameInfo` gains `playtime: PlaytimeSummary` and `achievements: AchievementSummary { sdk,
+total, unlocked, schema_origin, last_unlocked_at }` (both `#[serde(default)]`).
+Config: `[achievements] steam_rarity = true, refresh_days = 7, steam_api_base_url`.
+
+### 7.4 Client capture
+* Goldberg-style setups are found on disk at each launch (so a setup added after install
+  counts), with the emulator's own rules: app id from `steam_settings/steam_appid.txt`, then
+  `steam_appid.txt` next to the library or in the install root, then `SteamAppId`/`SteamGameId`;
+  save base from `GseSavePath`, `[user::saves] local_save_path` in `steam_settings/configs.*.ini`,
+  the original Goldberg's `local_save.txt`, then `%APPDATA%` (inside the prefix under Proton) or
+  `$XDG_DATA_HOME`/`~/.local/share`, with `saves_folder_name`, `GSE Saves` or
+  `Goldberg SteamEmu Saves`. Without an app id, numeric folders whose keys are all defined are
+  used. Before launch, known unlocks are added to the progress file (only defined keys, never
+  removing anything); during play it is polled every 3 s; after exit its unlocks (plus the
+  definitions) are uploaded. Stats are not read from Goldberg.
+* GOG Galaxy builds (Windows builds natively or under Proton, macOS builds): when
+  `Config::galaxy_stand_in` (default true) and the server has a schema, the client listens on
+  `127.0.0.1:9977` for the session and answers the SDK as a local user: library info (the
+  GalaxyPeer directory, `Z:\…` under Proton), auth, achievements (stable 48-bit ids from the
+  keys), unlock/clear/delete, stats get/update/delete, time played, game session, webbroker
+  subscriptions; leaderboards are answered as absent. The peer is downloaded from
+  `Config::galaxy_peer_url` (GOG's public component CDN), SHA-256 checked, rechecked daily. If
+  the port is taken (GOG Galaxy running) or the peer is unavailable, the game runs without it.
+* Captured progress is merged into `<data_dir>/achievements/<id>.pending.json` and uploaded
+  from there; the last server answer is cached in `<id>.json` for offline launches.
+
+### 7.5 Client facade additions
+```rust
+impl Plume {
+    pub async fn flush_pending(&self);   // queued sessions + achievements (list_games calls it)
+    pub async fn playtime(&self, id: &str) -> Result<Playtime>;
+    pub async fn achievements(&self, id: &str) -> Result<GameAchievements>;
+    pub async fn achievement_icon(&self, id: &str, key: &str, locked: bool)
+        -> Result<Option<(String, Vec<u8>)>>;
+}
+trait SyncUi { fn on_achievement(&self, _: &AchievementNotice) {} }  // default no-op
+```
+`PlayReport.achievements_unlocked: Vec<String>`. CLI: `plume playtime [id]`,
+`plume achievements <id> [--all]`; `plume info` shows both. Desktop: Tauri commands
+`playtime`, `achievements`, `achievement_icon`; event `achievement-unlocked`.
+
+## 8. Android
+
+The desktop app also builds for Android ([ANDROID.md](ANDROID.md)).
+
+### 8.1 Client additions
+```rust
+pub struct Config { /* … */
+    pub android_compat_app: Option<String>, // id from `android::COMPAT_APPS`; None = automatic
+    pub winlator_container: u32,            // 1
+}
+impl Config { pub fn load_or_create(path: &Path, default: impl FnOnce() -> Config) -> Result<Config>; }
+impl Plume {
+    pub fn open_or_create(path: impl Into<PathBuf>, default: impl FnOnce() -> Config) -> Result<Plume>;
+    pub fn set_sandboxed_saves(&self, on: bool);   // default: true on Android
+    pub async fn local_game(&self, id: &str) -> Result<LocalGame>;        // record + meta
+    pub async fn save_reach(&self, id: &str) -> Result<SaveReach>;        // reachable|sandboxed|none
+    pub async fn has_unsynced_saves(&self, id: &str) -> Result<bool>;
+    pub fn mark_played(&self, id: &str) -> Result<()>;
+}
+```
+`plume_client::android` holds the pure parts: runner choice, the compatibility app table, launch
+intents, Winlator shortcut files and APK set selection.
+
+### 8.2 Sandboxed saves
+Games run inside other apps, so Plume can read only their install folder. A game is synced only
+if **every** effective save template is inside `<base>`; otherwise it is not synced at all. A
+partial save set must never be uploaded.
+
+### 8.3 Play time and achievements
+A handed-off launch never goes through `Plume::play`: no play session, "now playing" heartbeat or
+achievement capture happens, and `achievements_unlocked` is empty. The app only records when the
+game was last started and hides the `galaxy_stand_in` setting.
+
+### 8.4 Desktop-app commands
+`platform_info` → `{android}`; `android_status` → `{storage_access, can_install_packages,
+library_dir, apps: [{id, name, installed, direct}]}`; `android_request_storage`;
+`android_request_install_permission`; `save_reach(id)` → `"reachable"|"sandboxed"|"none"`. On
+Android `play` also returns `handoff: string`, what was started in another app. Kotlin side:
+`gen/android/app/src/main/java/dev/plume/launcher/`.
+
+### 8.5 Remote commands on a sandboxed device
+On top of section 6: an update, like an uninstall, first uploads changed saves and fails if it
+cannot. A downloaded APK is not installed until someone presses Play there, and a remote
+uninstall leaves an installed app in place; the command message says both. Commands run only
+while the app is open.
+
+### 8.6 First run
+Until a server is set (the URL is still the `http://localhost:7878` default), the Android app
+shows a setup prompt and sends no requests, the background device sync included.
+
+### 8.7 UI preferences
+Kept in the web view's `localStorage`, not in `config.json`: `plume.primary` (`play|manage`, the
+start screen and main install button on Android) and `plume.remoteDevice` (last install target).
+The Android layout is keyed on `html[data-mobile]`.

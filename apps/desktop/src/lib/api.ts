@@ -3,10 +3,17 @@ import type {
   Config, ServerInfo, GameView, SaveRevision, WishlistItem, NewWishlistItem,
   ScanReport, ConflictChoice, PlayReport, SyncOutcome, ArtKind, GameInfo, MetadataCandidate,
   MetadataMatchRequest, SavePathReport, SteamStatus, SteamShortcutResult, LaunchArgs,
-  BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
+  AndroidStatus, SaveReach, BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
+  CommandAction, Device, DeviceCommand,
+  Playtime, GameAchievements,
 } from "./types";
 
 export const api = {
+  platformInfo: () => invoke<{ android: boolean }>("platform_info"),
+  saveReach: (id: string) => invoke<SaveReach>("save_reach", { id }),
+  androidStatus: () => invoke<AndroidStatus>("android_status"),
+  androidRequestStorage: () => invoke<void>("android_request_storage"),
+  androidRequestInstallPermission: () => invoke<void>("android_request_install_permission"),
   getConfig: () => invoke<Config>("get_config"),
   saveConfig: (config: Config) => invoke<ServerInfo>("save_config", { config }),
   testConnection: (config: Config) => invoke<ServerInfo>("test_connection", { config }),
@@ -20,6 +27,10 @@ export const api = {
   syncSaves: (id: string) => invoke<SyncOutcome>("sync_saves", { id }),
   saveHistory: (id: string) => invoke<SaveRevision[]>("save_history", { id }),
   art: (id: string, kind: ArtKind) => invoke<string | null>("art", { id, kind }),
+  playtime: (id: string) => invoke<Playtime>("playtime", { id }),
+  achievements: (id: string) => invoke<GameAchievements>("achievements", { id }),
+  achievementIcon: (id: string, key: string, locked: boolean) =>
+    invoke<string | null>("achievement_icon", { id, key, locked }),
   metadataSearch: (q: string) => invoke<MetadataCandidate[]>("metadata_search", { q }),
   metadataMatch: (id: string, req: MetadataMatchRequest) => invoke<GameInfo>("metadata_match", { id, req }),
   metadataRefresh: (id: string) => invoke<GameInfo>("metadata_refresh", { id }),
@@ -42,6 +53,12 @@ export const api = {
   unpinLaunch: (id: string, platform: Platform) => invoke<GameInfo>("unpin_launch", { id, platform }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   scanLibrary: () => invoke<ScanReport>("scan_library"),
+  devices: () => invoke<Device[]>("devices"),
+  sendDeviceCommand: (deviceId: string, action: CommandAction, gameId: string) =>
+    invoke<DeviceCommand>("send_device_command", { deviceId, action, gameId }),
+  cancelDeviceCommand: (deviceId: string, commandId: number) =>
+    invoke<void>("cancel_device_command", { deviceId, commandId }),
+  forgetDevice: (id: string) => invoke<void>("forget_device", { id }),
   resolveSyncPrompt: (requestId: string, choice: ConflictChoice | "launch" | "abort") =>
     invoke<void>("resolve_sync_prompt", { requestId, choice }),
 };

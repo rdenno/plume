@@ -4,8 +4,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use anyhow::Context;
+use plume_core::achievements::AchievementSummary;
 use plume_core::api::{GameArt, GameInfo, GameMetadata, SaveRevision, ART_KINDS};
 use plume_core::meta::{GameMeta, META_DIR};
+use plume_core::playtime::PlaytimeSummary;
 
 use crate::db::{self, GameRow, MetaRow, SavePathRow};
 use crate::enrich::ArtRecord;
@@ -21,7 +23,7 @@ const IMG_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 fn local_art(state: &AppState, id: &str, kind: &str) -> Option<PathBuf> {
     // `.plume/` next to the source in the library wins over one inside an unpacked tree.
     let dirs = [
-        state.config().library_dir.join(id).join(META_DIR),
+        state.library_game_dir(id).join(META_DIR),
         state.config().unpack_dir().join(id).join(META_DIR),
     ];
     dirs.iter().find_map(|dir| {
@@ -60,6 +62,8 @@ struct Ctx {
     launch: HashMap<String, LaunchRow>,
     pins: HashMap<String, Vec<PinRow>>,
     jobs: HashMap<String, JobRow>,
+    playtime: HashMap<String, PlaytimeSummary>,
+    achievements: HashMap<String, AchievementSummary>,
 }
 
 /// Per-game extras beyond metadata / save paths (launch detection, pins, unpack source).
@@ -68,6 +72,8 @@ struct Extra<'a> {
     launch: Option<&'a LaunchRow>,
     pins: &'a [PinRow],
     job: Option<&'a JobRow>,
+    playtime: Option<PlaytimeSummary>,
+    achievements: Option<AchievementSummary>,
 }
 
 async fn load_ctx(state: &AppState) -> anyhow::Result<Ctx> {
@@ -100,6 +106,7 @@ async fn load_ctx(state: &AppState) -> anyhow::Result<Ctx> {
         .into_iter()
         .map(|j| (j.slug.clone(), j))
         .collect();
+    let now = chrono::Utc::now().timestamp();
     Ok(Ctx {
         metadata,
         save_rows,
@@ -107,6 +114,8 @@ async fn load_ctx(state: &AppState) -> anyhow::Result<Ctx> {
         launch,
         pins,
         jobs,
+        playtime: crate::playtime::all_summaries(pool, now).await?,
+        achievements: crate::achievements::all_summaries(pool).await?,
     })
 }
 
@@ -172,6 +181,8 @@ fn build(
         save_paths,
         launch_sources,
         source: extra.job.map(JobRow::to_source).unwrap_or_default(),
+        playtime: extra.playtime.unwrap_or_default(),
+        achievements: extra.achievements.unwrap_or_default(),
         updated_at: row.updated_at,
     })
 }
@@ -184,7 +195,7 @@ pub async fn list(state: &AppState) -> anyhow::Result<Vec<GameInfo>> {
         .into_iter()
         .map(|r| (r.game_id.clone(), r.into()))
         .collect();
-    let ctx = load_ctx(state).await?;
+    let mut ctx = load_ctx(state).await?;
     let empty = HashMap::new();
     let mut out = rows
         .into_iter()
@@ -196,6 +207,8 @@ pub async fn list(state: &AppState) -> anyhow::Result<Vec<GameInfo>> {
                 launch: ctx.launch.get(&row.id),
                 pins: ctx.pins.get(&row.id).map(Vec::as_slice).unwrap_or(&[]),
                 job: ctx.jobs.get(&row.id),
+                playtime: ctx.playtime.remove(&row.id),
+                achievements: ctx.achievements.remove(&row.id),
             };
             build(state, row, head, m, s, d, extra)
         })
@@ -220,10 +233,13 @@ pub async fn get(state: &AppState, id: &str) -> anyhow::Result<Option<GameInfo>>
     let lrow = launch::get_launch_row(state.db(), id).await?;
     let pins = launch::pins_for(state.db(), id).await?;
     let job = unpack::get_job(state.db(), id).await?;
+    let now = chrono::Utc::now().timestamp();
     let extra = Extra {
         launch: lrow.as_ref(),
         pins: &pins,
         job: job.as_ref(),
+        playtime: Some(crate::playtime::summary(state.db(), id, now).await?),
+        achievements: Some(crate::achievements::summary(state.db(), id).await?),
     };
     build(state, row, head, m.as_ref(), s.as_ref(), &d, extra).map(Some)
 }

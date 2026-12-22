@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { discover } from "./discover.svelte";
+  import { discover } from "./discover-state.svelte";
   import type { DiscoverItem } from "./types";
   import Poster from "./Poster.svelte";
 
@@ -27,17 +27,17 @@
 
 <style>
   .card { position: relative; flex: none; }
-  .main { all: unset; box-sizing: border-box; display: grid; gap: 7px; cursor: pointer; width: 100%; border-radius: 10px; }
+  .main { all: unset; box-sizing: border-box; display: grid; gap: 7px; cursor: pointer; width: 100%; border-radius: calc(10px * var(--rs)); }
   .main:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-  .cover { position: relative; aspect-ratio: 342 / 482; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: #0f1d33; box-shadow: 0 6px 16px #0007; transition: transform .14s, border-color .14s, box-shadow .14s; }
-  .main:hover .cover, .main:focus-visible .cover { transform: translateY(-3px); border-color: var(--accent-dim); box-shadow: 0 12px 26px #000a, 0 0 0 1px #38bdf855; }
-  .tag { position: absolute; left: 6px; top: 6px; font-size: 10px; font-weight: 800; letter-spacing: .03em; padding: 2px 7px; border-radius: 99px; backdrop-filter: blur(4px); }
-  .soon { background: #0a2236d9; color: var(--accent); border: 1px solid #075985; top: auto; bottom: 6px; }
+  .cover { position: relative; aspect-ratio: 342 / 482; border-radius: calc(10px * var(--rs)); overflow: hidden; border: 1px solid var(--line); background: var(--art-base); box-shadow: 0 6px 16px #0007; transition: transform .14s, border-color .14s, box-shadow .14s; }
+  .main:hover .cover, .main:focus-visible .cover { transform: translateY(-3px); border-color: var(--accent-dim); box-shadow: 0 12px 26px #000a, 0 0 0 1px rgb(var(--accent-rgb) / .33333333); }
+  .tag { position: absolute; left: 6px; top: 6px; font-size: 10px; font-weight: 800; letter-spacing: .03em; padding: 2px 7px; border-radius: var(--r-pill); backdrop-filter: blur(4px); }
+  .soon { background: rgb(var(--info-rgb) / .85098039); color: var(--accent); border: 1px solid var(--info-line); top: auto; bottom: 6px; }
   .title { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
-  .own { position: absolute; left: 6px; top: calc(var(--cw) * 1.4094 - 30px); background: var(--accent); color: #04263a; border: 0; border-radius: 99px; font-size: 11px; font-weight: 800; padding: 3px 9px; cursor: pointer; box-shadow: 0 2px 8px #0008; }
-  .own:hover { background: #7dd3fc; }
-  .heart { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 50%; border: 1px solid #ffffff22; background: #060a12b3; backdrop-filter: blur(4px); color: #cfe3f5; display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .12s, color .12s; }
+  .own { position: absolute; left: 6px; top: calc(var(--cw) * 1.4094 - 30px); background: var(--accent); color: var(--on-accent); border: 0; border-radius: var(--r-pill); font-size: 11px; font-weight: 800; padding: 3px 9px; cursor: pointer; box-shadow: 0 2px 8px #0008; }
+  .own:hover { background: var(--accent-lit); }
+  .heart { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 50%; border: 1px solid #ffffff22; background: rgb(var(--deep-rgb) / .70196078); backdrop-filter: blur(4px); color: var(--text-soft); display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .12s, color .12s; }
   .card:hover .heart, .heart:focus-visible, .heart.on { opacity: 1; }
-  .heart.on { color: #fb7185; border-color: #fb718566; }
-  .heart:hover { color: #fb7185; }
+  .heart.on { color: var(--heart); border-color: rgb(var(--heart-rgb) / .4); }
+  .heart:hover { color: var(--heart); }
 </style>

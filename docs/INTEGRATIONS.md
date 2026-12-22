@@ -44,6 +44,8 @@ Configure receivers in the server config ([SELF_HOSTING.md](SELF_HOSTING.md)). E
 | `library.game_removed` | game directory disappeared | `{game_id}` |
 | `metadata.updated` | metadata and art were fetched or re-matched for a game (automatic fetch, `metadata/match`, `metadata/refresh`) | `{game_id, source, title}`: `source` is `igdb` or `steam` |
 | `save.uploaded` | a save revision was created or restored | `{game_id, revision, status}`: `revision` is the `SaveRevision`, `status` is `created` or `restored` |
+| `playtime.session` | a client uploaded a finished play session (once per session) | `{game_id, device_id, device_name, platform, secs, ended_at, total_secs}`: `total_secs` is the game's new total across devices |
+| `achievement.unlocked` | a client reported achievements unlocked for the first time | `{game_id, keys, names}`: API names and display names, in the same order |
 
 Envelope, headers, signature verification and retry behaviour: [API.md](API.md#webhooks).
 
