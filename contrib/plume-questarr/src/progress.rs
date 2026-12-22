@@ -146,6 +146,11 @@ pub fn wishlist_stage(
             "Releases were found but none could be picked automatically; choose one in Questarr",
         ),
         "wanted" => p(S::Searching, "Waiting for Questarr's next search"),
+        // Its download was removed (in Questarr or in the client) and nothing replaced it.
+        "downloading" => p(
+            S::NeedsAttention,
+            "Questarr lists it as downloading but has no download for it; set it back to Wanted there to search again",
+        ),
         _ => p(
             S::Importing,
             "In Questarr's library; waiting for Plume to pick it up",
@@ -385,6 +390,10 @@ mod tests {
         assert_eq!(
             wishlist_stage(&game("wanted"), &[], &[]).stage,
             S::Searching
+        );
+        assert_eq!(
+            wishlist_stage(&game("downloading"), &[], &[]).stage,
+            S::NeedsAttention
         );
         let mut found = game("wanted");
         found.search_results_available = true;
