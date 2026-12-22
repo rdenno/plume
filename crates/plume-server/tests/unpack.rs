@@ -1060,3 +1060,116 @@ async fn info_by_source(s: &TestServer, name: &str) -> String {
         .unwrap_or_else(|| panic!("no game from {name}"))
         .id
 }
+
+// ---- add-ons: Questarr's `<game>/update/<release>` and `<game>/dlc/<release>` ----------------
+
+#[tokio::test]
+async fn update_and_dlc_folders_apply_over_an_archive_game() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(
+                lib,
+                "Kaizen/Kaizen.v1.0.zip",
+                &zip_bytes(&[
+                    ("Kaizen/Kaizen.exe", b"v1.0"),
+                    ("Kaizen/data/levels.dat", b"base"),
+                ]),
+            );
+            lib_write(
+                lib,
+                "Kaizen/dlc/Kaizen.Extra.Levels/extra.zip",
+                &zip_bytes(&[("data/extra.dat", b"dlc"), ("Kaizen.exe", b"dlc-exe")]),
+            );
+            // Applied in version order: v1.9, then v1.10.
+            lib_write(
+                lib,
+                "Kaizen/update/Kaizen.Update.v1.10/u.zip",
+                &zip_bytes(&[("Kaizen.exe", b"v1.10")]),
+            );
+            lib_write(
+                lib,
+                "Kaizen/update/Kaizen.Update.v1.9/u.zip",
+                &zip_bytes(&[("Kaizen.exe", b"v1.9"), ("data/levels.dat", b"patched")]),
+            );
+            lib_write(lib, "Kaizen/update/Kaizen.Update.v1.9/readme.nfo", b"x");
+        },
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    let g = info(&s, "kaizen").await;
+    assert_eq!(g.source.status, UnpackStatus::Ready, "{:?}", g.source);
+    assert_eq!(
+        manifest_paths(&s, "kaizen").await,
+        vec!["Kaizen.exe", "data/extra.dat", "data/levels.dat"]
+    );
+    let file = |p: &str| std::fs::read(s.data.join("unpacked/kaizen").join(p)).unwrap();
+    assert_eq!(file("Kaizen.exe"), b"v1.10");
+    assert_eq!(file("data/levels.dat"), b"patched");
+    assert_eq!(file("data/extra.dat"), b"dlc");
+
+    // A newer update arriving later re-applies everything; clients see a changed manifest.
+    let before = g.manifest_hash;
+    lib_write(
+        &s.library,
+        "Kaizen/update/Kaizen.Update.v1.11/u.zip",
+        &zip_bytes(&[("Kaizen.exe", b"v1.11")]),
+    );
+    s.client.post(s.url("/library/scan")).send().await.unwrap();
+    idle(&s).await;
+    let after = info(&s, "kaizen").await;
+    assert_eq!(after.source.status, UnpackStatus::Ready);
+    assert_ne!(after.manifest_hash, before);
+    assert_eq!(file("Kaizen.exe"), b"v1.11");
+}
+
+#[tokio::test]
+async fn update_installers_apply_over_a_plain_game_folder() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(lib, "hades/Hades.exe", b"v1");
+            lib_write(lib, "hades/Content/a.dat", b"a");
+            lib_write(
+                lib,
+                "hades/update/Hades.v1.2.zip",
+                &zip_bytes(&[("Hades.exe", b"v2"), ("Content/b.dat", b"b")]),
+            );
+        },
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    let g = info(&s, "hades").await;
+    assert_eq!(g.source.status, UnpackStatus::Ready, "{:?}", g.source);
+    assert_eq!(
+        manifest_paths(&s, "hades").await,
+        vec!["Content/a.dat", "Content/b.dat", "Hades.exe"]
+    );
+    assert_eq!(
+        std::fs::read(s.data.join("unpacked/hades/Hades.exe")).unwrap(),
+        b"v2"
+    );
+    // The library copy is untouched.
+    assert_eq!(
+        std::fs::read(s.library.join("hades/Hades.exe")).unwrap(),
+        b"v1"
+    );
+}
+
+#[tokio::test]
+async fn a_games_own_dlc_folder_of_plain_files_is_left_alone() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(lib, "rpg/rpg.exe", b"MZ");
+            lib_write(lib, "rpg/DLC/pack1/content.pak", b"p");
+        },
+        |_| {},
+    )
+    .await;
+    let g = info(&s, "rpg").await;
+    assert_eq!(g.source.kind, SourceKind::Directory);
+    assert_eq!(
+        manifest_paths(&s, "rpg").await,
+        vec!["DLC/pack1/content.pak", "rpg.exe"]
+    );
+}

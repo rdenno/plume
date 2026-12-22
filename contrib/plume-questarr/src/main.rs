@@ -11,12 +11,6 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
     let cfg = Config::resolve(Args::parse())?;
-    if cfg.plume_webhook_secret.is_none() {
-        tracing::warn!("PLUME_WEBHOOK_SECRET not set: /plume accepts unsigned requests");
-    }
-    if cfg.questarr_webhook_secret.is_none() {
-        tracing::warn!("QUESTARR_WEBHOOK_SECRET not set: /questarr accepts unsigned requests");
-    }
     tracing::info!(config = ?cfg, "starting plume-questarr");
     let bind = cfg.bind.clone();
     let app = App::new(cfg)?;

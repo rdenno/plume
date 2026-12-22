@@ -24,6 +24,9 @@ pub struct Entry {
     /// Unix seconds of the last attempt.
     pub last_attempt: i64,
     pub attempts: u32,
+    /// Questarr's id for the game, when its import returned one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub questarr_id: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -77,7 +80,9 @@ impl StateStore {
 
     pub fn record(&mut self, plume_id: i64, title: &str, outcome: Outcome, now: i64) {
         let key = plume_id.to_string();
-        let attempts = self.items.get(&key).map_or(0, |e| e.attempts) + 1;
+        let prev = self.items.get(&key);
+        let attempts = prev.map_or(0, |e| e.attempts) + 1;
+        let questarr_id = prev.and_then(|e| e.questarr_id.clone());
         self.items.insert(
             key,
             Entry {
@@ -85,8 +90,20 @@ impl StateStore {
                 outcome,
                 last_attempt: now,
                 attempts,
+                questarr_id,
             },
         );
+    }
+
+    pub fn set_questarr_id(&mut self, plume_id: i64, questarr_id: String) {
+        if let Some(e) = self.items.get_mut(&plume_id.to_string()) {
+            e.questarr_id = Some(questarr_id);
+        }
+    }
+
+    /// A copy of all entries, by Plume item id.
+    pub fn snapshot(&self) -> BTreeMap<String, Entry> {
+        self.items.clone()
     }
 
     pub fn counts(&self) -> Counts {

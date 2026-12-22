@@ -1,0 +1,79 @@
+# Plume + Questarr + Prowlarr + FlareSolverr + the plume-questarr bridge, in one file.
+#
+#   cp .env.example .env     # fill in four values
+#   docker compose up -d --build
+#
+# The bridge creates the Questarr account, its API key and both webhooks itself, applies the
+# Questarr settings Plume needs and imports Prowlarr's indexers. What is left to do by hand:
+# add your download client in Questarr, and indexers in Prowlarr. See docs/QUESTARR.md.
+# Build contexts are the Plume repository root.
+name: plume
+
+services:
+  plume-server:
+    build: ../..
+    image: plume-server:local
+    restart: unless-stopped
+    ports: ["7878:7878"]
+    environment:
+      PLUME_TOKENS: ${PLUME_TOKEN:?set PLUME_TOKEN in .env}
+      PLUME_IGDB_CLIENT_ID: ${IGDB_CLIENT_ID:-}
+      PLUME_IGDB_CLIENT_SECRET: ${IGDB_CLIENT_SECRET:-}
+    volumes:
+      - ${GAMES_DIR:-./games}:/games:ro   # Plume only reads the library; unpacked copies go to /data
+      - ./plume-data:/data
+
+  questarr:
+    image: ghcr.io/doezer/questarr:${QUESTARR_TAG:-dev}
+    restart: unless-stopped
+    ports: ["5000:5000"]
+    volumes:
+      - ./questarr-data:/app/data         # also holds debrid-staging/ for TorBox and Real-Debrid
+      - ${GAMES_DIR:-./games}:/games        # Questarr moves finished games here
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    restart: unless-stopped
+    ports: ["9696:9696"]
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Etc/UTC}
+      # Fixed API key, so the bridge can connect Prowlarr to Questarr without copying it.
+      PROWLARR__AUTH__APIKEY: ${PROWLARR_API_KEY:?set PROWLARR_API_KEY in .env}
+    volumes:
+      - ./prowlarr-config:/config
+
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+
+  plume-questarr:
+    build:
+      context: ../..
+      dockerfile: contrib/plume-questarr/Dockerfile
+    image: plume-questarr:local
+    restart: unless-stopped
+    depends_on: [plume-server, questarr, prowlarr]
+    environment:
+      PLUME_URL: http://plume-server:7878
+      PLUME_TOKEN: ${PLUME_TOKEN}
+      QUESTARR_URL: http://questarr:5000
+      # The account the bridge creates on a fresh Questarr (or logs in with). Use it in the web UI.
+      QUESTARR_USERNAME: ${QUESTARR_USERNAME:?set QUESTARR_USERNAME in .env}
+      QUESTARR_PASSWORD: ${QUESTARR_PASSWORD:?set QUESTARR_PASSWORD in .env}
+      QUESTARR_IGDB_CLIENT_ID: ${IGDB_CLIENT_ID:-}
+      QUESTARR_IGDB_CLIENT_SECRET: ${IGDB_CLIENT_SECRET:-}
+      # How Plume and Questarr reach the bridge; both webhooks are registered with it.
+      BRIDGE_PUBLIC_URL: http://plume-questarr:7879
+      QUESTARR_LIBRARY_ROOT: /games
+      # off | notify | auto: what Questarr does when a newer version of a game you have appears.
+      UPDATES: ${UPDATES:-auto}
+      PROWLARR_URL: http://prowlarr:9696
+      PROWLARR_API_KEY: ${PROWLARR_API_KEY}
+      FLARESOLVERR_URL: http://flaresolverr:8191
+      BRIDGE_STATE: /data/plume-questarr-state.json
+    volumes:
+      - ./bridge-data:/data

@@ -253,6 +253,7 @@ impl From<WishlistRow> for WishlistItem {
             gog_id: r.gog_id.map(|v| v as u64),
             cover_url: r.cover_url,
             store_url: r.store_url,
+            progress: None,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
@@ -320,7 +321,166 @@ pub async fn delete_wishlist(pool: &SqlitePool, id: i64) -> sqlx::Result<()> {
         .bind(id)
         .execute(pool)
         .await?;
+    delete_progress(pool, &progress_target_wishlist(id)).await?;
     Ok(())
+}
+
+// ---------------------------------------------------------------- acquisition progress
+
+/// A report not refreshed for this long is no longer shown: the tool stopped reporting.
+pub const PROGRESS_TTL_SECS: i64 = 30 * 60;
+
+pub fn progress_target_wishlist(id: i64) -> String {
+    format!("wishlist:{id}")
+}
+
+pub fn progress_target_game(id: &str) -> String {
+    format!("game:{id}")
+}
+
+type ProgressTuple = (
+    String,
+    String,
+    Option<f64>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    i64,
+);
+
+fn progress_from(t: ProgressTuple) -> Option<(String, plume_core::api::AcquisitionProgress)> {
+    let (target, stage, percent, eta, detail, source, updated_at) = t;
+    Some((
+        target,
+        plume_core::api::AcquisitionProgress {
+            stage: plume_core::api::AcquisitionStage::parse(&stage)?,
+            percent,
+            eta_secs: eta.map(|v| v.max(0) as u64),
+            detail,
+            source,
+            updated_at,
+        },
+    ))
+}
+
+/// Current (not stale) reports by target.
+pub async fn list_progress(
+    pool: &SqlitePool,
+    now: i64,
+) -> sqlx::Result<std::collections::HashMap<String, plume_core::api::AcquisitionProgress>> {
+    let rows: Vec<ProgressTuple> = sqlx::query_as(
+        "SELECT target, stage, percent, eta_secs, detail, source, updated_at \
+         FROM acquisition_progress WHERE updated_at >= ?",
+    )
+    .bind(now - PROGRESS_TTL_SECS)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().filter_map(progress_from).collect())
+}
+
+pub async fn get_progress(
+    pool: &SqlitePool,
+    target: &str,
+    now: i64,
+) -> sqlx::Result<Option<plume_core::api::AcquisitionProgress>> {
+    let row: Option<ProgressTuple> = sqlx::query_as(
+        "SELECT target, stage, percent, eta_secs, detail, source, updated_at \
+         FROM acquisition_progress WHERE target = ? AND updated_at >= ?",
+    )
+    .bind(target)
+    .bind(now - PROGRESS_TTL_SECS)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(progress_from).map(|(_, p)| p))
+}
+
+pub async fn put_progress(
+    pool: &SqlitePool,
+    target: &str,
+    p: &plume_core::api::AcquisitionProgress,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO acquisition_progress (target, stage, percent, eta_secs, detail, source, \
+         updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(target) DO UPDATE SET \
+         stage = excluded.stage, percent = excluded.percent, eta_secs = excluded.eta_secs, \
+         detail = excluded.detail, source = excluded.source, updated_at = excluded.updated_at",
+    )
+    .bind(target)
+    .bind(p.stage.as_str())
+    .bind(p.percent)
+    .bind(p.eta_secs.map(|v| v.min(i64::MAX as u64) as i64))
+    .bind(&p.detail)
+    .bind(&p.source)
+    .bind(p.updated_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_progress(pool: &SqlitePool, target: &str) -> sqlx::Result<bool> {
+    let r = sqlx::query("DELETE FROM acquisition_progress WHERE target = ?")
+        .bind(target)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+// ---------------------------------------------------------------- runtime webhooks
+
+#[derive(Debug, Clone, FromRow)]
+pub struct WebhookRow {
+    pub name: String,
+    pub url: String,
+    pub events_json: String,
+    pub secret: Option<String>,
+}
+
+impl WebhookRow {
+    pub fn to_config(&self) -> crate::config::WebhookConfig {
+        crate::config::WebhookConfig {
+            url: self.url.clone(),
+            events: serde_json::from_str(&self.events_json).unwrap_or_default(),
+            secret: self.secret.clone(),
+        }
+    }
+}
+
+pub async fn list_webhooks(pool: &SqlitePool) -> sqlx::Result<Vec<WebhookRow>> {
+    sqlx::query_as("SELECT name, url, events_json, secret FROM webhooks ORDER BY name")
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn put_webhook(
+    pool: &SqlitePool,
+    name: &str,
+    reg: &plume_core::api::WebhookRegistration,
+    now: i64,
+) -> sqlx::Result<()> {
+    let events = serde_json::to_string(&reg.events).unwrap_or_else(|_| "[]".into());
+    sqlx::query(
+        "INSERT INTO webhooks (name, url, events_json, secret, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET url = excluded.url, \
+         events_json = excluded.events_json, secret = excluded.secret, \
+         updated_at = excluded.updated_at",
+    )
+    .bind(name)
+    .bind(&reg.url)
+    .bind(&events)
+    .bind(&reg.secret)
+    .bind(now)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_webhook(pool: &SqlitePool, name: &str) -> sqlx::Result<bool> {
+    let r = sqlx::query("DELETE FROM webhooks WHERE name = ?")
+        .bind(name)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() > 0)
 }
 
 // ---------------------------------------------------------------- metadata / art

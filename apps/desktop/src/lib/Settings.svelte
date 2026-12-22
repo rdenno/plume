@@ -149,6 +149,17 @@
       {/if}
 
       <fieldset>
+        <legend>Updates</legend>
+        <label class="check">
+          <input type="checkbox" checked={store.autoUpdate} onchange={(e) => prefs.setAutoUpdate(e.currentTarget.checked)} />
+          <span>
+            <strong>Update installed games automatically</strong>
+            <span class="muted small">When the server has a new build of an installed game, Plume downloads only the changed files, one game at a time and never while it is running. Applies on this device right away.</span>
+          </span>
+        </label>
+      </fieldset>
+
+      <fieldset>
         <legend>Remote management</legend>
         <label class="check">
           <input type="checkbox" bind:checked={draft.remote_manage} />

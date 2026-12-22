@@ -5,6 +5,7 @@ mod dashboard;
 mod devices;
 mod discover;
 mod games;
+mod integrations;
 mod launch;
 mod metadata;
 mod playtime;
@@ -30,6 +31,8 @@ async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
         auth_required: state.config().auth_required(),
     })
 }
+
+pub(crate) use integrations::reload_webhooks;
 
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
@@ -80,6 +83,19 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/wishlist/{id}",
             patch(wishlist::update).delete(wishlist::remove),
+        )
+        .route(
+            "/wishlist/{id}/progress",
+            put(integrations::wishlist_progress_put).delete(integrations::wishlist_progress_delete),
+        )
+        .route(
+            "/games/{id}/progress",
+            put(integrations::game_progress_put).delete(integrations::game_progress_delete),
+        )
+        .route("/webhooks", get(integrations::webhooks_list))
+        .route(
+            "/webhooks/{name}",
+            put(integrations::webhook_put).delete(integrations::webhook_delete),
         )
         .route("/library/scan", post(games::scan))
         .route("/devices", get(devices::list))

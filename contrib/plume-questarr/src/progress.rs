@@ -1,0 +1,437 @@
+//! Progress in Plume: what Questarr is doing for each wishlist item (searching, downloading
+//! 43 %, importing) and for library games (an update downloading, or one waiting for you).
+//!
+//! Every `PROGRESS_SECONDS` the bridge reads Questarr's games and downloads with its session
+//! and reports to Plume (`PUT /api/v1/wishlist/{id}/progress`, `PUT /api/v1/games/{id}/progress`).
+//! Plume hides a report that was not refreshed for 30 minutes, so a stopped bridge leaves no
+//! stale bars behind.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use plume_core::api::{AcquisitionProgress, AcquisitionStage, GameInfo, WishlistStatus};
+use plume_core::meta::normalize_title;
+use serde::Serialize;
+
+use crate::questarr::{QGame, QGameDownload, QLiveDownload};
+use crate::state::Outcome;
+use crate::App;
+
+/// Unchanged reports are sent again this often, well within Plume's 30-minute expiry.
+const REFRESH: i64 = 5 * 60;
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Pass {
+    pub at: i64,
+    pub ok: bool,
+    pub reported: usize,
+    pub error: Option<String>,
+}
+
+pub async fn run(app: App) {
+    let every = app.cfg.progress_interval.unwrap_or(Duration::from_secs(20));
+    let mut sent: HashMap<String, (AcquisitionProgress, i64)> = HashMap::new();
+    loop {
+        let now = chrono::Utc::now().timestamp();
+        let pass = match pass(&app, &mut sent, now).await {
+            Ok(n) => Pass {
+                at: now,
+                ok: true,
+                reported: n,
+                error: None,
+            },
+            Err(e) => {
+                tracing::debug!(error = %format!("{e:#}"), "progress pass failed");
+                Pass {
+                    at: now,
+                    ok: false,
+                    reported: 0,
+                    error: Some(format!("{e:#}")),
+                }
+            }
+        };
+        app.health.lock().await.progress = Some(pass);
+        tokio::time::sleep(every).await;
+    }
+}
+
+fn p(stage: AcquisitionStage, detail: impl Into<String>) -> AcquisitionProgress {
+    let d: String = detail.into();
+    AcquisitionProgress {
+        stage,
+        percent: None,
+        eta_secs: None,
+        detail: (!d.is_empty()).then_some(d),
+        source: Some("questarr".into()),
+        updated_at: 0,
+    }
+}
+
+fn find_live<'a>(d: &QGameDownload, live: &'a [QLiveDownload]) -> Option<&'a QLiveDownload> {
+    live.iter()
+        .find(|l| l.downloader_id == d.downloader_id && l.id.eq_ignore_ascii_case(&d.download_hash))
+}
+
+/// Newest download first (`addedAt` is a number of milliseconds or a date string).
+fn newest(downloads: &[QGameDownload]) -> Option<&QGameDownload> {
+    downloads.iter().max_by(|a, b| {
+        let key = |v: &serde_json::Value| match v {
+            serde_json::Value::Number(n) => n.as_f64().unwrap_or(0.0).to_string(),
+            serde_json::Value::String(s) => s.clone(),
+            _ => String::new(),
+        };
+        let (ka, kb) = (key(&a.added_at), key(&b.added_at));
+        match (a.added_at.as_f64(), b.added_at.as_f64()) {
+            (Some(x), Some(y)) => x.total_cmp(&y),
+            _ => ka.cmp(&kb),
+        }
+    })
+}
+
+/// Progress of one download, from Questarr's record and the download client's live view.
+pub fn download_stage(d: &QGameDownload, live: Option<&QLiveDownload>) -> AcquisitionProgress {
+    use AcquisitionStage as S;
+    let title = d.download_title.clone();
+    if let Some(l) = live {
+        return match l.status.as_str() {
+            "downloading" => AcquisitionProgress {
+                percent: Some(l.progress.clamp(0.0, 100.0)),
+                eta_secs: l
+                    .eta
+                    .filter(|e| e.is_finite() && *e >= 0.0)
+                    .map(|e| e as u64),
+                ..p(S::Downloading, title)
+            },
+            "paused" => AcquisitionProgress {
+                percent: Some(l.progress.clamp(0.0, 100.0)),
+                ..p(S::Paused, title)
+            },
+            "error" => p(S::Failed, d.error_message.clone().unwrap_or(title)),
+            "manual_review_required" => p(S::NeedsAttention, "The import needs a look in Questarr"),
+            _ => p(S::Importing, title),
+        };
+    }
+    match d.status.as_str() {
+        "downloading" => p(S::Queued, title),
+        "paused" => p(S::Paused, title),
+        "failed" | "error" => p(S::Failed, d.error_message.clone().unwrap_or(title)),
+        _ => p(S::Importing, "Waiting for Plume to pick it up"),
+    }
+}
+
+fn is_active(d: &QGameDownload) -> bool {
+    !matches!(
+        d.status.as_str(),
+        "completed" | "imported" | "failed" | "error"
+    )
+}
+
+/// A wishlist item's progress.
+pub fn wishlist_stage(
+    game: &QGame,
+    downloads: &[QGameDownload],
+    live: &[QLiveDownload],
+) -> AcquisitionProgress {
+    use AcquisitionStage as S;
+    if let Some(d) = newest(downloads) {
+        return download_stage(d, find_live(d, live));
+    }
+    match game.status.as_str() {
+        "wanted" if game.search_results_available => p(
+            S::NeedsAttention,
+            "Releases were found but none could be picked automatically; choose one in Questarr",
+        ),
+        "wanted" => p(S::Searching, "Waiting for Questarr's next search"),
+        _ => p(
+            S::Importing,
+            "In Questarr's library; waiting for Plume to pick it up",
+        ),
+    }
+}
+
+/// A library game's update progress, if there is anything to say.
+pub fn update_stage(
+    game: &QGame,
+    downloads: &[QGameDownload],
+    live: &[QLiveDownload],
+) -> Option<AcquisitionProgress> {
+    if let Some(d) = downloads.iter().rfind(|d| is_active(d)) {
+        let mut s = download_stage(d, find_live(d, live));
+        if s.stage == AcquisitionStage::Importing && s.detail.is_none() {
+            s.detail = Some("Update".into());
+        }
+        return Some(s);
+    }
+    game.update_search_results_available.then(|| {
+        p(
+            AcquisitionStage::UpdateAvailable,
+            "A newer version was found; get it in Questarr",
+        )
+    })
+}
+
+/// The Questarr game for a Plume wishlist title, by IGDB id or title.
+fn match_wish<'a>(
+    games: &'a [QGame],
+    igdb: Option<u64>,
+    title: &str,
+    known_id: Option<&str>,
+) -> Option<&'a QGame> {
+    if let Some(id) = known_id {
+        if let Some(g) = games.iter().find(|g| g.id == id) {
+            return Some(g);
+        }
+    }
+    if let Some(i) = igdb {
+        if let Some(g) = games.iter().find(|g| g.igdb_id == Some(i)) {
+            return Some(g);
+        }
+    }
+    let key = normalize_title(title);
+    (!key.is_empty())
+        .then(|| games.iter().find(|g| normalize_title(&g.title) == key))
+        .flatten()
+}
+
+/// The Questarr game for a Plume library game: same folder, Steam id, or title.
+fn match_library<'a>(games: &'a [QGame], g: &GameInfo) -> Option<&'a QGame> {
+    let folder = |q: &QGame| {
+        q.library_path.as_deref().and_then(|p| {
+            p.trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .map(normalize_title)
+        })
+    };
+    let id_key = normalize_title(&g.id);
+    games
+        .iter()
+        .find(|q| folder(q).is_some_and(|f| !f.is_empty() && f == id_key))
+        .or_else(|| {
+            g.meta.steam_appid.and_then(|s| {
+                games
+                    .iter()
+                    .find(|q| q.steam_app_id == Some(s) && q.status != "wanted")
+            })
+        })
+        .or_else(|| {
+            let key = normalize_title(&g.title);
+            games
+                .iter()
+                .find(|q| q.status != "wanted" && normalize_title(&q.title) == key)
+        })
+}
+
+async fn pass(
+    app: &App,
+    sent: &mut HashMap<String, (AcquisitionProgress, i64)>,
+    now: i64,
+) -> anyhow::Result<usize> {
+    let Some(session) = &app.session else {
+        return Ok(0);
+    };
+    let wishlist = app.plume.wishlist().await?;
+    let library = app.plume.games().await?;
+    let games = session
+        .call(|c, t| async move { c.games(&t).await })
+        .await?;
+    let live = session
+        .call(|c, t| async move { c.live_downloads(&t).await })
+        .await
+        .unwrap_or_default();
+    let summary = session
+        .call(|c, t| async move { c.get_json(&t, "/api/downloads/summary").await })
+        .await
+        .unwrap_or_default();
+    let mut want: HashMap<String, AcquisitionProgress> = HashMap::new();
+    let downloads_of = |id: String| {
+        let s = session.clone();
+        async move {
+            s.call(|c, t| {
+                let id = id.clone();
+                async move { c.game_downloads(&t, &id).await }
+            })
+            .await
+            .unwrap_or_default()
+        }
+    };
+
+    let state = app.state.lock().await.snapshot();
+    for item in wishlist
+        .iter()
+        .filter(|i| i.status != WishlistStatus::Available)
+    {
+        let entry = state.get(&item.id.to_string());
+        if entry.is_some_and(|e| e.outcome == Outcome::NotFound) {
+            want.insert(
+                format!("wishlist/{}", item.id),
+                p(
+                    AcquisitionStage::NotFound,
+                    "Questarr could not match this title on IGDB",
+                ),
+            );
+            continue;
+        }
+        let known = entry.and_then(|e| e.questarr_id.as_deref());
+        let Some(g) = match_wish(&games, item.igdb_id, &item.title, known) else {
+            continue;
+        };
+        let downloads = downloads_of(g.id.clone()).await;
+        want.insert(
+            format!("wishlist/{}", item.id),
+            wishlist_stage(g, &downloads, &live),
+        );
+    }
+
+    for g in &library {
+        let Some(q) = match_library(&games, g) else {
+            continue;
+        };
+        // Only games with a download that is not finished are looked at in detail.
+        let top = summary[&q.id]["topStatus"].as_str().unwrap_or("completed");
+        let downloads = if matches!(top, "downloading" | "paused") {
+            downloads_of(q.id.clone()).await
+        } else {
+            Vec::new()
+        };
+        if let Some(s) = update_stage(q, &downloads, &live) {
+            want.insert(format!("games/{}", g.id), s);
+        }
+    }
+
+    // Send what changed (or is due for a refresh); clear what is gone.
+    let mut reported = 0;
+    for (target, prog) in &want {
+        let due = match sent.get(target) {
+            Some((last, at)) => last != prog || now - at >= REFRESH,
+            None => true,
+        };
+        if due {
+            app.plume.put_progress(target, Some(prog)).await?;
+            sent.insert(target.clone(), (prog.clone(), now));
+        }
+        reported += 1;
+    }
+    let gone: Vec<String> = sent
+        .keys()
+        .filter(|t| !want.contains_key(*t))
+        .cloned()
+        .collect();
+    for target in gone {
+        // A wishlist item that became available is cleared by Plume itself; ignore errors.
+        let _ = app.plume.put_progress(&target, None).await;
+        sent.remove(&target);
+    }
+    Ok(reported)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game(status: &str) -> QGame {
+        QGame {
+            id: "g1".into(),
+            title: "Kaizen".into(),
+            status: status.into(),
+            ..Default::default()
+        }
+    }
+
+    fn dl(status: &str, added: i64) -> QGameDownload {
+        QGameDownload {
+            downloader_id: "tb".into(),
+            download_hash: format!("H{added}"),
+            download_title: format!("Kaizen-{added}"),
+            status: status.into(),
+            added_at: added.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn wishlist_stages() {
+        use AcquisitionStage as S;
+        assert_eq!(
+            wishlist_stage(&game("wanted"), &[], &[]).stage,
+            S::Searching
+        );
+        let mut found = game("wanted");
+        found.search_results_available = true;
+        assert_eq!(wishlist_stage(&found, &[], &[]).stage, S::NeedsAttention);
+        // The newest download decides; the live view gives the percentage.
+        let live = vec![QLiveDownload {
+            id: "h2".into(),
+            downloader_id: "tb".into(),
+            status: "downloading".into(),
+            progress: 43.5,
+            eta: Some(120.0),
+            ..Default::default()
+        }];
+        let s = wishlist_stage(
+            &game("downloading"),
+            &[dl("failed", 1), dl("downloading", 2)],
+            &live,
+        );
+        assert_eq!(s.stage, S::Downloading);
+        assert_eq!(s.percent, Some(43.5));
+        assert_eq!(s.eta_secs, Some(120));
+        assert_eq!(s.detail.as_deref(), Some("Kaizen-2"));
+        // Finished in the client, not yet in Plume.
+        assert_eq!(
+            wishlist_stage(&game("owned"), &[dl("completed", 3)], &[]).stage,
+            S::Importing
+        );
+        let mut f = dl("failed", 4);
+        f.error_message = Some("no seeders".into());
+        let s = wishlist_stage(&game("wanted"), &[f], &[]);
+        assert_eq!(
+            (s.stage, s.detail.as_deref()),
+            (S::Failed, Some("no seeders"))
+        );
+    }
+
+    #[test]
+    fn update_stages() {
+        let mut g = game("owned");
+        assert!(update_stage(&g, &[dl("completed", 1)], &[]).is_none());
+        g.update_search_results_available = true;
+        assert_eq!(
+            update_stage(&g, &[], &[]).unwrap().stage,
+            AcquisitionStage::UpdateAvailable
+        );
+        assert_eq!(
+            update_stage(&g, &[dl("downloading", 2)], &[])
+                .unwrap()
+                .stage,
+            AcquisitionStage::Queued
+        );
+    }
+
+    #[test]
+    fn library_matching_prefers_the_folder() {
+        let mut a = game("owned");
+        a.id = "a".into();
+        a.title = "Undertale".into();
+        a.library_path = Some("/games/Undertale".into());
+        let mut b = game("wanted");
+        b.id = "b".into();
+        b.title = "Undertale".into();
+        let info: GameInfo = serde_json::from_value(serde_json::json!({
+            "id": "undertale", "title": "UNDERTALE", "version": null, "total_size": 0,
+            "file_count": 0, "manifest_hash": "", "has_cover": false, "platforms": [],
+            "meta": {}, "latest_save": null, "updated_at": 0
+        }))
+        .unwrap();
+        assert_eq!(
+            match_library(&[b.clone(), a.clone()], &info).unwrap().id,
+            "a"
+        );
+        assert_eq!(
+            match_wish(&[a, b], None, "Undertale", Some("b"))
+                .unwrap()
+                .id,
+            "b"
+        );
+    }
+}

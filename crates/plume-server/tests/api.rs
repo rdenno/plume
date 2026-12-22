@@ -774,3 +774,243 @@ async fn dashboard_and_assets() {
         .unwrap();
     assert_eq!(r.status(), 404);
 }
+
+#[tokio::test]
+async fn webhooks_registered_at_runtime_replace_config_ones_and_survive_restart() {
+    use axum::{extract::State, http::HeaderMap, routing::post, Router};
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+
+    type Msg = (HeaderMap, Vec<u8>);
+    let (tx, mut rx) = mpsc::unbounded_channel::<Msg>();
+    let app = Router::new()
+        .route(
+            "/hook",
+            post(
+                |State(tx): State<Arc<mpsc::UnboundedSender<Msg>>>,
+                 h: HeaderMap,
+                 b: axum::body::Bytes| async move {
+                    let _ = tx.send((h, b.to_vec()));
+                },
+            ),
+        )
+        .with_state(Arc::new(tx));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hook_url = format!("http://{}/hook", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+
+    // plume.toml has the same receiver with an old secret.
+    let old = hook_url.clone();
+    let s = TestServer::start_with(move |c| {
+        c.webhooks = vec![plume_server::WebhookConfig {
+            url: old,
+            events: vec![],
+            secret: Some("old".into()),
+        }];
+    })
+    .await;
+
+    for (body, code) in [
+        (json!({"url": "ftp://x"}), 400),
+        (json!({"url": hook_url, "events": ["nope"]}), 400),
+    ] {
+        let r = s
+            .client
+            .put(s.url("/webhooks/plume-questarr"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), code, "{body}");
+    }
+    let r = s
+        .client
+        .put(s.url("/webhooks/bad name"))
+        .json(&json!({"url": hook_url}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+
+    let r = s
+        .client
+        .put(s.url("/webhooks/plume-questarr"))
+        .json(&json!({"url": hook_url, "events": ["wishlist.added"], "secret": "new"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let list: Vec<WebhookInfo> = s
+        .get("/webhooks")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list.len(), 2);
+    assert!(list.iter().all(|w| w.has_secret));
+    assert!(!serde_json::to_string(&list).unwrap().contains("new\""));
+
+    s.client
+        .post(s.url("/wishlist"))
+        .json(&json!({"title": "Hades"}))
+        .send()
+        .await
+        .unwrap();
+    let (headers, body) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    // One delivery, signed with the registered secret.
+    assert_eq!(
+        headers[HDR_SIGNATURE].to_str().unwrap(),
+        plume_server::webhooks::sign("new", &body)
+    );
+    assert!(tokio::time::timeout(Duration::from_millis(300), rx.recv())
+        .await
+        .is_err());
+
+    // Kept in the database: a fresh state loads it.
+    let rows = plume_server::db::list_webhooks(s.state.db()).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    let r = s
+        .client
+        .delete(s.url("/webhooks/plume-questarr"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let r = s
+        .client
+        .delete(s.url("/webhooks/plume-questarr"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 404);
+}
+
+#[tokio::test]
+async fn acquisition_progress_shows_on_wishlist_items_and_games() {
+    let s = TestServer::start_prepared(
+        |lib| write_game(lib, "hades", &[("Hades.exe", b"1")], None),
+        |_| {},
+    )
+    .await;
+    let item: WishlistItem = s
+        .client
+        .post(s.url("/wishlist"))
+        .json(&json!({"title": "Celeste"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(item.progress.is_none());
+    let r = s
+        .client
+        .put(s.url(&format!("/wishlist/{}/progress", item.id)))
+        .json(
+            &json!({"stage": "downloading", "percent": 143.0, "eta_secs": 60,
+                      "detail": "Celeste-RUNE", "source": "questarr"}),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let list: Vec<WishlistItem> = s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let p = list[0].progress.clone().expect("progress");
+    assert_eq!(p.stage, AcquisitionStage::Downloading);
+    assert_eq!(p.percent, Some(100.0), "clamped");
+    assert_eq!(p.detail.as_deref(), Some("Celeste-RUNE"));
+    assert!(p.updated_at > 0);
+
+    // Unknown targets and stages are refused.
+    let r = s
+        .client
+        .put(s.url("/wishlist/999/progress"))
+        .json(&json!({"stage": "downloading"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 404);
+    let r = s
+        .client
+        .put(s.url(&format!("/wishlist/{}/progress", item.id)))
+        .json(&json!({"stage": "teleporting"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 422);
+
+    // Fulfilled: no progress shown any more.
+    s.client
+        .patch(s.url(&format!("/wishlist/{}", item.id)))
+        .json(&json!({"status": "available"}))
+        .send()
+        .await
+        .unwrap();
+    let list: Vec<WishlistItem> = s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(list[0].progress.is_none());
+
+    // Library game: an update on its way.
+    let r = s
+        .client
+        .put(s.url("/games/hades/progress"))
+        .json(&json!({"stage": "update_available", "detail": "v1.2"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let g: GameInfo = s
+        .get("/games/hades")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        g.acquisition.map(|a| a.stage),
+        Some(AcquisitionStage::UpdateAvailable)
+    );
+    let all: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    assert!(all[0].acquisition.is_some());
+    s.client
+        .delete(s.url("/games/hades/progress"))
+        .send()
+        .await
+        .unwrap();
+    let g: GameInfo = s
+        .get("/games/hades")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(g.acquisition.is_none());
+    let r = s
+        .client
+        .put(s.url("/games/nope/progress"))
+        .json(&json!({"stage": "queued"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 404);
+}

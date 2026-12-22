@@ -3,7 +3,10 @@
 use std::time::Duration;
 
 use anyhow::{bail, Context};
-use plume_core::api::{ScanReport, ServerInfo, WishlistItem, WishlistStatus};
+use plume_core::api::{
+    AcquisitionProgress, GameInfo, ScanReport, ServerInfo, WebhookRegistration, WishlistItem,
+    WishlistStatus,
+};
 use serde_json::json;
 
 #[derive(Clone)]
@@ -93,5 +96,46 @@ impl PlumeClient {
             )
             .await?;
         Ok(r.json().await?)
+    }
+
+    pub async fn games(&self) -> anyhow::Result<Vec<GameInfo>> {
+        let r = self
+            .send(self.req(reqwest::Method::GET, "/games"), "GET /games")
+            .await?;
+        Ok(r.json().await?)
+    }
+
+    /// `PUT /webhooks/{name}`. `Ok(false)` when this Plume is too old to have the route.
+    pub async fn register_webhook(
+        &self,
+        name: &str,
+        reg: &WebhookRegistration,
+    ) -> anyhow::Result<bool> {
+        let resp = self
+            .req(reqwest::Method::PUT, &format!("/webhooks/{name}"))
+            .json(reg)
+            .send()
+            .await
+            .context("plume: PUT /webhooks/{name}")?;
+        match resp.status() {
+            s if s.is_success() => Ok(true),
+            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED => Ok(false),
+            s => bail!("plume: PUT /webhooks/{name} returned HTTP {s}"),
+        }
+    }
+
+    /// Report progress for `wishlist/{id}` or `games/{id}`; `None` clears it.
+    pub async fn put_progress(
+        &self,
+        target: &str,
+        p: Option<&AcquisitionProgress>,
+    ) -> anyhow::Result<()> {
+        let path = format!("/{target}/progress");
+        let r = match p {
+            Some(p) => self.req(reqwest::Method::PUT, &path).json(p),
+            None => self.req(reqwest::Method::DELETE, &path),
+        };
+        self.send(r, "PUT progress").await?;
+        Ok(())
     }
 }

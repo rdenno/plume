@@ -220,7 +220,7 @@ async fn env_with(items: Vec<Value>, delays: &[u64], login: Option<(&str, &str)>
         plume_token: Some("ptok".into()),
         plume_webhook_secret: Some("psecret".into()),
         questarr_url: qurl,
-        questarr_api_key: "qkey".into(),
+        questarr_api_key: Some("qkey".into()),
         questarr_webhook_secret: Some("qsecret-qsecret-1".into()),
         bind: "127.0.0.1:0".into(),
         state_path: dir.path().join("state.json"),
@@ -229,6 +229,15 @@ async fn env_with(items: Vec<Value>, delays: &[u64], login: Option<(&str, &str)>
         annotate_notes: true,
         questarr_login: login.map(|(u, p)| (u.to_string(), p.to_string())),
         search_delay: Duration::from_millis(100),
+        public_url: None,
+        bootstrap: false,
+        questarr_igdb: None,
+        configure: false,
+        library_root: None,
+        updates: None,
+        progress_interval: None,
+        prowlarr: None,
+        flaresolverr_url: None,
     };
     let app = App::new(cfg).unwrap();
     let base = serve(server::router(app.clone())).await;
