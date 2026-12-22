@@ -1,7 +1,7 @@
 <script lang="ts">
   /** What the Android back button closes. Components with local state register their own. */
   import { store } from "./store.svelte";
-  import { discover } from "./discover.svelte";
+  import { discover } from "./discover-state.svelte";
   import { backLayer } from "./back";
 
   const away = $derived(store.view !== store.home);
