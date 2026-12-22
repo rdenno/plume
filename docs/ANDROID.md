@@ -136,8 +136,10 @@ a failure, matching lines of the app's own Android log. If a stage says it was k
 9), Android's limit on background processes is a likely cause; **Developer options → Disable
 child process restrictions** lifts it (not tried).
 
-**Verified so far:** the install and the whole self test, with the real downloads, on an x86 PC
-running the ARM64 binaries under `qemu-user` with the C library of an Android 9 system image.
+**Verified so far:** unpacking and checksumming the real component files and then the whole self
+test, on an x86 PC running the ARM64 binaries under `qemu-user` with the C library of an Android 9
+system image. (The files were fetched separately there: Plume's own downloader has only run
+against a test server.)
 There, every stage passes, but the two x86 stages only with `FEX_TSOENABLED=0`; the fault looks
 like a `qemu` bug (the address is exactly 512 bytes off, a negative store offset read as
 unsigned), so a phone should not show it. **Not verified:** anything on a real device,
