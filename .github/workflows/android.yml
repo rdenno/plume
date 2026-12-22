@@ -1,10 +1,16 @@
 name: Android
 
-# Builds an installable arm64 APK and uploads it as an artifact (see docs/ANDROID.md).
+# Builds an installable arm64 APK and uploads it as an artifact (see docs/ANDROID.md). On main
+# it runs as part of the Release workflow, which passes the release version.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Release version written into the app before building (MAJOR.MINOR.PATCH)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -14,7 +20,7 @@ env:
   NDK_VERSION: 28.2.13676358
 
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -22,6 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Stamp the release version
+        if: inputs.version != ''
+        run: node .github/scripts/stamp-version.mjs "${{ inputs.version }}"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
