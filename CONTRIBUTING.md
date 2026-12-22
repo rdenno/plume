@@ -23,6 +23,11 @@ cd src-tauri && cargo build
 CI runs the same commands plus a Docker build. The code is formatted with default `rustfmt`
 settings; there is no `rustfmt.toml`.
 
+Every merge into `main` publishes a GitHub release (`.github/workflows/release.yml`): server
+binaries, desktop installers and the Android APK. Its version is the workspace version in
+`Cargo.toml` with the patch number counted up from the previous release (`v0.1.0`, `v0.1.1`,
+...); raise the version in `Cargo.toml` to start a new minor or major series.
+
 ## Guidelines
 
 - Shared types and logic belong in `plume-core`; keep server and client thin.
