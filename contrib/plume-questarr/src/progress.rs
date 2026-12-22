@@ -257,6 +257,7 @@ async fn pass(
     };
 
     let state = app.state.lock().await.snapshot();
+    let mut resend = false;
     for item in wishlist
         .iter()
         .filter(|i| i.status != WishlistStatus::Available)
@@ -274,6 +275,12 @@ async fn pass(
         }
         let known = entry.and_then(|e| e.questarr_id.as_deref());
         let Some(g) = match_wish(&games, item.igdb_id, &item.title, known) else {
+            // Sent before, but Questarr no longer has it (removed there): the next reconcile
+            // sends it again, while it is still wanted in Plume.
+            if entry.is_some() && app.state.lock().await.resend_if_gone(item.id, now) {
+                tracing::info!(item = item.id, title = %item.title, "game gone from Questarr; sending it again");
+                resend = true;
+            }
             continue;
         };
         let downloads = downloads_of(g.id.clone()).await;
@@ -297,6 +304,18 @@ async fn pass(
         if let Some(s) = update_stage(q, &downloads, &live) {
             want.insert(format!("games/{}", g.id), s);
         }
+    }
+
+    if resend {
+        if let Err(e) = app.state.lock().await.save() {
+            tracing::warn!(error = %e, "saving state");
+        }
+        let app = app.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::sync::reconcile(&app).await {
+                tracing::warn!(error = %e, "reconcile after a game left Questarr failed");
+            }
+        });
     }
 
     // Send what changed (or is due for a refresh); clear what is gone.
