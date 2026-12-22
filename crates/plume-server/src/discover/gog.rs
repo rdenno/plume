@@ -68,18 +68,13 @@ pub fn is_bundle_title(title: &str) -> bool {
     {
         return true;
     }
-    // "1+2", "1+2+3", "1 & 2", "DOOM + DOOM II"
-    let joined = |sep: char| {
-        t.split(sep).count() > 1
-            && t.split(sep)
-                .all(|part| part.trim().chars().any(char::is_alphanumeric))
-    };
-    let num_join =
-        t.as_bytes().windows(3).any(|w| {
-            w[0].is_ascii_digit() && (w[1] == b'+' || w[1] == b'&') && w[2].is_ascii_digit()
-        }) || t.contains(" & 2")
-            || t.contains("1 & ");
-    num_join || joined('+')
+    // "1+2", "1+2+3", "1 + 2", "1 & 2". A "+" between names is not enough: "Diablo + Hellfire"
+    // is one game with its expansion (so "DOOM + DOOM II" stays too).
+    let compact: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+    compact
+        .as_bytes()
+        .windows(3)
+        .any(|w| w[0].is_ascii_digit() && (w[1] == b'+' || w[1] == b'&') && w[2].is_ascii_digit())
 }
 
 impl CatalogQuery {
@@ -640,7 +635,6 @@ mod bundle_tests {
             "Lands of Lore® 1+2",
             "Mortal Kombat 1+2+3",
             "Space Quest 4+5+6",
-            "DOOM + DOOM II",
             "Star Wars®: Rebel Assault 1 + 2",
         ] {
             assert!(is_bundle_title(t), "{t} is a bundle");
@@ -657,6 +651,7 @@ mod bundle_tests {
             "STAR WARS™: TIE Fighter Special Edition",
             "Planescape: Torment: Enhanced Edition",
             "Wallace & Gromit's Grand Adventures",
+            "Diablo + Hellfire",
             "Songs of Rats - Deluxe Edition",
         ] {
             assert!(!is_bundle_title(t), "{t} is one game");
