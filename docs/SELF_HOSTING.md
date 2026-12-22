@@ -448,6 +448,20 @@ volume for them. The image includes `innoextract` and `p7zip-full`.
 The container runs as an unprivileged user (uid 10001); make `./data` writable by it:
 `sudo chown -R 10001 data`.
 
+The compose file configures the server through environment variables only. To use settings that
+only exist in the TOML file (such as `[[webhooks]]`), put a `plume.toml` in `./data` and point
+`PLUME_CONFIG` at it, for example in a `docker-compose.override.yml` next to the compose file
+(Compose reads it automatically, and it keeps `docker-compose.yml` unchanged for updates):
+
+```yaml
+services:
+  plume-server:
+    environment:
+      PLUME_CONFIG: /data/plume.toml
+```
+
+Without `PLUME_CONFIG` the file is ignored silently: webhook receivers then never get an event.
+
 ## Backups
 
 Everything stateful is in `data_dir`:
