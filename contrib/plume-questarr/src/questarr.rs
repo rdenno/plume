@@ -111,4 +111,75 @@ impl QuestarrClient {
         }
         Ok(r.json().await?)
     }
+
+    // ----- Session routes (JWT), used only by the optional search after import. -----
+    // Integration API keys cannot reach these; a bearer JWT is exempt from Questarr's CSRF check.
+
+    /// `POST /api/auth/login`; returns the session token (valid 7 days).
+    pub async fn login(&self, username: &str, password: &str) -> anyhow::Result<String> {
+        #[derive(Deserialize)]
+        struct Login {
+            token: String,
+        }
+        let r = self
+            .http
+            .post(format!("{}/api/auth/login", self.base))
+            .json(&serde_json::json!({ "username": username, "password": password }))
+            .send()
+            .await
+            .context("questarr: POST /api/auth/login")?;
+        let status = r.status();
+        if !status.is_success() {
+            bail!("questarr: login returned HTTP {status}");
+        }
+        Ok(r.json::<Login>()
+            .await
+            .context("questarr: login response")?
+            .token)
+    }
+
+    /// `PATCH /api/settings` with `lastAutoSearch: null`, so the next auto-search run is not held
+    /// back by the user's Search interval. Returns the HTTP status for the caller to judge.
+    pub async fn clear_last_auto_search(&self, token: &str) -> anyhow::Result<reqwest::StatusCode> {
+        let r = self
+            .http
+            .patch(format!("{}/api/settings", self.base))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "lastAutoSearch": null }))
+            .send()
+            .await
+            .context("questarr: PATCH /api/settings")?;
+        Ok(r.status())
+    }
+
+    /// `POST /api/system/tasks/:name/run`: 202 started, 409 already running.
+    pub async fn run_task(&self, token: &str, name: &str) -> anyhow::Result<reqwest::StatusCode> {
+        let r = self
+            .http
+            .post(format!("{}/api/system/tasks/{name}/run", self.base))
+            .bearer_auth(token)
+            .send()
+            .await
+            .with_context(|| format!("questarr: POST /api/system/tasks/{name}/run"))?;
+        Ok(r.status())
+    }
+}
+
+/// Whether a key scope may call `POST /api/integration/wishlist/import`.
+/// Questarr grants it to `library:write` and `all`; `admin` does not include it.
+pub fn scope_can_import(scope: &str) -> bool {
+    scope == "all" || scope.split([',', ' ']).any(|s| s == "library:write")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scope_can_import;
+
+    #[test]
+    fn import_scopes() {
+        assert!(scope_can_import("library:write"));
+        assert!(scope_can_import("all"));
+        assert!(!scope_can_import("admin"));
+        assert!(!scope_can_import("read"));
+    }
 }

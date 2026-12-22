@@ -43,6 +43,14 @@ pub struct Args {
     /// Write "Sent to Questarr" notes on Plume wishlist items (default true).
     #[arg(long, env = "ANNOTATE_NOTES")]
     pub annotate_notes: Option<bool>,
+    /// Questarr login. With both set, Questarr's auto-search starts right after an import adds games.
+    #[arg(long, env = "QUESTARR_USERNAME")]
+    pub questarr_username: Option<String>,
+    #[arg(long, env = "QUESTARR_PASSWORD", hide_env_values = true)]
+    pub questarr_password: Option<String>,
+    /// Wait after an import before searching, so several imports cause one search (default 60s).
+    #[arg(long, env = "SEARCH_AFTER_IMPORT_DELAY")]
+    pub search_after_import_delay: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -59,6 +67,9 @@ pub struct FileConfig {
     pub reconcile_minutes: Option<u64>,
     pub scan_delays: Option<String>,
     pub annotate_notes: Option<bool>,
+    pub questarr_username: Option<String>,
+    pub questarr_password: Option<String>,
+    pub search_after_import_delay: Option<String>,
 }
 
 #[derive(Clone)]
@@ -74,6 +85,9 @@ pub struct Config {
     pub reconcile_interval: Option<Duration>,
     pub scan_delays: Vec<Duration>,
     pub annotate_notes: bool,
+    /// Questarr username and password, for search after import. None disables it.
+    pub questarr_login: Option<(String, String)>,
+    pub search_delay: Duration,
 }
 
 // Secrets must never reach logs, even through `{:?}`.
@@ -87,6 +101,8 @@ impl std::fmt::Debug for Config {
             .field("reconcile_interval", &self.reconcile_interval)
             .field("scan_delays", &self.scan_delays)
             .field("annotate_notes", &self.annotate_notes)
+            .field("search_after_import", &self.questarr_login.is_some())
+            .field("search_delay", &self.search_delay)
             .finish_non_exhaustive()
     }
 }
@@ -150,6 +166,23 @@ impl Config {
             .scan_delays
             .or(file.scan_delays)
             .unwrap_or_else(|| "30s,2m,10m".into());
+        // Not trimmed like the other values: a password may start or end with a space.
+        let username = non_empty(args.questarr_username.or(file.questarr_username));
+        let password = args
+            .questarr_password
+            .or(file.questarr_password)
+            .filter(|p| !p.is_empty());
+        let questarr_login = match (username, password) {
+            (Some(u), Some(p)) => Some((u, p)),
+            (None, None) => None,
+            _ => bail!("set both QUESTARR_USERNAME and QUESTARR_PASSWORD, or neither"),
+        };
+        let search_delay = parse_duration(
+            &args
+                .search_after_import_delay
+                .or(file.search_after_import_delay)
+                .unwrap_or_else(|| "60s".into()),
+        )?;
         Ok(Config {
             plume_url,
             plume_token: non_empty(args.plume_token.or(file.plume_token)),
@@ -171,6 +204,8 @@ impl Config {
             reconcile_interval: (minutes > 0).then(|| Duration::from_secs(minutes * 60)),
             scan_delays: parse_delays(&delays)?,
             annotate_notes: args.annotate_notes.or(file.annotate_notes).unwrap_or(true),
+            questarr_login,
+            search_delay,
         })
     }
 }
@@ -215,6 +250,33 @@ mod tests {
         assert_eq!(c.bind, "0.0.0.0:7879");
         assert!(c.annotate_notes);
         assert!(!format!("{c:?}").contains("api_key"));
+        assert!(c.questarr_login.is_none());
+        assert_eq!(c.search_delay, Duration::from_secs(60));
         assert!(Config::resolve(Args::default()).is_err());
+    }
+
+    #[test]
+    fn questarr_login_needs_both_and_stays_out_of_debug() {
+        let base = || Args {
+            plume_url: Some("http://p".into()),
+            questarr_url: Some("http://q".into()),
+            questarr_api_key: Some("k".into()),
+            ..Default::default()
+        };
+        let c = Config::resolve(Args {
+            questarr_username: Some("me".into()),
+            questarr_password: Some("hunter2".into()),
+            search_after_import_delay: Some("5s".into()),
+            ..base()
+        })
+        .unwrap();
+        assert_eq!(c.questarr_login, Some(("me".into(), "hunter2".into())));
+        assert_eq!(c.search_delay, Duration::from_secs(5));
+        assert!(!format!("{c:?}").contains("hunter2"));
+        assert!(Config::resolve(Args {
+            questarr_username: Some("me".into()),
+            ..base()
+        })
+        .is_err());
     }
 }

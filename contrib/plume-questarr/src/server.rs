@@ -40,6 +40,10 @@ pub fn router(app: App) -> Router {
 async fn healthz(State(app): State<App>) -> Json<Value> {
     let counts = app.state.lock().await.counts();
     let h = app.health.lock().await.clone();
+    let search_last = match &app.search {
+        Some(s) => s.last().await,
+        None => None,
+    };
     Json(json!({
         "status": "ok",
         "plume_reachable": h.plume_ok,
@@ -47,6 +51,10 @@ async fn healthz(State(app): State<App>) -> Json<Value> {
         "last_reconcile": h.last_reconcile,
         "synced": counts,
         "pending_scan_schedules": app.scans.pending(),
+        "search_after_import": {
+            "enabled": app.search.is_some(),
+            "last": search_last,
+        },
     }))
 }
 
@@ -133,9 +141,12 @@ pub async fn preflight(app: &App) -> bool {
         Ok(p) => {
             tracing::info!(service = %p.service, version = %p.version, scope = ?p.scope, "questarr reachable");
             if let Some(s) = &p.scope {
-                if s != "admin" && !s.contains("library:write") {
-                    tracing::error!(scope = %s, "questarr API key lacks the library:write scope; wishlist import will fail");
+                if !crate::questarr::scope_can_import(s) {
+                    tracing::error!(scope = %s, "questarr API key needs the library:write or all scope; wishlist import will fail");
                 }
+            }
+            if let Some(search) = &app.search {
+                search.check_login().await;
             }
             true
         }

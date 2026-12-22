@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use plume_core::api::{HDR_EVENT, HDR_SIGNATURE};
@@ -25,6 +25,14 @@ type Plume = Arc<Mutex<PlumeMock>>;
 #[derive(Default)]
 struct QuestarrMock {
     imports: Vec<(Value, Option<String>)>,
+    logins: usize,
+    /// Bodies of `PATCH /api/settings` sent with a valid session.
+    settings: Vec<Value>,
+    task_runs: Vec<String>,
+    /// Answer this many task runs with 409 (already running) first.
+    busy: usize,
+    /// Reject the next request made with the current session (expired token).
+    expire_session: bool,
 }
 type Questarr = Arc<Mutex<QuestarrMock>>;
 
@@ -127,8 +135,68 @@ async fn start_questarr() -> (String, Questarr) {
                 },
             ),
         )
+        .route(
+            "/api/auth/login",
+            post(
+                |State(s): State<Questarr>, Json(b): Json<Value>| async move {
+                    if b["username"] != "me" || b["password"] != "pw" {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"error": "Invalid username or password"})),
+                        );
+                    }
+                    let mut g = s.lock().unwrap();
+                    g.logins += 1;
+                    (
+                        StatusCode::OK,
+                        Json(json!({"token": format!("jwt-{}", g.logins), "user": {"id": "u"}})),
+                    )
+                },
+            ),
+        )
+        .route(
+            "/api/settings",
+            patch(
+                |State(s): State<Questarr>, h: HeaderMap, Json(b): Json<Value>| async move {
+                    let mut g = s.lock().unwrap();
+                    if !session_ok(&mut g, &h) {
+                        return StatusCode::UNAUTHORIZED;
+                    }
+                    g.settings.push(b);
+                    StatusCode::OK
+                },
+            ),
+        )
+        .route(
+            "/api/system/tasks/{name}/run",
+            post(
+                |State(s): State<Questarr>, h: HeaderMap, Path(name): Path<String>| async move {
+                    let mut g = s.lock().unwrap();
+                    if !session_ok(&mut g, &h) {
+                        return StatusCode::UNAUTHORIZED;
+                    }
+                    if g.busy > 0 {
+                        g.busy -= 1;
+                        return StatusCode::CONFLICT;
+                    }
+                    g.task_runs.push(name);
+                    StatusCode::ACCEPTED
+                },
+            ),
+        )
         .with_state(st.clone());
     (serve(r).await, st)
+}
+
+/// Only the token from the latest login is valid.
+fn session_ok(g: &mut QuestarrMock, h: &HeaderMap) -> bool {
+    let want = format!("Bearer jwt-{}", g.logins);
+    let got = h.get("authorization").and_then(|v| v.to_str().ok());
+    if g.expire_session {
+        g.expire_session = false;
+        return false;
+    }
+    g.logins > 0 && got == Some(want.as_str())
 }
 
 struct Env {
@@ -140,6 +208,10 @@ struct Env {
 }
 
 async fn env(items: Vec<Value>, delays: &[u64]) -> Env {
+    env_with(items, delays, None).await
+}
+
+async fn env_with(items: Vec<Value>, delays: &[u64], login: Option<(&str, &str)>) -> Env {
     let (purl, plume) = start_plume(items).await;
     let (qurl, questarr) = start_questarr().await;
     let dir = tempfile::tempdir().unwrap();
@@ -155,6 +227,8 @@ async fn env(items: Vec<Value>, delays: &[u64]) -> Env {
         reconcile_interval: None,
         scan_delays: delays.iter().map(|ms| Duration::from_millis(*ms)).collect(),
         annotate_notes: true,
+        questarr_login: login.map(|(u, p)| (u.to_string(), p.to_string())),
+        search_delay: Duration::from_millis(100),
     };
     let app = App::new(cfg).unwrap();
     let base = serve(server::router(app.clone())).await;
@@ -478,4 +552,117 @@ async fn preflight_reports_health() {
         .unwrap();
     assert_eq!(h["plume_reachable"], true);
     assert_eq!(h["questarr_reachable"], true);
+}
+
+#[tokio::test]
+async fn search_after_import_is_debounced_and_only_follows_added_games() {
+    let e = env_with(vec![], &[], Some(("me", "pw"))).await;
+    // Only existing / not-found games: no search.
+    for (id, t) in [(1, "have it"), (2, "nomatch")] {
+        post_plume_hook(&e, "wishlist.added", wish(id, t, "wanted", None), "psecret").await;
+    }
+    wait_until("two imports", || {
+        e.questarr.lock().unwrap().imports.len() == 2
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(e.questarr.lock().unwrap().task_runs.is_empty());
+
+    // Three added games in quick succession: one search.
+    for (id, t) in [(3, "Hades"), (4, "Celeste"), (5, "Tunic")] {
+        post_plume_hook(&e, "wishlist.added", wish(id, t, "wanted", None), "psecret").await;
+    }
+    wait_until("search", || {
+        !e.questarr.lock().unwrap().task_runs.is_empty()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let q = e.questarr.lock().unwrap();
+    assert_eq!(q.task_runs, vec!["auto-search".to_string()]);
+    assert_eq!(q.settings, vec![json!({"lastAutoSearch": null})]);
+}
+
+#[tokio::test]
+async fn search_after_import_retries_busy_task_and_relogs_on_expiry() {
+    let e = env_with(vec![], &[], Some(("me", "pw"))).await;
+    {
+        let mut q = e.questarr.lock().unwrap();
+        q.busy = 2;
+    }
+    post_plume_hook(
+        &e,
+        "wishlist.added",
+        wish(1, "Hades", "wanted", None),
+        "psecret",
+    )
+    .await;
+    wait_until("search", || {
+        !e.questarr.lock().unwrap().task_runs.is_empty()
+    })
+    .await;
+    assert_eq!(e.questarr.lock().unwrap().settings.len(), 3); // once per attempt
+
+    e.questarr.lock().unwrap().expire_session = true;
+    post_plume_hook(
+        &e,
+        "wishlist.added",
+        wish(2, "Celeste", "wanted", None),
+        "psecret",
+    )
+    .await;
+    wait_until("second search", || {
+        e.questarr.lock().unwrap().task_runs.len() == 2
+    })
+    .await;
+    assert_eq!(e.questarr.lock().unwrap().logins, 2);
+
+    let h: Value = reqwest::get(format!("{}/healthz", e.base))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(h["search_after_import"]["enabled"], true);
+    assert_eq!(h["search_after_import"]["last"]["ok"], true);
+}
+
+#[tokio::test]
+async fn search_after_import_off_without_login_and_bad_login_is_reported() {
+    let e = env(vec![], &[]).await;
+    post_plume_hook(
+        &e,
+        "wishlist.added",
+        wish(1, "Hades", "wanted", None),
+        "psecret",
+    )
+    .await;
+    wait_until("import", || !e.questarr.lock().unwrap().imports.is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(e.questarr.lock().unwrap().logins, 0);
+
+    let e = env_with(vec![], &[], Some(("me", "wrong"))).await;
+    post_plume_hook(
+        &e,
+        "wishlist.added",
+        wish(1, "Hades", "wanted", None),
+        "psecret",
+    )
+    .await;
+    let base = e.base.clone();
+    let mut last = Value::Null;
+    for _ in 0..100 {
+        let h: Value = reqwest::get(format!("{base}/healthz"))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if !h["search_after_import"]["last"].is_null() {
+            last = h["search_after_import"]["last"].clone();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(last["ok"], false);
+    assert!(e.questarr.lock().unwrap().task_runs.is_empty());
 }
