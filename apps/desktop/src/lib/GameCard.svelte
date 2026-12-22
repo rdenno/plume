@@ -46,7 +46,7 @@
 </button>
 
 <style>
-  .card { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; border-radius: calc(10px * var(--rs)); display: grid; gap: 8px; transition: transform .12s; }
+  .card { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; border-radius: calc(10px * var(--rs)); display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 8px; transition: transform .12s; }
   .card:hover { transform: translateY(-2px); }
   .art { position: relative; aspect-ratio: 342 / 482; border-radius: calc(10px * var(--rs)); overflow: hidden; border: 2px solid var(--line);
     background: linear-gradient(160deg, hsl(var(--h) var(--ph-sat) 22%), var(--bg) 80%); display: grid; grid-template: 100% / 100%; place-items: center; transition: border-color .12s, box-shadow .12s; }
