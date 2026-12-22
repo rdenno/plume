@@ -222,6 +222,73 @@ pub struct QLiveDownload {
     pub progress: f64,
     pub eta: Option<f64>,
     pub downloader_id: String,
+    /// What a debrid download is doing, filled in by the bridge: `On TorBox` while the service
+    /// fetches it, `Copying from TorBox` while Questarr copies it here. See [`split_debrid`].
+    #[serde(skip)]
+    pub phase: Option<String>,
+}
+
+/// A download client (`GET /api/downloaders`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct QDownloader {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Free-form JSON; TorBox keeps `fetchMode` (`local` or `linkOnly`) in it.
+    pub settings: Option<String>,
+}
+
+/// The service a download client fetches through when Questarr splits its bar in two halves
+/// (the service fetching the torrent, then the copy to this server). TorBox in link-only mode
+/// copies nothing, so it reports the service's own percentage.
+pub fn debrid_service(d: &QDownloader) -> Option<&'static str> {
+    match d.kind.as_str() {
+        "realdebrid" => Some("Real-Debrid"),
+        "torbox" => {
+            let local = d
+                .settings
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+                .is_some_and(|v| v["fetchMode"] == "local");
+            local.then_some("TorBox")
+        }
+        _ => None,
+    }
+}
+
+/// Longer ETAs are a stalled torrent (TorBox reports 100 days with no peers), not an estimate.
+const MAX_ETA_SECS: f64 = 30.0 * 86_400.0;
+
+/// Turns Questarr's combined bar of debrid downloads into the phase it is in, each with its own
+/// 0-100%: `0-50` is the service fetching the torrent, `50-99` the copy here. A torrent the
+/// service already has cached starts at 50, which used to read as "half done" while nothing had
+/// been copied yet. Also drops ETAs too long to mean anything.
+pub fn split_debrid(live: &mut [QLiveDownload], clients: &[QDownloader]) {
+    for l in live.iter_mut() {
+        if l.eta.is_some_and(|e| e > MAX_ETA_SECS) {
+            l.eta = None;
+        }
+        let Some(service) = clients
+            .iter()
+            .find(|c| c.id == l.downloader_id)
+            .and_then(debrid_service)
+        else {
+            continue;
+        };
+        if !matches!(l.status.as_str(), "downloading" | "paused") {
+            continue;
+        }
+        let p = l.progress.clamp(0.0, 100.0);
+        // Questarr's fetch half tops out at 50 (round(p / 2)), its copy half starts there.
+        if p < 50.0 {
+            l.progress = p * 2.0;
+            l.phase = Some(format!("On {service}"));
+        } else {
+            l.progress = ((p - 50.0) * 2.0).min(99.0);
+            l.phase = Some(format!("Copying from {service}"));
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -438,6 +505,14 @@ impl QuestarrClient {
         )
         .await?;
         Ok(l.downloads)
+    }
+
+    pub async fn downloaders(&self, token: &str) -> anyhow::Result<Vec<QDownloader>> {
+        Self::json_ok(
+            self.session(reqwest::Method::GET, "/api/downloaders", token),
+            "GET /api/downloaders",
+        )
+        .await
     }
 }
 

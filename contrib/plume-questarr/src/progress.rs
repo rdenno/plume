@@ -13,7 +13,7 @@ use plume_core::api::{AcquisitionProgress, AcquisitionStage, GameInfo, WishlistS
 use plume_core::meta::normalize_title;
 use serde::Serialize;
 
-use crate::questarr::{QGame, QGameDownload, QLiveDownload};
+use crate::questarr::{split_debrid, QGame, QGameDownload, QLiveDownload};
 use crate::state::Outcome;
 use crate::App;
 
@@ -93,6 +93,10 @@ pub fn download_stage(d: &QGameDownload, live: Option<&QLiveDownload>) -> Acquis
     use AcquisitionStage as S;
     let title = d.download_title.clone();
     if let Some(l) = live {
+        let title = match &l.phase {
+            Some(phase) => format!("{phase} \u{b7} {title}"),
+            None => title,
+        };
         return match l.status.as_str() {
             "downloading" => AcquisitionProgress {
                 percent: Some(l.progress.clamp(0.0, 100.0)),
@@ -235,10 +239,17 @@ async fn pass(
     let games = session
         .call(|c, t| async move { c.games(&t).await })
         .await?;
-    let live = session
+    let mut live = session
         .call(|c, t| async move { c.live_downloads(&t).await })
         .await
         .unwrap_or_default();
+    if !live.is_empty() {
+        let clients = session
+            .call(|c, t| async move { c.downloaders(&t).await })
+            .await
+            .unwrap_or_default();
+        split_debrid(&mut live, &clients);
+    }
     let summary = session
         .call(|c, t| async move { c.get_json(&t, "/api/downloads/summary").await })
         .await
@@ -407,6 +418,69 @@ mod tests {
         assert_eq!(
             (s.stage, s.detail.as_deref()),
             (S::Failed, Some("no seeders"))
+        );
+    }
+
+    #[test]
+    fn debrid_downloads_report_each_phase() {
+        use crate::questarr::{split_debrid, QDownloader};
+        let clients = vec![
+            QDownloader {
+                id: "tb".into(),
+                kind: "torbox".into(),
+                settings: Some(r#"{"fetchMode":"local"}"#.into()),
+            },
+            QDownloader {
+                id: "links".into(),
+                kind: "torbox".into(),
+                settings: None,
+            },
+            QDownloader {
+                id: "qb".into(),
+                kind: "qbittorrent".into(),
+                settings: None,
+            },
+        ];
+        let live = |id: &str, client: &str, progress: f64, eta: Option<f64>| QLiveDownload {
+            id: id.into(),
+            downloader_id: client.into(),
+            status: "downloading".into(),
+            progress,
+            eta,
+            ..Default::default()
+        };
+        let mut l = vec![
+            live("fetching", "tb", 6.0, Some(8_640_000.0)),
+            live("cached", "tb", 50.0, None),
+            live("copying", "tb", 80.0, Some(60.0)),
+            live("linkonly", "links", 50.0, None),
+            live("plain", "qb", 50.0, Some(30.0)),
+        ];
+        split_debrid(&mut l, &clients);
+        let got: Vec<_> = l
+            .iter()
+            .map(|d| (d.progress, d.eta, d.phase.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                // TorBox's own fetch, stalled: no 100-day ETA.
+                (12.0, None, Some("On TorBox")),
+                // A cached torrent: nothing copied yet, not "half done".
+                (0.0, None, Some("Copying from TorBox")),
+                (60.0, Some(60.0), Some("Copying from TorBox")),
+                // Link-only TorBox and ordinary clients keep their own percentage.
+                (50.0, None, None),
+                (50.0, Some(30.0), None),
+            ]
+        );
+        let mut d = dl("downloading", 1);
+        d.download_hash = "cached".into();
+        let s = download_stage(&d, Some(&l[1]));
+        assert_eq!(s.percent, Some(0.0));
+        assert_eq!(
+            s.detail.as_deref(),
+            Some("Copying from TorBox \u{b7} Kaizen-1")
         );
     }
 

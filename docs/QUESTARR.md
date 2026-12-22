@@ -158,6 +158,12 @@ best-scored auto-download of step 5), **Downloading 43 %** with the time left, *
 **Failed** with Questarr's reason. Library games show an update being downloaded, or **Update
 available** when Questarr only notifies.
 
+With a debrid service Questarr draws one bar for two steps: the service fetching the torrent fills
+the first half, the copy to this server the second, so a torrent the service has cached shows 50 %
+before anything was copied. Plume shows the step with its own percentage instead: **On TorBox 12 %**
+while TorBox fetches it, **Copying from TorBox 0 %** for a cached one. TorBox in link-only mode copies
+nothing and keeps TorBox's own percentage.
+
 Questarr also looks for newer versions of games you have on every auto-search. With
 `UPDATES=auto` on the bridge (the stack's default) it downloads them:
 
