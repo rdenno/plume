@@ -1102,3 +1102,86 @@ async fn cache_entries_are_persisted_with_ttl() {
     );
     assert_eq!(m.catalog_count(), calls);
 }
+
+// ---- "Recommended for you" and feedback --------------------------------------------------
+
+#[tokio::test]
+async fn recommended_for_you_follows_the_library_and_feedback() {
+    let (s, _m, _) = start(|lib| {
+        common::write_game(lib, "hollow-knight", &[("hk.exe", b"MZ")], None);
+    })
+    .await;
+    // The genres an online metadata match would have stored for the library game.
+    let md = json!({"source": "steam", "title": "Hollow Knight", "genres": ["Role-playing (RPG)"], "fetched_at": 0});
+    sqlx::query("INSERT INTO game_metadata (game_id, metadata_json) VALUES (?, ?)")
+        .bind("hollow-knight")
+        .bind(md.to_string())
+        .execute(s.state.db())
+        .await
+        .unwrap();
+
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    let ids: Vec<&str> = h.sections.iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(
+        ids.iter().position(|i| *i == "recommended"),
+        Some(1),
+        "{ids:?}"
+    );
+    let rec = &h.sections[1];
+    assert_eq!(rec.title, "Recommended for you");
+    assert!(rec
+        .items
+        .iter()
+        .all(|i| i.reason.as_deref() == Some("Because you play Hollow Knight")));
+    // Only this row carries reasons.
+    assert!(h
+        .sections
+        .iter()
+        .filter(|x| x.id != "recommended")
+        .all(|x| x.items.iter().all(|i| i.reason.is_none())));
+
+    // "Not interested" hides the item from every list and is listed.
+    let first = rec.items[0].clone();
+    let http = reqwest::Client::new();
+    let r = http
+        .put(s.url(&format!("/discover/items/{}/feedback", first.key)))
+        .json(&json!({"kind": "not_interested", "title": first.title, "genres": first.genres}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "{:?}", r.text().await);
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    assert!(
+        h.sections
+            .iter()
+            .all(|x| x.items.iter().all(|i| i.key != first.key)),
+        "hidden item still shown"
+    );
+    let list: Vec<DiscoverFeedback> = get_json(&s, "/discover/feedback").await;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].kind, DiscoverFeedbackKind::NotInterested);
+
+    // Undo brings it back; an unknown key format is rejected.
+    let r = http
+        .delete(s.url(&format!("/discover/items/{}/feedback", first.key)))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let list: Vec<DiscoverFeedback> = get_json(&s, "/discover/feedback").await;
+    assert!(list.is_empty());
+    let r = http
+        .put(s.url("/discover/items/not-a-key/feedback"))
+        .json(&json!({"kind": "more_like_this"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+}
+
+#[tokio::test]
+async fn no_recommendations_without_a_taste() {
+    let (s, _m, _) = start(|_| {}).await;
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    assert!(h.sections.iter().all(|x| x.id != "recommended"));
+}

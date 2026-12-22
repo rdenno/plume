@@ -11,6 +11,7 @@ pub mod curate;
 pub mod gog;
 pub mod html;
 pub mod steam;
+pub mod taste;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -678,6 +679,8 @@ async fn build_gog_detail(
                 gog_id: Some(id),
                 owned_game_id: None,
                 wishlist_id: None,
+                reason: None,
+                feedback: None,
             }
         }
     };
@@ -749,12 +752,17 @@ pub fn annotate_home(a: &annotate::Annotator, home: &mut DiscoverHome) {
     }
 }
 
-pub fn annotate_page(a: &annotate::Annotator, page: &mut BrowsePage) {
+/// `searching`: a search shows "Not interested" games too, so they can be found and undone.
+pub fn annotate_page(a: &annotate::Annotator, page: &mut BrowsePage, searching: bool) {
+    if !searching {
+        page.items.retain(|i| !a.hidden(i));
+    }
     page.items.iter_mut().for_each(|i| a.apply(i));
 }
 
 pub fn annotate_detail(a: &annotate::Annotator, d: &mut DiscoverDetail) {
     a.apply(&mut d.item);
+    d.similar.retain(|i| !a.hidden(i));
     d.similar.iter_mut().for_each(|i| a.apply(i));
 }
 

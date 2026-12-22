@@ -255,10 +255,25 @@ in Discover.
 Discover is a store-like page of games you do **not** own, built from keyless public endpoints:
 the GOG catalogue (`catalog.gog.com`, `api.gog.com`) and the Steam store
 (`store.steampowered.com` and its CDN). Home sections (sparse ones are skipped): `spotlight`,
-`trending`, `new`, `top_rated`, `upcoming`, `top_sellers` (Steam) and four genre shelves. Items
+`recommended` (below), `trending`, `new`, `top_rated`, `upcoming`, `top_sellers` (Steam) and four genre shelves. Items
 from both stores are merged by normalised title (GOG data wins). Each item is annotated per
 request as owned (`owned_game_id`) or wishlisted (`wishlist_id`), and can be added to the
 wishlist in one click. Item keys are `gog:<id>` or `steam:<id>`.
+
+**Recommended for you** ranks the games Discover already fetched against a taste profile built
+on the server, so it works without IGDB and without any other app. Signals:
+
+- every library game's genres (from its metadata), weighted by play time: an unplayed game counts
+  0.6, ten hours or more 1.0;
+- Discover feedback from the "..." menu on a game: **More like this** adds its genres, **Not
+  interested** counts them against the profile and hides that game from Discover (searches still
+  show it, so it can be undone).
+
+Genre names from IGDB, Steam and GOG are put on one scale (`Role-playing (RPG)`, `RPG` and
+`Role-playing` match). A candidate scores the mean affinity of its genres, plus a bonus when
+critics rate it 80 or more; owned, wishlisted and hidden games are left out, and each pick says
+why it is there ("Because you play Undertale"). With no library metadata and no feedback the row
+is not shown. Feedback is stored in `discover_feedback` (`GET /api/v1/discover/feedback`).
 
 The home page is curated per request from cached, ranked provider pools (48 deep): a game
 appears in at most one section (spotlight picks first), the selection rotates daily (each

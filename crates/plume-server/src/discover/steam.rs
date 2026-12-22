@@ -293,6 +293,8 @@ impl Steam {
             gog_id: None,
             owned_game_id: None,
             wishlist_id: None,
+            reason: None,
+            feedback: None,
         }
     }
 

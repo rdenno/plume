@@ -1,7 +1,7 @@
 import { api, errMsg } from "./api";
 import { store } from "./store.svelte";
 import type {
-  BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, DiscoverItem,
+  BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverFeedbackKind, DiscoverHome, DiscoverItem,
 } from "./types";
 
 export const SORTS: { id: string; label: string }[] = [
@@ -46,6 +46,9 @@ class DiscoverStore {
   detailError = $state<string | null>(null);
   private detailCache = new Map<string, DiscoverDetail>();
   private detailSeq = 0;
+
+  /** Feedback overrides for items already on screen (`null` = cleared), keyed by item key. */
+  fb = $state<Record<string, DiscoverFeedbackKind | null>>({});
 
   /** Wishlist state overrides for items already on screen (`null` = removed), keyed by item key. */
   wish = $state<Record<string, number | null>>({});
@@ -179,6 +182,31 @@ class DiscoverStore {
   }
 
   // ---- wishlist ----
+  feedbackOf(it: DiscoverItem): DiscoverFeedbackKind | null {
+    return it.key in this.fb ? this.fb[it.key] : (it.feedback ?? null);
+  }
+
+  /** "Not interested" hides the game from Discover (from the next load; on screen it can be
+   *  undone), "More like this" steers "Recommended for you". */
+  async setFeedback(it: DiscoverItem, kind: DiscoverFeedbackKind) {
+    try {
+      await api.discoverFeedbackSet(it.key, { kind, title: it.title, genres: it.genres ?? [] });
+      this.fb[it.key] = kind;
+      store.toast("info", kind === "not_interested" ? `${it.title} won't be suggested again` : `More games like ${it.title} will be suggested`);
+    } catch (e) {
+      store.fail(e);
+    }
+  }
+
+  async clearFeedback(it: DiscoverItem) {
+    try {
+      await api.discoverFeedbackClear(it.key);
+      this.fb[it.key] = null;
+    } catch (e) {
+      store.fail(e);
+    }
+  }
+
   async toggleWishlist(it: DiscoverItem) {
     const wid = this.wishlistId(it);
     try {

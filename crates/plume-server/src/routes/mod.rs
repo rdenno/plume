@@ -71,6 +71,11 @@ pub fn router(state: AppState) -> Router {
         .route("/discover/categories", get(discover::categories))
         .route("/discover/items/{key}", get(discover::item))
         .route("/discover/items/{key}/wishlist", post(discover::wishlist))
+        .route(
+            "/discover/items/{key}/feedback",
+            axum::routing::put(discover::feedback_put).delete(discover::feedback_delete),
+        )
+        .route("/discover/feedback", get(discover::feedback_list))
         .route("/wishlist", get(wishlist::list).post(wishlist::create))
         .route(
             "/wishlist/{id}",

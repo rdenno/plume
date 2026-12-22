@@ -711,3 +711,65 @@ pub async fn update_command(pool: &SqlitePool, row: &CommandRow) -> sqlx::Result
     .await?;
     Ok(())
 }
+
+// ---- Discover feedback -------------------------------------------------------------------
+
+pub async fn list_discover_feedback(
+    pool: &SqlitePool,
+) -> sqlx::Result<Vec<plume_core::api::DiscoverFeedback>> {
+    let rows: Vec<(String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT key, kind, title, genres_json, created_at FROM discover_feedback \
+         ORDER BY created_at DESC, key",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(key, kind, title, genres, created_at)| {
+            Some(plume_core::api::DiscoverFeedback {
+                key,
+                kind: plume_core::api::DiscoverFeedbackKind::parse(&kind)?,
+                title,
+                genres: serde_json::from_str(&genres).unwrap_or_default(),
+                created_at,
+            })
+        })
+        .collect())
+}
+
+pub async fn put_discover_feedback(
+    pool: &SqlitePool,
+    key: &str,
+    req: &plume_core::api::DiscoverFeedbackRequest,
+    now: i64,
+) -> sqlx::Result<plume_core::api::DiscoverFeedback> {
+    let genres = serde_json::to_string(&req.genres).unwrap_or_else(|_| "[]".into());
+    sqlx::query(
+        "INSERT INTO discover_feedback (key, kind, title, genres_json, created_at) \
+         VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET kind = excluded.kind, \
+         title = excluded.title, genres_json = excluded.genres_json, created_at = excluded.created_at",
+    )
+    .bind(key)
+    .bind(req.kind.as_str())
+    .bind(&req.title)
+    .bind(&genres)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(plume_core::api::DiscoverFeedback {
+        key: key.to_string(),
+        kind: req.kind,
+        title: req.title.clone(),
+        genres: req.genres.clone(),
+        created_at: now,
+    })
+}
+
+/// `true` when something was removed.
+pub async fn delete_discover_feedback(pool: &SqlitePool, key: &str) -> sqlx::Result<bool> {
+    let r = sqlx::query("DELETE FROM discover_feedback WHERE key = ?")
+        .bind(key)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() > 0)
+}

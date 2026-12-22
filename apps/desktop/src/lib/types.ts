@@ -434,6 +434,16 @@ export interface StoreLink {
   store: string;
   url: string;
 }
+export type DiscoverFeedbackKind = "not_interested" | "more_like_this";
+
+export interface DiscoverFeedback {
+  key: string;
+  kind: DiscoverFeedbackKind;
+  title: string;
+  genres: string[];
+  created_at: number;
+}
+
 export interface DiscoverItem {
   /** `<provider>:<id>`, e.g. `gog:1207658924`. */
   key: string;
@@ -455,6 +465,10 @@ export interface DiscoverItem {
   gog_id?: number | null;
   owned_game_id?: string | null;
   wishlist_id?: number | null;
+  /** Why it is recommended ("Because you play Undertale"); only in "Recommended for you". */
+  reason?: string | null;
+  /** Your Discover feedback on it. */
+  feedback?: DiscoverFeedbackKind | null;
 }
 export type SectionLayout = "hero" | "shelf" | "capsules";
 export interface BrowseQuery {

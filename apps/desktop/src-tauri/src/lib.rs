@@ -59,6 +59,8 @@ pub fn run() {
             commands::discover_categories,
             commands::discover_item,
             commands::discover_wishlist,
+            commands::discover_feedback_set,
+            commands::discover_feedback_clear,
             commands::launch_candidates,
             commands::pin_launch,
             commands::unpin_launch,
