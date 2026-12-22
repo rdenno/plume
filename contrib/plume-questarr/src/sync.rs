@@ -149,6 +149,11 @@ pub async fn sync_items(app: &App, items: Vec<WishlistItem>) -> SyncReport {
             tracing::error!(error = %e, "could not save state file");
         }
     }
+    if report.added > 0 {
+        if let Some(search) = &app.search {
+            search.trigger();
+        }
+    }
     report
 }
 

@@ -26,6 +26,30 @@ Scans are delayed because Questarr moves the files into its library folder *afte
 completes. Once the game appears in Plume's library, Plume itself flips the item to `available`.
 Items are matched to the event by normalised title (lowercase letters and digits only).
 
+### Search right after an import (optional)
+
+Questarr searches for wanted games only on a timer: an hourly check, held back by your
+**Search interval** (6 hours by default). So a freshly wishlisted game can wait hours. Its API keys
+cannot start a search, so set `QUESTARR_USERNAME` and `QUESTARR_PASSWORD` and the bridge logs in like
+the web UI does. Then, `SEARCH_AFTER_IMPORT_DELAY` (default 60 s) after an import that **added** at
+least one game, it:
+
+1. clears your last auto-search time (`PATCH /api/settings`, `lastAutoSearch: null`), so the
+   interval does not hold the search back, and
+2. starts Questarr's **Auto search** task (`POST /api/system/tasks/auto-search/run`).
+
+* Several imports within the delay cause one search. `existing` and `not_found` results never
+  trigger one.
+* If the task is already running, which may have started before the new games were added, the
+  bridge tries again after the delay, up to 10 times.
+* Auto-search covers all your wanted games, not only the new ones.
+* Use the account that owns the games: auto-search only searches the wishlist of that user.
+* The bridge logs in once at startup and reports bad credentials in the log. An expired session
+  is renewed automatically. `/healthz` shows the last result under `search_after_import`.
+* These are Questarr's session routes, not its integration API, so a Questarr change can break
+  this. A failure is logged and Questarr's own schedule still applies.
+* The password is stored in the bridge's environment, so keep that file private.
+
 ### How items are mapped
 
 Questarr's importer matches **by title only**, through IGDB. `externalId` is echoed back in the
@@ -48,6 +72,8 @@ Notes you wrote yourself are never overwritten; only empty notes or notes starti
 * **Removals are not mirrored.** Questarr's import never deletes or changes existing games, so
   removing a wishlist item in Plume leaves it in Questarr.
 * Matching depends on the title: a title IGDB resolves to a different game is `not_found`.
+* Without `QUESTARR_USERNAME` / `QUESTARR_PASSWORD`, a newly sent game waits for Questarr's own
+  auto-search schedule.
 * Questarr has no "imported" event; the bridge relies on delayed scans after `download.completed`.
   If an import takes longer than 10 minutes, the next periodic scan of Plume (or a manual one)
   picks it up.
@@ -55,8 +81,8 @@ Notes you wrote yourself are never overwritten; only empty notes or notes starti
 
 ## Setup
 
-1. **Questarr API key.** In Questarr create an API key with the `library:write` scope (the
-   `admin` scope also works). Put it in `QUESTARR_API_KEY`.
+1. **Questarr API key.** In Questarr create an API key with the `library:write` scope (`all`
+   also works; `admin` does not include the wishlist import). Put it in `QUESTARR_API_KEY`.
 2. **Questarr webhook.** Add an outbound webhook for `download.completed`, `download.failed` and
    `import.failed` (optionally `webhook.test` via *Send test*) pointing at
    `http://bridge:7879/questarr`, with a secret of at least 16 characters. Use the same value as
@@ -98,6 +124,9 @@ names below). Precedence: flag, environment, file, default.
 | `RECONCILE_MINUTES` | `10` | `0` disables the periodic reconcile (startup run still happens) |
 | `SCAN_DELAYS` | `30s,2m,10m` | Scan schedule after `download.completed` |
 | `ANNOTATE_NOTES` | `true` | Write notes on Plume wishlist items |
+| `QUESTARR_USERNAME` | none | Questarr login; with the password, enables [search after import](#search-right-after-an-import-optional) |
+| `QUESTARR_PASSWORD` | none | Password for `QUESTARR_USERNAME` (set both or neither) |
+| `SEARCH_AFTER_IMPORT_DELAY` | `60s` | Wait after an import before starting the search (units as in `SCAN_DELAYS`) |
 
 Routes: `POST /plume`, `POST /questarr`, `GET /healthz` (last reconcile result, synced counts,
 reachability, pending scan schedules). Webhook handlers answer `202` immediately and work in the
