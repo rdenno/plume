@@ -17,12 +17,13 @@ use plume_core::api::{
 };
 use plume_core::manifest::{mtime_ns, safe_join, PARTIAL_SUFFIX};
 
+use crate::android;
 use crate::error::{Error, Result};
 use crate::fmt::human_bytes;
 use crate::saves;
 use crate::state::FileStamp;
 use crate::types::{DeviceSyncReport, InstallPhase, InstallProgress, ProgressSink, SyncOutcome};
-use crate::{BusyGuard, Inner, Plume};
+use crate::{BusyGuard, Plume};
 
 /// How often a running command's progress is reported.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
@@ -278,13 +279,62 @@ impl Plume {
             if rec.manifest_hash == info.manifest_hash && rec.install_dir.is_dir() {
                 return Ok("already installed and up to date".into());
             }
+            // Saves written while the game ran in another app are only uploaded when Plume
+            // syncs, so they go up before an update touches the folder.
+            if self.inner.sandboxed() {
+                self.require_saves_uploaded(id, &rec.title, &rec.install_dir, "updated")
+                    .await?;
+            }
         }
-        let r = self.install_locked(id, sink, false).await?;
-        Ok(format!(
+        let r = match self.install_locked(id, sink, false).await {
+            Ok(r) => r,
+            Err(Error::Io { source, .. })
+                if self.inner.sandboxed()
+                    && source.kind() == std::io::ErrorKind::PermissionDenied =>
+            {
+                return Err(Error::Other(
+                    "Plume has no file access on that device; allow it in its Settings".into(),
+                ))
+            }
+            Err(e) => return Err(e),
+        };
+        let mut message = format!(
             "installed ({} file(s), {} downloaded)",
             r.downloaded_files,
             human_bytes(r.downloaded_bytes)
-        ))
+        );
+        if self.inner.sandboxed() && self.has_apk(id) {
+            // Android only installs an app after someone confirms it on the device.
+            message.push_str("; press Play on that device to install the app");
+        }
+        Ok(message)
+    }
+
+    fn has_apk(&self, id: &str) -> bool {
+        self.inner
+            .read_state(|s| s.games.get(id).map(|r| r.install_dir.clone()))
+            .is_some_and(|dir| !android::find_files(&dir, "apk").is_empty())
+    }
+
+    /// Upload changed saves before `dir` is modified, or fail without touching anything.
+    async fn require_saves_uploaded(
+        &self,
+        id: &str,
+        title: &str,
+        dir: &Path,
+        action: &str,
+    ) -> Result<()> {
+        let checked = self.upload_saves(id, title, dir).await?;
+        let pending = self
+            .inner
+            .read_state(|s| s.games.get(id).is_some_and(|r| r.pending_upload));
+        if checked == Some(SyncOutcome::PendingUpload) || (checked.is_none() && pending) {
+            return Err(Error::Other(format!(
+                "not {action}: saves of {id} are not uploaded (conflict or server error); \
+                 run `plume sync {id}` or use Sync saves on that device first"
+            )));
+        }
+        Ok(())
     }
 
     /// The careful uninstall used for remote commands (see the module docs). The caller
@@ -293,16 +343,8 @@ impl Plume {
         let Some(rec) = self.inner.read_state(|s| s.games.get(id).cloned()) else {
             return Ok("was not installed".into());
         };
-        let checked = self.upload_saves(id, &rec.title, &rec.install_dir).await?;
-        let pending = self
-            .inner
-            .read_state(|s| s.games.get(id).is_some_and(|r| r.pending_upload));
-        if checked == Some(SyncOutcome::PendingUpload) || (checked.is_none() && pending) {
-            return Err(Error::Other(format!(
-                "not uninstalled: saves of {id} are not uploaded (conflict or server error); \
-                 run `plume sync {id}` or use Sync saves on that device first"
-            )));
-        }
+        self.require_saves_uploaded(id, &rec.title, &rec.install_dir, "uninstalled")
+            .await?;
         let files = self
             .inner
             .read_state(|s| s.files.get(id).cloned())
@@ -312,6 +354,14 @@ impl Plume {
                 ))
             })?;
         let dir = rec.install_dir.clone();
+        let mut note = "";
+        if self.inner.sandboxed() {
+            if self.has_apk(id) {
+                note = "; an installed Android app stays until removed on that device";
+            }
+            // Plume's own launcher files, so they do not keep the folder alive.
+            android::remove_handoff_files(&dir, id);
+        }
         let removal = tokio::task::spawn_blocking(move || remove_pristine(&dir, &files))
             .await
             .map_err(|e| Error::Other(format!("uninstall task failed: {e}")))??;
@@ -321,12 +371,12 @@ impl Plume {
         })?;
         Ok(if removal.kept {
             format!(
-                "uninstalled ({} freed); files changed or created on the device are still in {}",
+                "uninstalled ({} freed); files changed or created on the device are still in {}{note}",
                 human_bytes(removal.freed),
                 rec.install_dir.display()
             )
         } else {
-            format!("uninstalled ({} freed)", human_bytes(removal.freed))
+            format!("uninstalled ({} freed){note}", human_bytes(removal.freed))
         })
     }
 
@@ -356,7 +406,7 @@ impl Plume {
         if meta.saves.disabled {
             return Ok(None);
         }
-        let mode = Inner::mode_for(&meta);
+        let mode = self.inner.mode_for(&meta);
         let ctx = self
             .inner
             .game_ctx(id, title, install_dir, &meta, &set, mode)

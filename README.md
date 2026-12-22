@@ -55,6 +55,10 @@ zips, GOG installers) on your server and install them on any device as easily as
 - **Controller / SteamOS mode.** A fullscreen Big Picture layout (auto-enabled on Steam Deck),
   and one-command "add to Steam" shortcuts that keep cloud saves working in Gaming Mode. See
   [docs/STEAMOS.md](docs/STEAMOS.md).
+- **Android app.** Manages the games on your other devices, or installs them onto the phone or
+  tablet: native APKs directly, Windows games handed to an app such as GameNative or Winlator.
+  Early and not yet tested on devices; see
+  [docs/ANDROID.md](docs/ANDROID.md) for what does and does not work.
 - **Wishlist and webhooks.** A small REST API plus HMAC-signed webhooks let tools such as
   Questarr hand finished downloads to Plume. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 - **Token auth** on every API route except `GET /api/v1/info`.
@@ -241,8 +245,9 @@ controller-first Big Picture layout on Steam Deck/SteamOS (or with `--big-pictur
 crates/plume-core     shared types: manifests, save bundles, sync decisions, plume.toml
 crates/plume-server   axum + SQLite server (binary: plume-server)
 crates/plume-client   client library and `plume` CLI
-apps/desktop          Tauri v2 desktop app (web UI in apps/desktop/src)
-docs/                 library guide, architecture, API, self-hosting, save sync, integrations, SteamOS
+apps/desktop          Tauri v2 desktop and Android app (web UI in apps/desktop/src)
+docs/                 library guide, architecture, API, self-hosting, save sync, integrations,
+                      SteamOS, Android
 examples/             sample server config and demo library
 assets/               logo
 ```

@@ -137,7 +137,7 @@ const games: GameView[] = seeds.map((s) => ({
   pending_upload: !!s.pending,
 }));
 
-const config: Config = { server_url: "http://192.168.1.10:7878", token: "t", device_id: "6f1c0a52-aaaa-bbbb-cccc-111122223333", device_name: "Steam Deck", library_dir: "/home/deck/Games", prefixes_dir: "/home/deck/Games/prefixes", data_dir: "/home/deck/.local/share/plume", umu_run: "umu-run", default_proton: null, ludusavi_manifest: null, download_concurrency: 4, remote_manage: true, galaxy_stand_in: true };
+const config: Config = { server_url: "http://192.168.1.10:7878", token: "t", device_id: "6f1c0a52-aaaa-bbbb-cccc-111122223333", device_name: "Steam Deck", library_dir: "/home/deck/Games", prefixes_dir: "/home/deck/Games/prefixes", data_dir: "/home/deck/.local/share/plume", umu_run: "umu-run", default_proton: null, ludusavi_manifest: null, download_concurrency: 4, remote_manage: true, galaxy_stand_in: true, winlator_container: 1 };
 
 // ---- devices -------------------------------------------------------------------------------
 const onDevice = (...ids: string[]) => ids.map((id) => ({ game_id: id, manifest_hash: id === "ember-keep" ? "old" : "ab", size_bytes: 3e9 }));
@@ -250,12 +250,41 @@ const candidatesFor = (g: GameView): LaunchCandidate[] => {
   return out.filter((c, i, a) => a.findIndex((o) => o.exe === c.exe && o.platform === c.platform) === i);
 };
 
+// ---- Android (an Android user agent, or `?android`) ------------------------------------------
+const android = q.has("android") || /Android/.test(navigator.userAgent);
+if (android) {
+  config.device_name = "Pixel 8a";
+  config.library_dir = "/storage/emulated/0/Download/Plume";
+  const self = devices.find((d) => d.id === config.device_id)!;
+  Object.assign(self, { name: config.device_name, platform: "android", accepts_commands: false, commands: [] });
+  devices = devices.filter((d) => d.id !== "phone");
+  const sep = (p: string) => p.replace("/home/deck/Games", config.library_dir);
+  // Play time is not measured for games handed to another app.
+  for (const g of games) if (g.install) Object.assign(g.install, { install_dir: sep(g.install.install_dir), playtime_secs: 0 });
+}
+const androidStatus = {
+  storage_access: true, can_install_packages: false, library_dir: config.library_dir,
+  apps: [
+    { id: "winlator-cmod", name: "Winlator (cmod)", installed: false, direct: false },
+    { id: "gamenative", name: "GameNative", installed: true, direct: true },
+    { id: "gamehub", name: "GameHub", installed: true, direct: false },
+  ],
+};
+
 async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
   const g = games.find((x) => x.info.id === a.id);
+  // `?setup` (nothing configured) and `?down`: the server cannot be reached.
+  if ((q.has("setup") || q.has("down")) && ["server_info", "list_games", "wishlist", "devices"].includes(cmd)) {
+    throw `Plume server unreachable: error sending request for url (${config.server_url}/api/v1/${cmd})`;
+  }
   switch (cmd) {
+    case "platform_info": return { android };
+    case "android_status": return androidStatus;
+    case "android_request_storage": case "android_request_install_permission": return null;
+    case "save_reach": return a.id === "nebula-drifter" ? "sandboxed" : "reachable";
     case "get_launch_args":
       return { big_picture: q.has("bp"), forced: q.has("bp"), play: q.get("play") };
-    case "get_config": return q.has("setup") ? { ...config, server_url: "", token: null } : config;
+    case "get_config": return q.has("setup") ? { ...config, server_url: android ? "http://localhost:7878" : "", token: null } : config;
     case "server_info": case "save_config": case "test_connection": return { name: "Plume", version: "0.2.0", api_version: "1", auth_required: true };
     case "list_games": return games;
     case "game": return g;

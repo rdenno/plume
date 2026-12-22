@@ -1,0 +1,159 @@
+/*
+ * Phones and tablets (the Android app). Everything hangs off `html[data-mobile]`, so desktop
+ * windows of any size look as before. Loaded last; `[data-theme]` adds the weight needed to
+ * win over the Graphite rules. Insets for system bars are applied natively (MainActivity).
+ */
+
+/* ---- touch targets ---- */
+:root[data-mobile][data-theme] { -webkit-tap-highlight-color: transparent; }
+:root[data-mobile][data-theme] .btn { min-height: 44px; }
+:root[data-mobile][data-theme] input:not([type="checkbox"], [type="radio"]),
+:root[data-mobile][data-theme] select { min-height: 44px; font-size: 16px; }
+:root[data-mobile][data-theme] input[type="checkbox"],
+:root[data-mobile][data-theme] input[type="radio"] { width: 20px; height: 20px; flex: none; }
+:root[data-mobile][data-theme] summary { min-height: 44px; display: flex; align-items: center; }
+:root[data-mobile][data-theme] .lib .seg button { min-height: 40px; }
+:root[data-mobile][data-theme] .link { min-height: 40px; padding: 0 10px; }
+:root[data-mobile][data-theme] .toasts .toast button { min-width: 36px; min-height: 36px; }
+:root[data-mobile][data-theme] .lib .detail .close { min-width: 44px; min-height: 44px; }
+:root[data-mobile][data-theme] .lib .detail .menu button { min-height: 44px; }
+
+/* ---- no hover on a touch screen ---- */
+:root[data-mobile][data-theme] .lib .card:hover,
+:root[data-mobile][data-theme] .g-capsule:hover,
+:root[data-mobile][data-theme] .g-capsule:hover img,
+:root[data-mobile][data-theme] .disc .card .main:hover .cover,
+:root[data-mobile][data-theme] .disc .cap .main:hover { transform: none; }
+:root[data-mobile][data-theme] .g-capsule .play { opacity: 1; transform: none; min-height: 40px; }
+:root[data-mobile][data-theme] .heart { opacity: 1; width: 38px; height: 38px; }
+/* Invisible until hovered, yet they would still catch taps; swiping does their job. */
+:root[data-mobile][data-theme] .disc .shelf .arrow,
+:root[data-mobile][data-theme] .disc .spot .nav { display: none; }
+:root[data-mobile][data-theme] .bpbtn { display: none; }
+
+/* ---- narrow: no side list, the game page takes the whole library ---- */
+@media (max-width: 999px) {
+  :root[data-mobile][data-theme] .lib,
+  :root[data-mobile][data-theme] .lib.withdetail { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  :root[data-mobile][data-theme] .lib .g-list { display: none; }
+  :root[data-mobile][data-theme] .lib .main { grid-column: 1; grid-row: 1; }
+  :root[data-mobile][data-theme] .lib.withdetail .main { visibility: hidden; }
+  :root[data-mobile][data-theme] .lib .detail { grid-column: 1; grid-row: 1; margin-top: 0; border-left: 0; }
+}
+
+/* ---- phones, either way up ---- */
+@media (max-width: 699px), (max-height: 499px) {
+  /* Navigation: a bar at the bottom (portrait). */
+  :root[data-mobile][data-theme] .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  :root[data-mobile][data-theme] .shell > nav { grid-column: 1; grid-row: 2; flex-direction: row; gap: 0; padding: 0; border: 0; border-top: 1px solid var(--line); }
+  :root[data-mobile][data-theme] .shell > nav .brand,
+  :root[data-mobile][data-theme] .shell > nav .status { display: none; }
+  :root[data-mobile][data-theme] .shell > nav ul { display: flex; flex: 1; gap: 0; height: auto; }
+  :root[data-mobile][data-theme] .shell > nav li { flex: 1; min-width: 0; height: auto; }
+  :root[data-mobile][data-theme] .shell > nav li button { width: 100%; height: auto; min-height: 56px; flex-direction: column; justify-content: center; gap: 3px; padding: 6px 2px; border: 0; border-radius: 0; font-size: 10px; letter-spacing: .03em; box-shadow: none; }
+  :root[data-mobile][data-theme] .shell > nav li button svg { display: block; width: 22px; height: 22px; }
+  :root[data-mobile][data-theme] .shell > nav li button.active { box-shadow: inset 0 2px 0 var(--accent); }
+
+  /* Library */
+  :root[data-mobile][data-theme] .lib header { height: auto; flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+  :root[data-mobile][data-theme] .lib .search { flex: 1 1 130px; min-width: 0; max-width: none; }
+  :root[data-mobile][data-theme] .lib header .btn { padding: 6px 10px; }
+  :root[data-mobile][data-theme] .lib .seg { order: 1; flex: 1 1 100%; margin: 0; }
+  :root[data-mobile][data-theme] .lib .seg button { flex: 1; padding: 4px 6px; }
+  :root[data-mobile][data-theme] .lib .grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px 10px; padding: 12px; }
+  :root[data-mobile][data-theme] .g-recent { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; }
+  :root[data-mobile][data-theme] .g-recent .g-capsule:nth-child(n) { display: block; flex: 0 0 min(78%, 300px); align-self: flex-start; scroll-snap-align: start; }
+
+  /* Game page */
+  :root[data-mobile][data-theme] .lib .detail .hero { min-height: 190px; padding: 14px; }
+  :root[data-mobile][data-theme] .lib .detail .thumb { width: 68px; }
+  :root[data-mobile][data-theme] .lib .detail .logo { width: min(250px, 100%); height: 76px; }
+  :root[data-mobile][data-theme] .lib .detail h2 { font-size: 24px; }
+  :root[data-mobile][data-theme] .lib .detail .body { grid-template-columns: minmax(0, 1fr); padding: 12px 14px 24px; row-gap: 12px; }
+  :root[data-mobile][data-theme] .lib .detail .body > .col-main,
+  :root[data-mobile][data-theme] .lib .detail .body > .col-side { grid-column: 1 / -1; }
+  :root[data-mobile][data-theme] .lib .detail .playrow { position: sticky; top: 0; z-index: 6; flex-wrap: wrap; margin: 0; padding: 8px 0; background: var(--bg); box-shadow: none; }
+  :root[data-mobile][data-theme] .lib .detail .play { flex: 1 1 0; min-width: 0; padding: 8px 12px; font-size: 14px; letter-spacing: .04em; }
+  :root[data-mobile][data-theme] .g-stats { display: none; }
+  /* The options menu spans the page under the play row instead of hanging off its button. */
+  :root[data-mobile][data-theme] .lib .detail .menuwrap { position: static; }
+  :root[data-mobile][data-theme] .lib .detail .menu { left: 0; right: 0; top: 100%; }
+
+  /* Discover */
+  :root[data-mobile][data-theme] .disc .bar { height: auto; gap: 8px; padding: 8px 12px; }
+  :root[data-mobile][data-theme] .disc .searchbox { flex: 1; width: auto; min-width: 0; }
+  :root[data-mobile][data-theme] .disc .bar .grow,
+  :root[data-mobile][data-theme] .disc .updated { display: none; }
+  :root[data-mobile][data-theme] .disc .cats { padding-left: 8px; padding-right: 8px; }
+  :root[data-mobile][data-theme] .disc .cat { min-height: 44px; }
+  :root[data-mobile][data-theme] .disc .spot { height: 300px; margin: 0 0 10px; }
+  :root[data-mobile][data-theme] .disc .spot .sinfo { left: 14px; right: 14px; bottom: 30px; }
+  :root[data-mobile][data-theme] .disc .spot h2 { font-size: 24px; }
+  :root[data-mobile][data-theme] .disc .shelf > header { padding: 0 12px; }
+  :root[data-mobile][data-theme] .disc .shelf .row { padding-left: 12px; padding-right: 12px; scroll-padding-left: 12px; }
+  :root[data-mobile][data-theme] .disc .browse { grid-template-columns: minmax(0, 1fr); }
+  :root[data-mobile][data-theme] .disc .browse > aside { position: static; max-height: 260px; padding: 10px 0; border-right: 0; border-bottom: 1px solid var(--line); }
+  :root[data-mobile][data-theme] .disc .browse > aside > * { padding-left: 12px; padding-right: 12px; }
+  :root[data-mobile][data-theme] .disc .browse .list button { min-height: 40px; }
+  :root[data-mobile][data-theme] .disc .browse .tog { min-height: 44px; }
+  :root[data-mobile][data-theme] .disc .results { padding: 14px 12px; }
+  :root[data-mobile][data-theme] .disc .results .grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 14px 10px; }
+  :root[data-mobile][data-theme] .disc .results .grid .card { width: 100% !important; --cw: calc((100vw - 44px) / 3) !important; }
+  :root[data-mobile][data-theme] .disc .page > .hero { min-height: 230px; padding: 14px; }
+  :root[data-mobile][data-theme] .disc .page > .hero .hrow { gap: 12px; }
+  :root[data-mobile][data-theme] .disc .page > .hero .cover { width: 92px; }
+  :root[data-mobile][data-theme] .disc .page > .hero h1 { font-size: 22px; }
+  :root[data-mobile][data-theme] .disc .page > .body { grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 14px 12px; }
+  :root[data-mobile][data-theme] .disc .page .gallery { grid-template-columns: minmax(0, 1fr); height: auto; }
+  :root[data-mobile][data-theme] .disc .page .gallery .big { aspect-ratio: 16 / 9; }
+  :root[data-mobile][data-theme] .disc .page .gallery .thumbs { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-rows: 54px !important; }
+
+  /* Wishlist */
+  :root[data-mobile][data-theme] .shell main > .page:has(.manual) > ul > li:not(.empty) { flex-wrap: wrap; }
+  :root[data-mobile][data-theme] .page:has(.manual) .winfo { flex: 1 1 60%; }
+  /* Whatever wraps below the title ends up on the right, within reach of a thumb. */
+  :root[data-mobile][data-theme] .shell main > .page:has(.manual) > ul > li > .btn:last-child { margin-left: auto; }
+  :root[data-mobile][data-theme] .page .manual .add { flex-wrap: wrap; }
+  :root[data-mobile][data-theme] .page .manual .add .field { flex: 1 1 120px; }
+
+  /* Settings */
+  :root[data-mobile][data-theme] .shell main > .page:has(> form) { padding: 14px 12px 0; }
+  :root[data-mobile][data-theme] .page > form label.field { grid-template-columns: minmax(0, 1fr); }
+  /* :nth-child outweighs Graphite's two-column placement of the label text, input and hint. */
+  :root[data-mobile][data-theme] .page > form label.field > :nth-child(n) { grid-column: 1; grid-row: auto; }
+  :root[data-mobile][data-theme] .page > form .testrow { padding-left: 0; }
+  :root[data-mobile][data-theme] .page > form fieldset { min-width: 0; padding-left: 12px; padding-right: 12px; }
+  :root[data-mobile][data-theme] .page > form .row { flex-wrap: wrap; gap: 8px; }
+  :root[data-mobile][data-theme] .page > form .actions { position: sticky; bottom: 0; z-index: 2; padding-top: 10px; padding-bottom: 10px; background: var(--bg); }
+  :root[data-mobile][data-theme] code { overflow-wrap: anywhere; }
+
+  /* Devices and wishlist pages */
+  :root[data-mobile][data-theme] .shell main > .page.devices { padding: 0 10px 24px; }
+  /* min-height: auto, or Graphite's 50px grid row lets the wrapped header overlap the first device. */
+  :root[data-mobile][data-theme] .devices > header { min-height: auto; margin-left: -10px; margin-right: -10px; padding: 8px 12px; }
+  :root[data-mobile][data-theme] .devices li { flex-wrap: wrap; row-gap: 4px; padding-top: 8px; padding-bottom: 8px; }
+  :root[data-mobile][data-theme] .devices li .name { flex: 1 1 55%; }
+  /* A game with both Update and Uninstall: title on one line, size and buttons below. */
+  :root[data-mobile][data-theme] .devices li:has(> .btn + .btn) > .name { flex-basis: 100%; }
+  :root[data-mobile][data-theme] .devices li:has(> .btn + .btn) > .small + .btn { margin-left: auto; }
+
+  /* Dialogs and messages */
+  :root[data-mobile][data-theme] .backdrop > .modal { width: 94vw; max-height: 92vh; overflow: auto; padding: 16px; }
+  :root[data-mobile][data-theme] .backdrop > .modal .cards { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  :root[data-mobile][data-theme] .backdrop > .modal .actions { flex-wrap: wrap; }
+  :root[data-mobile][data-theme] .backdrop > .modal .hints { display: none; }
+  :root[data-mobile][data-theme] .toasts { left: 10px; right: 10px; bottom: 68px; max-width: none; }
+}
+
+/* ---- phones on their side: navigation moves to the left edge ---- */
+@media (max-height: 499px) and (orientation: landscape) {
+  :root[data-mobile][data-theme] .shell { grid-template-columns: 76px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  :root[data-mobile][data-theme] .shell > nav { grid-column: 1; grid-row: 1; flex-direction: column; border-top: 0; border-right: 1px solid var(--line); overflow-y: auto; }
+  :root[data-mobile][data-theme] .shell > nav ul { flex-direction: column; justify-content: center; width: 100%; }
+  :root[data-mobile][data-theme] .shell > nav li { flex: 0 0 auto; }
+  :root[data-mobile][data-theme] .shell > nav li button.active { box-shadow: inset 3px 0 0 var(--accent); }
+  :root[data-mobile][data-theme] .lib .detail .hero,
+  :root[data-mobile][data-theme] .disc .page > .hero { min-height: 160px; }
+  :root[data-mobile][data-theme] .disc .spot { height: 250px; }
+  :root[data-mobile][data-theme] .toasts { left: auto; bottom: 10px; max-width: 420px; }
+}

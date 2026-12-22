@@ -15,6 +15,10 @@ export interface Config {
   /** Answer the GOG Galaxy SDK locally to capture achievements of GOG builds. */
   galaxy_stand_in?: boolean;
   galaxy_peer_url?: string;
+  /** Android: preferred app for Windows games (`null`/absent = automatic). */
+  android_compat_app?: string | null;
+  /** Android: Winlator container games start in. */
+  winlator_container: number;
 }
 
 export interface ServerInfo {
@@ -364,6 +368,18 @@ export interface PlayReport {
   played_secs: number;
   post_sync: SyncOutcome | null;
   achievements_unlocked?: string[];
+  /** Android: what was started in another app. */
+  handoff?: string;
+}
+
+/** Whether this device can read a game's saves. */
+export type SaveReach = "reachable" | "sandboxed" | "none";
+
+export interface AndroidStatus {
+  storage_access: boolean;
+  can_install_packages: boolean;
+  library_dir: string;
+  apps: { id: string; name: string; installed: boolean; direct: boolean }[];
 }
 
 export type WishlistStatus = "wanted" | "downloading" | "available";

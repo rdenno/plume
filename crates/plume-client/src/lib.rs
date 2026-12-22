@@ -18,6 +18,7 @@
 //! GOG Galaxy service, from GOG builds (`achievements`, `galaxy`).
 
 mod achievements;
+pub mod android;
 mod api;
 pub mod config;
 mod detect;
@@ -36,6 +37,7 @@ mod types;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 pub use plume_core;
@@ -99,6 +101,8 @@ pub(crate) struct Inner {
     live_sessions: Mutex<HashSet<String>>,
     /// Achievement cache and upload queue (`achievements/`).
     ach: achievements::Store,
+    /// Games run inside other apps (Android): only saves in the game folder are readable.
+    sandboxed_saves: AtomicBool,
 }
 
 impl Inner {
@@ -234,7 +238,10 @@ impl Inner {
         let lud = index
             .as_ref()
             .and_then(|i| saves::find_ludusavi(i, meta, title));
-        let templates = effective_templates(meta, Some(set), platform, lud);
+        let mut templates = effective_templates(meta, Some(set), platform, lud);
+        if self.sandboxed() {
+            templates = android::templates_in_install_dir(templates);
+        }
         let source = saves::template_source(meta, set, platform, lud.is_some());
         let pctx = saves::path_context(&cfg, id, install_dir, mode);
         let roots = resolve_roots(&pctx, &templates);
@@ -292,7 +299,15 @@ impl Inner {
         ctx.source = SavePathSource::Detected;
     }
 
-    fn mode_for(meta: &plume_core::meta::GameMeta) -> launch::RunMode {
+    fn sandboxed(&self) -> bool {
+        self.sandboxed_saves.load(Ordering::Relaxed)
+    }
+
+    fn mode_for(&self, meta: &plume_core::meta::GameMeta) -> launch::RunMode {
+        // Android runs Windows builds in another app's Wine, so Windows save paths apply.
+        if self.sandboxed() {
+            return launch::RunMode::Proton;
+        }
         let platform = plume_core::meta::Platform::current();
         launch::select_target(meta, platform)
             .map(|(m, _)| m)
@@ -394,6 +409,16 @@ impl Plume {
         Self::open(Config::default_path())
     }
 
+    /// Like [`Plume::open`], creating the config file from `default()` when it is absent.
+    pub fn open_or_create(
+        path: impl Into<PathBuf>,
+        default: impl FnOnce() -> Config,
+    ) -> Result<Plume> {
+        let path = path.into();
+        let config = Config::load_or_create(&path, default)?;
+        Self::build(config, Some(path))
+    }
+
     /// Like [`Plume::load`] with an explicit config file.
     pub fn open(path: impl Into<PathBuf>) -> Result<Plume> {
         let path = path.into();
@@ -418,7 +443,60 @@ impl Plume {
                 active,
                 live_sessions: Mutex::new(HashSet::new()),
                 ach,
+                sandboxed_saves: AtomicBool::new(cfg!(target_os = "android")),
             }),
+        })
+    }
+
+    /// Treat games as running inside other apps, where only saves in the game folder can be
+    /// read; games that save elsewhere are not synced at all. Always on for Android builds.
+    pub fn set_sandboxed_saves(&self, on: bool) {
+        self.inner.sandboxed_saves.store(on, Ordering::Relaxed);
+    }
+
+    /// Install record and launch metadata of an installed game (cached when offline).
+    pub async fn local_game(&self, id: &str) -> Result<LocalGame> {
+        let record = self.inner.record(id)?;
+        let (meta, _) = self.inner.game_data(id).await?;
+        Ok(LocalGame { record, meta })
+    }
+
+    /// Whether this device can read a game's saves.
+    pub async fn save_reach(&self, id: &str) -> Result<SaveReach> {
+        let (meta, set) = self.inner.game_data(id).await?;
+        let platform = saves::mode_platform(self.inner.mode_for(&meta));
+        let known = effective_templates(&meta, Some(&set), platform, None);
+        Ok(if known.is_empty() {
+            SaveReach::None
+        } else if self.inner.sandboxed() && android::templates_in_install_dir(known).is_empty() {
+            SaveReach::Sandboxed
+        } else {
+            SaveReach::Reachable
+        })
+    }
+
+    /// Are there local saves that differ from what this device last synced?
+    pub async fn has_unsynced_saves(&self, id: &str) -> Result<bool> {
+        let rec = self.inner.record(id)?;
+        let (meta, set) = self.inner.game_data(id).await?;
+        let mode = self.inner.mode_for(&meta);
+        let ctx = self
+            .inner
+            .game_ctx(id, &rec.title, &rec.install_dir, &meta, &set, mode)
+            .await;
+        if ctx.roots.is_empty() {
+            return Ok(false);
+        }
+        let local = self.inner.local_saves(&ctx).await?.revision;
+        Ok(local != plume_core::bundle::EMPTY_REV && rec.last_synced_rev != Some(local))
+    }
+
+    /// Note that a game was started by something other than [`Plume::play`].
+    pub fn mark_played(&self, id: &str) -> Result<()> {
+        self.inner.with_state(|s| {
+            if let Some(r) = s.games.get_mut(id) {
+                r.last_played_at = Some(now_secs());
+            }
         })
     }
 
@@ -678,7 +756,7 @@ impl Plume {
         let _guard = BusyGuard::acquire(&self.inner, id)?;
         let rec = self.inner.record(id)?;
         let (meta, set) = self.inner.game_data(id).await?;
-        let mode = Inner::mode_for(&meta);
+        let mode = self.inner.mode_for(&meta);
         let ctx = self
             .inner
             .game_ctx(id, &rec.title, &rec.install_dir, &meta, &set, mode)
@@ -891,7 +969,7 @@ impl Plume {
             Some(r) => (r.title, r.install_dir),
             None => (id.to_string(), self.inner.cfg().library_dir.join(id)),
         };
-        let mode = Inner::mode_for(&meta);
+        let mode = self.inner.mode_for(&meta);
         let ctx = self
             .inner
             .game_ctx(id, &title, &install_dir, &meta, &set, mode)

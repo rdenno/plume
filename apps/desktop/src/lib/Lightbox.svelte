@@ -1,5 +1,6 @@
 <script lang="ts">
   import { trapScope } from "./nav";
+  import { backLayer } from "./back";
   import type { Action } from "./nav";
 
   type Media = { kind: "image"; src: string } | { kind: "video"; src: string; poster?: string | null };
@@ -13,6 +14,7 @@
     if (a === "rb") { step(1); return true; }
     return false;
   }
+  $effect(() => backLayer(() => onclose(), 4));
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->

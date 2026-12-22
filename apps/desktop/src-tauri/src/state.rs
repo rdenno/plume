@@ -24,10 +24,43 @@ pub struct AppState {
 }
 
 impl AppState {
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn load() -> Self {
-        let plume = Config::load()
-            .and_then(Plume::new)
-            .map_err(|e| format!("failed to load Plume config: {e}"));
+        Self::with(
+            Config::load()
+                .and_then(Plume::new)
+                .map_err(|e| format!("failed to load Plume config: {e}")),
+        )
+    }
+
+    /// Android: config and state live in the app's private directory, games in
+    /// `Download/Plume` where compatibility apps can reach them.
+    #[cfg(target_os = "android")]
+    pub fn load_android(app: &tauri::AppHandle) -> Self {
+        use tauri::Manager;
+        let open = || -> Result<Plume, String> {
+            let paths = app.path();
+            let err = |e: tauri::Error| e.to_string();
+            let config_file = paths
+                .app_config_dir()
+                .map_err(err)?
+                .join("plume/config.toml");
+            let data_dir = paths.app_data_dir().map_err(err)?.join("plume");
+            // On Android the "home" directory is the root of shared storage.
+            let library_dir = paths.home_dir().map_err(err)?.join("Download/Plume");
+            Plume::open_or_create(config_file, || Config {
+                device_name: crate::android::DEFAULT_DEVICE_NAME.into(),
+                library_dir,
+                prefixes_dir: data_dir.join("prefixes"),
+                data_dir,
+                ..Config::default()
+            })
+            .map_err(|e| format!("failed to load Plume config: {e}"))
+        };
+        Self::with(open())
+    }
+
+    fn with(plume: Result<Plume, String>) -> Self {
         Self {
             plume,
             pending: Mutex::new(HashMap::new()),

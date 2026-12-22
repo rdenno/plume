@@ -15,6 +15,7 @@
   import MetadataMatch from "./lib/MetadataMatch.svelte";
   import Toasts from "./lib/Toasts.svelte";
   import Ambient from "./lib/Ambient.svelte";
+  import AndroidBack from "./lib/AndroidBack.svelte";
   import { theme } from "./lib/theme.svelte";
 
   onMount(() => {
@@ -33,7 +34,13 @@
     {#if theme.graphite}<Ambient />{/if}
     <Sidebar />
     <main>
-      {#if store.view === "library"}
+      {#if store.setupPending && store.view !== "settings"}
+        <div class="nosetup">
+          <h1>No server yet</h1>
+          <p class="muted">Plume shows the games on your own Plume server. Enter its address to get started.</p>
+          <button class="btn primary" onclick={() => (store.view = "settings")}>Set up the server</button>
+        </div>
+      {:else if store.view === "library"}
         <Library />
       {:else if store.view === "discover"}
         <Discover />
@@ -53,9 +60,13 @@
 {#if store.conflict}<ConflictDialog />{/if}
 {#if store.offline}<OfflineDialog />{/if}
 <Toasts />
+{#if store.android && store.ready}<AndroidBack />{/if}
 
 <style>
   .shell { display: grid; grid-template-columns: 208px 1fr; height: 100%; }
   .splash { height: 100%; background: var(--bg-deep); }
+  .nosetup { height: 100%; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; }
+  .nosetup h1 { margin: 0; font-size: 22px; }
+  .nosetup p { margin: 0; max-width: 340px; }
   main { min-width: 0; min-height: 0; background: radial-gradient(1200px 600px at 70% -10%, var(--main-glow) 0%, var(--bg) 55%, var(--bg-deep) 100%); }
 </style>

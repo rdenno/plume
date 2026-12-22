@@ -43,6 +43,12 @@ pub struct Config {
     pub galaxy_stand_in: bool,
     /// Where the GalaxyPeer component manifest is downloaded from.
     pub galaxy_peer_url: String,
+    /// Android: id of the preferred app for Windows games (see
+    /// [`crate::android::COMPAT_APPS`]). `None` picks one automatically.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub android_compat_app: Option<String>,
+    /// Android: Winlator container that games are started in.
+    pub winlator_container: u32,
     /// Overrides the user's home directory when expanding save path templates.
     /// Intended for tests and sandboxes.
     #[doc(hidden)]
@@ -68,6 +74,8 @@ impl Default for Config {
             remote_manage: false,
             galaxy_stand_in: true,
             galaxy_peer_url: crate::galaxy::peer::COMPONENT_BASE.into(),
+            android_compat_app: None,
+            winlator_container: 1,
             home_override: None,
         }
     }
@@ -115,6 +123,12 @@ impl Config {
     /// Load from `path`. A missing file (or a file without `device_id`) is completed with
     /// defaults and written back so the generated device id stays stable.
     pub fn load_from(path: &Path) -> Result<Config> {
+        Self::load_or_create(path, Config::default)
+    }
+
+    /// Like [`Config::load_from`], writing `default()` instead of [`Config::default`] when the
+    /// file is absent (Android supplies its own directories).
+    pub fn load_or_create(path: &Path, default: impl FnOnce() -> Config) -> Result<Config> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
                 let table: toml::Table = toml::from_str(&text)
@@ -130,7 +144,7 @@ impl Config {
                 Ok(cfg)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let cfg = Config::default();
+                let cfg = default();
                 cfg.save_to(path)?;
                 Ok(cfg)
             }

@@ -8,14 +8,15 @@ use plume_client::{
     default_launcher, BrowsePage, BrowseQuery, CommandAction, Config, Device, DeviceCommand,
     DiscoverCategory, DiscoverDetail, DiscoverHome, GameInfo, GameView, InstallProgress,
     LaunchCandidate, LaunchPin, MetadataCandidate, MetadataMatchRequest, PlayOptions, PlayReport,
-    Plume, ProgressSink, SavePathReport, SteamLauncher, SteamShortcutResult, SteamStatus,
-    SyncOutcome,
+    Plume, ProgressSink, SavePathReport, SaveReach, SteamLauncher, SteamShortcutResult,
+    SteamStatus, SyncOutcome,
 };
 use plume_core::api::{NewWishlistItem, SaveRevision, ScanReport, ServerInfo, WishlistItem};
 use plume_core::sync::ConflictChoice;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
+use crate::android;
 use crate::state::{AppState, PromptAnswer};
 use crate::sync_ui::TauriSyncUi;
 
@@ -77,31 +78,74 @@ pub async fn game(state: State<'_, AppState>, id: String) -> CmdResult<GameView>
     state.plume()?.game(&id).await.map_err(err)
 }
 
+const ANDROID: bool = cfg!(target_os = "android");
+
 #[tauri::command]
 pub async fn install(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    let sink = Arc::new(EmitProgress(app));
-    state.plume()?.install(&id, sink).await.map_err(err)?;
+    let plume = state.plume()?;
+    if ANDROID {
+        android::require_storage(&app).await?;
+        android::upload_pending_saves(&app, &plume, &id).await?;
+    }
+    let sink = Arc::new(EmitProgress(app.clone()));
+    plume.install(&id, sink).await.map_err(err)?;
+    if ANDROID {
+        android::after_install(&app, &plume, &id).await?;
+    }
     Ok(())
 }
 
 #[tauri::command]
 pub async fn verify(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let plume = state.plume()?;
+    if ANDROID {
+        android::require_storage(&app).await?;
+        android::upload_pending_saves(&app, &plume, &id).await?;
+    }
     let sink = Arc::new(EmitProgress(app));
-    state.plume()?.verify(&id, sink).await.map_err(err)?;
+    plume.verify(&id, sink).await.map_err(err)?;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn uninstall(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     remove_prefix: bool,
 ) -> CmdResult<()> {
-    state
-        .plume()?
-        .uninstall(&id, remove_prefix)
-        .await
-        .map_err(err)
+    let plume = state.plume()?;
+    let mut package = None;
+    let mut install_dir = None;
+    if ANDROID {
+        android::require_storage(&app).await?;
+        android::upload_pending_saves(&app, &plume, &id).await?;
+        install_dir = plume
+            .installed()
+            .into_iter()
+            .find(|r| r.game_id == id)
+            .map(|r| r.install_dir);
+        if let Some(dir) = &install_dir {
+            package = android::apk_package(&app, dir).await;
+        }
+    }
+    plume.uninstall(&id, remove_prefix).await.map_err(err)?;
+    if let Some(dir) = install_dir {
+        plume_client::android::remove_handoff_files(&dir, &id);
+    }
+    if let Some(package) = package {
+        android::uninstall_package(&app, &package).await?;
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct PlayResult {
+    #[serde(flatten)]
+    report: PlayReport,
+    /// Android: what was started in another app (Plume cannot wait for it to exit).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handoff: Option<String>,
 }
 
 #[tauri::command]
@@ -110,13 +154,33 @@ pub async fn play(
     state: State<'_, AppState>,
     id: String,
     skip_sync: bool,
-) -> CmdResult<PlayReport> {
+) -> CmdResult<PlayResult> {
+    let plume = state.plume()?;
+    if ANDROID {
+        let played = android::play(&app, &plume, &id, skip_sync).await?;
+        return Ok(PlayResult {
+            report: PlayReport {
+                game_id: id,
+                pre_sync: played.pre_sync,
+                command: played.command,
+                exit_code: None,
+                played_secs: 0,
+                post_sync: None,
+                achievements_unlocked: Vec::new(),
+            },
+            handoff: Some(played.message),
+        });
+    }
     let ui = Arc::new(TauriSyncUi::new(app));
     let opts = PlayOptions {
         skip_sync,
         dry_run: false,
     };
-    state.plume()?.play(&id, ui, opts).await.map_err(err)
+    let report = plume.play(&id, ui, opts).await.map_err(err)?;
+    Ok(PlayResult {
+        report,
+        handoff: None,
+    })
 }
 
 #[tauri::command]
@@ -458,9 +522,12 @@ fn is_web_url(url: &str) -> bool {
 
 /// Opens a store/video link in the system browser.
 #[tauri::command]
-pub fn open_url(url: String) -> CmdResult<()> {
+pub async fn open_url(app: AppHandle, url: String) -> CmdResult<()> {
     if !is_web_url(&url) {
         return Err(format!("refusing to open non-web URL: {url}"));
+    }
+    if ANDROID {
+        return android::open_url(&app, &url).await;
     }
     #[cfg(target_os = "windows")]
     let mut cmd = {
@@ -560,4 +627,51 @@ pub async fn cancel_device_command(
 #[tauri::command]
 pub async fn forget_device(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.plume()?.forget_device(&id).await.map_err(err)
+}
+
+#[derive(Serialize)]
+pub struct PlatformInfo {
+    android: bool,
+}
+
+/// Which launcher this is. On Android it also replaces the placeholder device name with the
+/// phone's model.
+#[tauri::command]
+pub async fn platform_info(app: AppHandle, state: State<'_, AppState>) -> CmdResult<PlatformInfo> {
+    if ANDROID {
+        if let Ok(plume) = state.plume() {
+            let mut config = plume.config();
+            if config.device_name == android::DEFAULT_DEVICE_NAME {
+                if let Ok(info) = android::device_info(&app).await {
+                    config.device_name = info.device_name;
+                    plume.set_config(config).map_err(err)?;
+                }
+            }
+        }
+    }
+    Ok(PlatformInfo { android: ANDROID })
+}
+
+#[tauri::command]
+pub async fn android_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<android::AndroidStatus> {
+    android::status(&app, &state.plume()?).await
+}
+
+/// Android: whether the launcher can read a game's saves.
+#[tauri::command]
+pub async fn save_reach(state: State<'_, AppState>, id: String) -> CmdResult<SaveReach> {
+    state.plume()?.save_reach(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn android_request_storage(app: AppHandle) -> CmdResult<()> {
+    android::request_storage_access(&app).await
+}
+
+#[tauri::command]
+pub async fn android_request_install_permission(app: AppHandle) -> CmdResult<()> {
+    android::request_install_permission(&app).await
 }

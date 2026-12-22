@@ -625,3 +625,58 @@ trait SyncUi { fn on_achievement(&self, _: &AchievementNotice) {} }  // default 
 `PlayReport.achievements_unlocked: Vec<String>`. CLI: `plume playtime [id]`,
 `plume achievements <id> [--all]`; `plume info` shows both. Desktop: Tauri commands
 `playtime`, `achievements`, `achievement_icon`; event `achievement-unlocked`.
+
+## 8. Android
+
+The desktop app also builds for Android ([ANDROID.md](ANDROID.md)).
+
+### 8.1 Client additions
+```rust
+pub struct Config { /* … */
+    pub android_compat_app: Option<String>, // id from `android::COMPAT_APPS`; None = automatic
+    pub winlator_container: u32,            // 1
+}
+impl Config { pub fn load_or_create(path: &Path, default: impl FnOnce() -> Config) -> Result<Config>; }
+impl Plume {
+    pub fn open_or_create(path: impl Into<PathBuf>, default: impl FnOnce() -> Config) -> Result<Plume>;
+    pub fn set_sandboxed_saves(&self, on: bool);   // default: true on Android
+    pub async fn local_game(&self, id: &str) -> Result<LocalGame>;        // record + meta
+    pub async fn save_reach(&self, id: &str) -> Result<SaveReach>;        // reachable|sandboxed|none
+    pub async fn has_unsynced_saves(&self, id: &str) -> Result<bool>;
+    pub fn mark_played(&self, id: &str) -> Result<()>;
+}
+```
+`plume_client::android` holds the pure parts: runner choice, the compatibility app table, launch
+intents, Winlator shortcut files and APK set selection.
+
+### 8.2 Sandboxed saves
+Games run inside other apps, so Plume can read only their install folder. A game is synced only
+if **every** effective save template is inside `<base>`; otherwise it is not synced at all. A
+partial save set must never be uploaded.
+
+### 8.3 Play time and achievements
+A handed-off launch never goes through `Plume::play`: no play session, "now playing" heartbeat or
+achievement capture happens, and `achievements_unlocked` is empty. The app only records when the
+game was last started and hides the `galaxy_stand_in` setting.
+
+### 8.4 Desktop-app commands
+`platform_info` → `{android}`; `android_status` → `{storage_access, can_install_packages,
+library_dir, apps: [{id, name, installed, direct}]}`; `android_request_storage`;
+`android_request_install_permission`; `save_reach(id)` → `"reachable"|"sandboxed"|"none"`. On
+Android `play` also returns `handoff: string`, what was started in another app. Kotlin side:
+`gen/android/app/src/main/java/dev/plume/launcher/`.
+
+### 8.5 Remote commands on a sandboxed device
+On top of section 6: an update, like an uninstall, first uploads changed saves and fails if it
+cannot. A downloaded APK is not installed until someone presses Play there, and a remote
+uninstall leaves an installed app in place; the command message says both. Commands run only
+while the app is open.
+
+### 8.6 First run
+Until a server is set (the URL is still the `http://localhost:7878` default), the Android app
+shows a setup prompt and sends no requests, the background device sync included.
+
+### 8.7 UI preferences
+Kept in the web view's `localStorage`, not in `config.json`: `plume.primary` (`play|manage`, the
+start screen and main install button on Android) and `plume.remoteDevice` (last install target).
+The Android layout is keyed on `html[data-mobile]`.
