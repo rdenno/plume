@@ -256,7 +256,12 @@ pub struct Discover {
     cache: Arc<Cache>,
     gog: Option<Gog>,
     steam: Option<Steam>,
+    /// IGDB, when configured: candidates for "Recommended for you".
+    igdb: Option<Arc<crate::metadata::Providers>>,
 }
+
+/// IGDB recommendation candidates change slowly.
+pub const TTL_RECS: Duration = Duration::from_secs(6 * 3600);
 
 impl Discover {
     pub async fn new(config: &Config, db: SqlitePool) -> anyhow::Result<Arc<Self>> {
@@ -270,7 +275,14 @@ impl Discover {
         // Cached pages were built by the code that ran before this start, which may have filtered
         // or resolved art differently: serve them stale once and rebuild them in the background.
         cache.expire_all().await;
+        let igdb = config.metadata.igdb_configured().then(|| {
+            Arc::new(crate::metadata::Providers::new(
+                http.clone(),
+                config.metadata.clone(),
+            ))
+        });
         Ok(Arc::new(Self {
+            igdb,
             cache,
             gog: cfg.gog.then(|| Gog::new(http.clone(), cfg.clone())),
             steam: cfg.steam.then(|| {
@@ -302,9 +314,59 @@ impl Discover {
             .cache
             .get_or_fetch("home_pools", TTL_HOME, move || build_home(gog, steam))
             .await?;
-        let mut home = curate::curate(&pools, ann, curate::day_seed());
+        let mut taste = ann.taste().clone();
+        let extra = self.igdb_candidates(ann, &mut taste).await;
+        let mut home = curate::curate_with(&pools, ann, curate::day_seed(), &taste, &extra);
         annotate_home(ann, &mut home);
         Ok(home)
+    }
+
+    /// IGDB's suggestions for this library (cached), as Discover items with a GOG or Steam page;
+    /// adds the library games' IGDB themes to `taste`. Empty without IGDB or on errors.
+    async fn igdb_candidates(
+        &self,
+        ann: &annotate::Annotator,
+        taste: &mut taste::Profile,
+    ) -> Vec<taste::Extra> {
+        let Some(igdb) = self.igdb.clone() else {
+            return Vec::new();
+        };
+        let anchors = taste.igdb_anchors();
+        if anchors.is_empty() {
+            return Vec::new();
+        }
+        let genres = taste.top_genre_names(3);
+        let exclude = ann.known_igdb_ids();
+        let key = format!(
+            "igdb_recs:{}:{}",
+            anchors
+                .iter()
+                .map(|(id, w)| format!("{id}@{:.2}", w))
+                .collect::<Vec<_>>()
+                .join(","),
+            genres.join("|").to_lowercase()
+        );
+        let fetched = self
+            .cache
+            .get_or_fetch(&key, TTL_RECS, move || async move {
+                Ok(Fetched::new(
+                    igdb.igdb_recommendations(&anchors, &genres, &exclude)
+                        .await?,
+                ))
+            })
+            .await;
+        let recs: crate::metadata::igdb::IgdbRecs = match fetched {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, "IGDB recommendations unavailable");
+                return Vec::new();
+            }
+        };
+        for (id, themes) in &recs.anchor_themes {
+            taste.add_anchor_themes(*id, themes);
+        }
+        taste.finish();
+        recs.candidates.into_iter().filter_map(igdb_extra).collect()
     }
 
     // ---------------------------------------------------------------- categories
@@ -746,6 +808,40 @@ async fn build_steam_detail(steam: Steam, id: u64) -> anyhow::Result<Fetched<Dis
 }
 
 /// Annotate every item of a home page.
+/// An IGDB suggestion as a Discover item: keyed by its GOG page, else its Steam page (Plume
+/// cannot open a store page without one, so those are left out).
+fn igdb_extra(r: crate::metadata::igdb::IgdbRec) -> Option<taste::Extra> {
+    let key = match (r.gog_id, r.steam_appid) {
+        (Some(id), _) => format!("gog:{id}"),
+        (None, Some(id)) => format!("steam:{id}"),
+        (None, None) => return None,
+    };
+    let mut stores = Vec::new();
+    if let Some(id) = r.steam_appid {
+        stores.push(StoreLink {
+            store: "steam".into(),
+            url: steam::Steam::store_url(id),
+        });
+    }
+    Some(taste::Extra {
+        item: DiscoverItem {
+            key,
+            title: r.title,
+            cover_url: r.cover_url,
+            genres: r.genres,
+            rating: r.rating,
+            release_year: r.release_year,
+            stores,
+            igdb_id: Some(r.igdb_id),
+            steam_appid: r.steam_appid,
+            gog_id: r.gog_id,
+            ..DiscoverItem::default()
+        },
+        themes: r.themes,
+        similar_to: r.similar_to,
+    })
+}
+
 pub fn annotate_home(a: &annotate::Annotator, home: &mut DiscoverHome) {
     for s in &mut home.sections {
         s.items.iter_mut().for_each(|i| a.apply(i));
