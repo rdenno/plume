@@ -75,6 +75,9 @@ Non-2xx responses carry an `ApiError` body:
 | GET | `/discover/categories` | `DiscoverCategory[]` |
 | GET | `/discover/items/{key}` | `DiscoverDetail` |
 | POST | `/discover/items/{key}/wishlist` | `WishlistItem` (201 new, 200 existing) |
+| PUT | `/discover/items/{key}/feedback` | `{kind: "not_interested"\|"more_like_this", title, genres}` -> `DiscoverFeedback` (replaces earlier feedback) |
+| DELETE | `/discover/items/{key}/feedback` | 204 (undo) |
+| GET | `/discover/feedback` | `DiscoverFeedback[]`, newest first |
 | GET | `/wishlist` | `WishlistItem[]` |
 | POST | `/wishlist` | 201 `WishlistItem` |
 | PATCH | `/wishlist/{id}` | `WishlistItem` |

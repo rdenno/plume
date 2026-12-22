@@ -729,6 +729,12 @@ pub struct DiscoverItem {
     /// Wishlist item id if it is on your wishlist.
     #[serde(default)]
     pub wishlist_id: Option<i64>,
+    /// Why it is recommended ("Because you play Undertale"); only in "Recommended for you".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Your feedback on it, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<DiscoverFeedbackKind>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -740,6 +746,53 @@ pub enum SectionLayout {
     Shelf,
     /// Row of landscape capsules (deals, new releases).
     Capsules,
+}
+
+/// Feedback on a Discover item, the taste signal besides the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscoverFeedbackKind {
+    /// Hidden from Discover; its genres count against the taste profile.
+    NotInterested,
+    /// Its genres count towards the taste profile.
+    MoreLikeThis,
+}
+
+impl DiscoverFeedbackKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotInterested => "not_interested",
+            Self::MoreLikeThis => "more_like_this",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "not_interested" => Some(Self::NotInterested),
+            "more_like_this" => Some(Self::MoreLikeThis),
+            _ => None,
+        }
+    }
+}
+
+/// Body of `PUT /api/v1/discover/items/{key}/feedback`. `title` and `genres` describe the
+/// item (as the client shows it), so the signal does not depend on the store cache.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoverFeedbackRequest {
+    pub kind: DiscoverFeedbackKind,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub genres: Vec<String>,
+}
+
+/// One stored feedback (`GET /api/v1/discover/feedback`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoverFeedback {
+    pub key: String,
+    pub kind: DiscoverFeedbackKind,
+    pub title: String,
+    pub genres: Vec<String>,
+    pub created_at: i64,
 }
 
 /// Parameters for `GET /api/v1/discover/browse` (query string).

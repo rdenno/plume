@@ -203,6 +203,7 @@ impl Picker<'_> {
         !self.claimed.contains(&Self::ident(i))
             && !self.claimed.contains(&i.key)
             && self.ann.owned(i).is_none()
+            && !self.ann.hidden(i)
     }
 
     /// Pick up to `n` unclaimed, unowned items. `spread` is how many rank positions an item
@@ -272,6 +273,29 @@ pub fn curate(pools: &HomePools, ann: &Annotator, seed: u64) -> DiscoverHome {
             .cloned()
             .collect();
         p.pick("spotlight", &heroes, SPOTLIGHT_ITEMS, 8.0, 1)
+    };
+    // Taste-ranked picks from everything fetched; claimed like any shelf so they do not repeat.
+    let recommended = {
+        let pools_iter = pools
+            .trending
+            .iter()
+            .chain(&pools.top_rated)
+            .chain(&pools.new)
+            .chain(&pools.top_sellers)
+            .chain(&pools.spotlight)
+            .chain(pools.shelves.values().flatten());
+        let picked = super::taste::recommend(
+            p.ann.taste(),
+            pools_iter.filter(|i| !i.coming_soon),
+            |i| !p.available(i) || p.ann.wishlisted(i).is_some(),
+            SHELF_ITEMS,
+            MIN_SHELF_ITEMS,
+        );
+        for i in &picked {
+            p.claimed.insert(Picker::ident(i));
+            p.claimed.insert(i.key.clone());
+        }
+        picked
     };
     let trending = p.pick(
         "trending",
@@ -353,6 +377,13 @@ pub fn curate(pools: &HomePools, ann: &Annotator, seed: u64) -> DiscoverHome {
         "Featured",
         SectionLayout::Hero,
         spotlight,
+        None,
+    );
+    push(
+        "recommended",
+        "Recommended for you",
+        SectionLayout::Shelf,
+        recommended,
         None,
     );
     push(

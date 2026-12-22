@@ -6,6 +6,7 @@
   import RImg from "./RImg.svelte";
   import Poster from "./Poster.svelte";
   import Shelf from "./Shelf.svelte";
+  import FeedbackMenu from "./FeedbackMenu.svelte";
   import StoreCard from "./StoreCard.svelte";
   import Lightbox from "./Lightbox.svelte";
   import { theme } from "./theme.svelte";
@@ -76,6 +77,7 @@
             <button class="btn" class:primary={!item.owned_game_id} onclick={() => discover.toggleWishlist(item)} aria-pressed={wid != null}>
               {wid != null ? "✓ On wishlist" : "♥ Add to wishlist"}
             </button>
+            {#if !item.owned_game_id}<FeedbackMenu {item} variant="button" />{/if}
           </div>
         </div>
       </div>

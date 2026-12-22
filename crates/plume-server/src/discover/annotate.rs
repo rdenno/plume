@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use plume_core::api::{DiscoverItem, GameMetadata};
+use plume_core::api::{DiscoverFeedbackKind, DiscoverItem, GameMetadata};
 use sqlx::SqlitePool;
 
 use super::loose_key;
@@ -22,6 +22,12 @@ pub struct Annotator {
     wish_title: HashMap<String, i64>,
     /// Lower-case genre -> number of library games with it (for Discover relevance).
     library_genres: HashMap<String, u32>,
+    /// Taste profile behind "Recommended for you".
+    taste: super::taste::Profile,
+    /// Discover feedback by item key, and the loose titles of "Not interested" items (a game
+    /// sold on both stores is hidden under both keys).
+    feedback: HashMap<String, DiscoverFeedbackKind>,
+    hidden_titles: std::collections::HashSet<String>,
 }
 
 impl Annotator {
@@ -48,9 +54,14 @@ impl Annotator {
             .into_iter()
             .map(|(g, gog, steam)| (g, (gog, steam)))
             .collect();
+        let played = crate::playtime::all_summaries(pool, chrono::Utc::now().timestamp()).await?;
         for g in db::list_games(pool).await? {
             let (learned_gog, learned_steam) = learned.get(&g.id).copied().unwrap_or_default();
             let md = metas.get(&g.id).and_then(|m| m.as_ref());
+            if let Some(md) = md {
+                let secs = played.get(&g.id).map_or(0, |p| p.total_secs);
+                a.taste.add_library_game(&g.title, &md.genres, secs);
+            }
             let mut titles = vec![g.title.clone(), g.id.clone()];
             let (mut igdb, mut steam) = (g.igdb_id, g.steam_appid);
             if let Some(md) = md {
@@ -95,7 +106,28 @@ impl Annotator {
                 a.wish_title.entry(k).or_insert(w.id);
             }
         }
+        for f in db::list_discover_feedback(pool).await? {
+            a.taste.add_feedback(f.kind, &f.genres);
+            if f.kind == DiscoverFeedbackKind::NotInterested {
+                let k = loose_key(&f.title);
+                if !k.is_empty() {
+                    a.hidden_titles.insert(k);
+                }
+            }
+            a.feedback.insert(f.key, f.kind);
+        }
+        a.taste.finish();
         Ok(a)
+    }
+
+    pub fn taste(&self) -> &super::taste::Profile {
+        &self.taste
+    }
+
+    /// "Not interested": left out of every Discover list.
+    pub fn hidden(&self, i: &DiscoverItem) -> bool {
+        self.feedback.get(&i.key) == Some(&DiscoverFeedbackKind::NotInterested)
+            || self.hidden_titles.contains(&loose_key(&i.title))
     }
 
     /// Count one library game's genres.
@@ -139,5 +171,6 @@ impl Annotator {
     pub fn apply(&self, i: &mut DiscoverItem) {
         i.owned_game_id = self.owned(i);
         i.wishlist_id = self.wishlisted(i);
+        i.feedback = self.feedback.get(&i.key).copied();
     }
 }

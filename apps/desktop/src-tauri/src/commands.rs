@@ -6,10 +6,10 @@ use base64::Engine;
 use plume_client::Platform;
 use plume_client::{
     default_launcher, BrowsePage, BrowseQuery, CommandAction, Config, Device, DeviceCommand,
-    DiscoverCategory, DiscoverDetail, DiscoverHome, GameInfo, GameView, InstallProgress,
-    LaunchCandidate, LaunchPin, MetadataCandidate, MetadataMatchRequest, PlayOptions, PlayReport,
-    Plume, ProgressSink, SavePathReport, SaveReach, SteamLauncher, SteamShortcutResult,
-    SteamStatus, SyncOutcome,
+    DiscoverCategory, DiscoverDetail, DiscoverFeedback, DiscoverFeedbackRequest, DiscoverHome,
+    GameInfo, GameView, InstallProgress, LaunchCandidate, LaunchPin, MetadataCandidate,
+    MetadataMatchRequest, PlayOptions, PlayReport, Plume, ProgressSink, SavePathReport, SaveReach,
+    SteamLauncher, SteamShortcutResult, SteamStatus, SyncOutcome,
 };
 use plume_core::api::{NewWishlistItem, SaveRevision, ScanReport, ServerInfo, WishlistItem};
 use plume_core::sync::ConflictChoice;
@@ -481,6 +481,30 @@ pub async fn discover_item(state: State<'_, AppState>, key: String) -> CmdResult
 #[tauri::command]
 pub async fn discover_wishlist(state: State<'_, AppState>, key: String) -> CmdResult<WishlistItem> {
     state.plume()?.discover_wishlist(&key).await.map_err(err)
+}
+
+/// "Not interested" / "More like this" on a Discover item.
+#[tauri::command]
+pub async fn discover_feedback_set(
+    state: State<'_, AppState>,
+    key: String,
+    request: DiscoverFeedbackRequest,
+) -> CmdResult<DiscoverFeedback> {
+    state
+        .plume()?
+        .discover_feedback_set(&key, &request)
+        .await
+        .map_err(err)
+}
+
+/// Undo feedback on a Discover item.
+#[tauri::command]
+pub async fn discover_feedback_clear(state: State<'_, AppState>, key: String) -> CmdResult<()> {
+    state
+        .plume()?
+        .discover_feedback_clear(&key)
+        .await
+        .map_err(err)
 }
 
 #[tauri::command]
