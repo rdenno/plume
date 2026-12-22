@@ -31,7 +31,7 @@
 :root[data-theme="graphite"] .shell { position: relative; grid-template-columns: minmax(0, 1fr); grid-template-rows: 48px minmax(0, 1fr); background: var(--bg-deep); isolation: isolate; }
 :root[data-theme="graphite"] .shell main { position: relative; background: none; }
 :root[data-theme="graphite"] .ambient { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
-:root[data-theme="graphite"] .ambient img { position: absolute; top: -60px; left: -60px; width: calc(100% + 120px); height: calc(100% + 120px); object-fit: cover; filter: blur(36px) saturate(.6) brightness(.48); opacity: 0; transition: opacity .6s ease-in-out; will-change: opacity; }
+:root[data-theme="graphite"] .ambient img { position: absolute; top: -60px; left: -60px; width: calc(100% + 120px); height: calc(100% + 120px); object-fit: cover; filter: blur(36px) saturate(.6) brightness(.48); opacity: 0; transition: opacity 1.4s ease-in-out; will-change: opacity; }
 :root[data-theme="graphite"] .ambient img.ready { opacity: 1; }
 :root[data-theme="graphite"] .ambient-shade { position: absolute; inset: 0; background: linear-gradient(to bottom, rgb(var(--deep-rgb) / .12), rgb(var(--deep-rgb) / .72) 55%, rgb(var(--deep-rgb) / .94)); }
 @keyframes g-rise { from { opacity: 0; transform: translateY(8px); } }
