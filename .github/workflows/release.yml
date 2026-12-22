@@ -1,42 +1,185 @@
 name: Release
 
-# Sketch: builds plume-server binaries for Linux on version tags and attaches them to a release.
+# Every push to main (a merged pull request) publishes a GitHub release: server binaries, desktop
+# installers and the Android APK. The version is the workspace version in Cargo.toml with the
+# patch number counted up from the last release of that MAJOR.MINOR: v0.1.0, v0.1.1, ... Raise
+# the version in Cargo.toml (e.g. to 0.2.0) to start a new series. Nothing is published unless
+# every build succeeds.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+# One release at a time, in merge order, so two quick merges never claim the same version.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        run: |
+          base=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml | tr -d '\r')
+          mm=${base%.*}
+          next=${base##*.}
+          last=$(git tag -l "v$mm.*" --sort=-v:refname | head -n1)
+          if [ -n "$last" ]; then
+            after=$(( ${last##*.} + 1 ))
+            [ "$after" -gt "$next" ] && next=$after
+          fi
+          version="$mm.$next"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing v$version (Cargo.toml $base, last tag ${last:-none})" >> "$GITHUB_STEP_SUMMARY"
+
   server:
+    needs: version
     strategy:
+      fail-fast: true
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
     runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
+      - run: node .github/scripts/stamp-version.mjs "$VERSION"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      - run: cargo build -p plume-server --release --locked --target ${{ matrix.target }}
+      # Not --locked: the stamped version changes the workspace crates' entries in Cargo.lock.
+      - run: cargo build -p plume-server --release --target ${{ matrix.target }}
       - name: Package
         run: |
-          name=plume-server-${{ github.ref_name }}-${{ matrix.target }}
-          mkdir "$name"
-          cp target/${{ matrix.target }}/release/plume-server LICENSE README.md "$name/"
-          cp examples/server/plume-server.toml "$name/"
-          tar czf "$name.tar.gz" "$name"
-          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          name=plume-server-v$VERSION-${{ matrix.target }}
+          mkdir -p "$name" out
+          cp LICENSE README.md examples/server/plume-server.toml "$name/"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp target/${{ matrix.target }}/release/plume-server.exe "$name/"
+            7z a -bso0 "out/$name.zip" "$name"
+          else
+            cp target/${{ matrix.target }}/release/plume-server "$name/"
+            tar czf "out/$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-server-${{ matrix.target }}
+          path: out/
+          if-no-files-found: error
+
+  desktop:
+    needs: version
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+          - os: ubuntu-22.04
+            name: linux-x64
+          # macOS (billed at 10x minutes on private repos; bundles are unsigned):
+          # - os: macos-latest
+          #   name: macos-arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: node .github/scripts/stamp-version.mjs "$VERSION"
+      - name: Install system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          key: release-${{ matrix.name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Build
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run tauri build
+      - name: Collect bundles
+        run: |
+          mkdir -p out
+          b=apps/desktop/src-tauri/target/release/bundle
+          shopt -s nullglob
+          for f in "$b"/msi/*.msi "$b"/nsis/*.exe "$b"/deb/*.deb "$b"/rpm/*.rpm "$b"/appimage/*.AppImage "$b"/dmg/*.dmg; do
+            cp "$f" out/
+          done
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-desktop-${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+
+  android:
+    needs: version
+    uses: ./.github/workflows/android.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    secrets: inherit
+
+  publish:
+    needs: [version, server, desktop, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Name the APK and write checksums
+        run: |
+          cd dist
+          rm -f *.sha256
+          mv plume-arm64.apk "plume-android-v$VERSION-arm64.apk"
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
-          files: |
-            plume-server-*.tar.gz
-            plume-server-*.tar.gz.sha256
+          tag_name: v${{ env.VERSION }}
+          name: Plume v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          make_latest: true
+          fail_on_unmatched_files: true
+          files: dist/*

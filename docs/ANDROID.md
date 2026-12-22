@@ -11,8 +11,8 @@ games not to run well at all.
 
 ## Install
 
-1. Open the latest run of the **Android** workflow on GitHub and download the
-   `plume-android-arm64` artifact (a zip holding `plume-arm64.apk`).
+1. Download `plume-android-v<version>-arm64.apk` from the latest GitHub release. (Builds of
+   pull requests are the `plume-android-arm64` artifact of the **Android** workflow run.)
 2. Open the APK on the device and allow your browser or file manager to install apps.
 3. Start Plume and enter your server URL and token. For a server on your LAN use its IP
    address (`http://192.168.1.10:7878`); `.local` host names often do not resolve on Android.
