@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover, releaseLabel, storeName } from "./discover.svelte";
+  import { discover, releaseLabel, storeName } from "./discover-state.svelte";
   import { trapScope } from "./nav";
   import { openExternal } from "./api";
   import type { DiscoverItem } from "./types";

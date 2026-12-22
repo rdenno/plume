@@ -16,7 +16,7 @@
   import BPStoreDetail from "./BPStoreDetail.svelte";
   import BPStoreBrowse from "./BPStoreBrowse.svelte";
   import RImg from "./RImg.svelte";
-  import { discover } from "./discover.svelte";
+  import { discover } from "./discover-state.svelte";
   import Glyph from "./Glyph.svelte";
   import logo from "./logo.svg";
 

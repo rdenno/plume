@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover, SORTS, sortLabel } from "./discover.svelte";
+  import { discover, SORTS, sortLabel } from "./discover-state.svelte";
   import StoreCard from "./StoreCard.svelte";
 
   let { scroller }: { scroller?: HTMLElement } = $props();

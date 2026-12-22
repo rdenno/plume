@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover, releaseLabel } from "./discover.svelte";
+  import { discover, releaseLabel } from "./discover-state.svelte";
   import { reveal } from "./bp";
   import type { BrowseQuery, DiscoverItem } from "./types";
   import BPStoreTile from "./BPStoreTile.svelte";

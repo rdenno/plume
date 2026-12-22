@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ambient } from "./ambient.svelte";
+  import { ambient } from "./ambient-state.svelte";
 
   // Crossfade: keep the previous image underneath while the new one fades in.
   let layers = $state<string[]>([]);

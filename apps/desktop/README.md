@@ -152,12 +152,12 @@ The mock is imported only when `import.meta.env.DEV`, so production builds never
 - `src/` Svelte UI: `lib/store.svelte.ts` (state + event listeners), `Library`, `GameDetail`,
   `ConflictDialog`, `OfflineDialog`, `MetadataMatch`, `Wishlist`, `Devices`, `Settings`; Big Picture:
   `BigPicture`, `BPTile`, `BPDetail`, `BPOptions`, `BPSearch`, `BPMenu`, `BPDiscover`,
-  `BPStoreTile/Detail/Browse`; Discover: `lib/discover.svelte.ts` (state, cache, routing),
+  `BPStoreTile/Detail/Browse`; Discover: `lib/discover-state.svelte.ts` (state, cache, routing),
   `Discover`, `DiscoverHome`, `DiscoverBrowse`, `StorePage`, `Spotlight`, `Shelf`, `StoreCard`,
   `StoreCapsule`, `PriceTag`, `Lightbox`; `LaunchPicker`; `PlayScreen` (`--play`);
   `nav.ts` (spatial focus manager + Gamepad API polling, reusable by every screen). Theming:
   `theme.svelte.ts`, `ThemePicker`, `src/themes/`, and for Graphite `GameList`, `Ambient` and
-  `ambient.svelte.ts`.
+  `ambient-state.svelte.ts`.
 - `src-tauri/src/commands.rs` Tauri commands; `sync_ui.rs` bridges `SyncUi` prompts to the
   frontend (`sync-conflict` / `sync-offline` events answered via `resolve_sync_prompt`);
   `state.rs` holds the `Plume` instance, pending prompts and a bounded LRU art cache.

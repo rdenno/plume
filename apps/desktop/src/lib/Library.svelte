@@ -6,7 +6,7 @@
   import GameList from "./GameList.svelte";
   import RImg from "./RImg.svelte";
   import { theme } from "./theme.svelte";
-  import { ambient } from "./ambient.svelte";
+  import { ambient } from "./ambient-state.svelte";
   import { ago, duration, hasArt, isReady } from "./format";
   import type { GameInfo, ArtKind } from "./types";
 
