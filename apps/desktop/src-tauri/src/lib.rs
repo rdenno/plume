@@ -5,10 +5,13 @@ mod commands;
 mod remote;
 mod state;
 mod sync_ui;
+mod winsupport;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(android::plugin());
+    let builder = tauri::Builder::default()
+        .plugin(android::plugin())
+        .manage(winsupport::Jobs::default());
     #[cfg(not(target_os = "android"))]
     let builder = builder.manage(state::AppState::load());
     builder
@@ -74,6 +77,12 @@ pub fn run() {
             commands::save_reach,
             commands::android_request_storage,
             commands::android_request_install_permission,
+            winsupport::windows_status,
+            winsupport::windows_install,
+            winsupport::windows_test,
+            winsupport::windows_cancel,
+            winsupport::windows_remove,
+            winsupport::windows_share_log,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Plume");

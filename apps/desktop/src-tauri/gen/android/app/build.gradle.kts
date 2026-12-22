@@ -21,7 +21,10 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "dev.plume.launcher"
         minSdk = 24
-        targetSdk = 37
+        // Not newer: from API 29 on, Android forbids running programs from the app's own
+        // storage, which is how Windows support (downloaded after install) works. See
+        // docs/ANDROID.md.
+        targetSdk = 28
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
@@ -70,6 +73,10 @@ android {
     }
     buildFeatures {
         buildConfig = true
+    }
+    lint {
+        // targetSdk 28 is deliberate (see defaultConfig); Plume is not a Play Store app.
+        disable += "ExpiredTargetSdkVersion"
     }
 }
 

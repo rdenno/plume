@@ -3,6 +3,7 @@ package dev.plume.launcher
 import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -11,8 +12,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -65,6 +68,16 @@ class UrlArgs {
   lateinit var url: String
 }
 
+@InvokeArg
+class KeepScreenOnArgs {
+  var on: Boolean = false
+}
+
+@InvokeArg
+class ShareArgs {
+  lateinit var path: String
+}
+
 /**
  * The Android side of Plume: package installs, compatibility app detection and launch, and
  * storage permissions. Called from Rust only (see `src/android.rs`).
@@ -85,6 +98,15 @@ class PlumePlugin(private val activity: Activity) : Plugin(activity) {
   private fun canInstallPackages(): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packages.canRequestPackageInstalls()
 
+  private fun vulkanVersion(): String? {
+    val feature =
+      packages.systemAvailableFeatures.firstOrNull {
+        it.name == PackageManager.FEATURE_VULKAN_HARDWARE_VERSION
+      } ?: return null
+    val v = feature.version
+    return "${v shr 22}.${(v shr 12) and 0x3ff}.${v and 0xfff}"
+  }
+
   @Command
   fun deviceInfo(invoke: Invoke) {
     val info = JSObject()
@@ -94,6 +116,8 @@ class PlumePlugin(private val activity: Activity) : Plugin(activity) {
     val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
     info.put("downloadsDir", downloads.absolutePath)
     info.put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+    info.put("targetSdk", activity.applicationInfo.targetSdkVersion)
+    vulkanVersion()?.let { info.put("vulkan", it) }
     invoke.resolve(info)
   }
 
@@ -273,6 +297,39 @@ class PlumePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve()
     } catch (e: Exception) {
       invoke.reject("Could not start ${args.packageName}: ${e.message}")
+    }
+  }
+
+  @Command
+  fun keepScreenOn(invoke: Invoke) {
+    val args = invoke.parseArgs(KeepScreenOnArgs::class.java)
+    activity.runOnUiThread {
+      val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+      if (args.on) activity.window.addFlags(flag) else activity.window.clearFlags(flag)
+      invoke.resolve()
+    }
+  }
+
+  /** Offers a copy of a private log file to other apps through the share sheet. */
+  @Command
+  fun shareLog(invoke: Invoke) {
+    val args = invoke.parseArgs(ShareArgs::class.java)
+    try {
+      val copy = File(activity.cacheDir, "share/plume-windows-selftest.txt")
+      File(args.path).copyTo(copy, overwrite = true)
+      val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", copy)
+      val send =
+        Intent(Intent.ACTION_SEND).apply {
+          type = "text/plain"
+          putExtra(Intent.EXTRA_STREAM, uri)
+          putExtra(Intent.EXTRA_SUBJECT, "Plume Windows support self test")
+          clipData = ClipData.newRawUri(null, uri)
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+      activity.startActivity(Intent.createChooser(send, "Share the log"))
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("Could not share the log: ${e.message}")
     }
   }
 

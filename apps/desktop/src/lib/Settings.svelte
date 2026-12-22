@@ -5,6 +5,7 @@
   import logo from "./logo.svg";
   import ThemePicker from "./ThemePicker.svelte";
   import AndroidSettings from "./AndroidSettings.svelte";
+  import WindowsSupport from "./WindowsSupport.svelte";
   import PrimaryChoice from "./PrimaryChoice.svelte";
   import { prefs } from "./prefs.svelte";
 
@@ -118,6 +119,7 @@
         <PrimaryChoice bind:value={primary} />
       </fieldset>
       <AndroidSettings bind:draft={draft} />
+      <WindowsSupport />
       {:else}
       <fieldset>
         <legend>Storage</legend>

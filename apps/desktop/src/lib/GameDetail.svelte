@@ -10,6 +10,7 @@
   import { prefs } from "./prefs.svelte";
   import { backLayer } from "./back";
   import RemoteInstall from "./RemoteInstall.svelte";
+  import WindowsSupport from "./WindowsSupport.svelte";
 
   let { game, onclose }: { game: GameView; onclose: () => void } = $props();
   const info = $derived(game.info);
@@ -158,6 +159,8 @@
     </div>
 
     {#if store.android && !remoteFirst}<RemoteInstall {game} primary={false} />{/if}
+
+    {#if store.android && !remoteFirst && info.platforms.includes("windows")}<WindowsSupport compact />{/if}
 
     {#if store.android && info.platforms.length && !info.platforms.includes("windows")}
       <p class="muted nowin">No Windows build: this runs on Android only if its files include an Android app (.apk).</p>

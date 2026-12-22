@@ -375,6 +375,57 @@ export interface PlayReport {
 /** Whether this device can read a game's saves. */
 export type SaveReach = "reachable" | "sandboxed" | "none";
 
+export type WindowsComponentState = "missing" | "partial" | "installed" | "outdated" | "broken";
+export interface WindowsComponent {
+  id: string;
+  name: string;
+  version: string;
+  installed_version: string | null;
+  state: WindowsComponentState;
+  download_bytes: number;
+  downloaded_bytes: number;
+  unpacked_bytes: number;
+  url: string;
+  sha256: string;
+  license: string;
+  source: string;
+}
+export interface WindowsProgress {
+  component: string;
+  name: string;
+  phase: "download" | "unpack";
+  done: number;
+  total: number;
+}
+export type WindowsStageState = "running" | "passed" | "warning" | "failed" | "skipped";
+export interface WindowsStage {
+  id: string;
+  title: string;
+  state: WindowsStageState;
+  seconds: number;
+  detail: string;
+  command: string | null;
+}
+export interface WindowsReport {
+  passed: boolean;
+  stages: WindowsStage[];
+  text: string;
+}
+export interface WindowsStatus {
+  supported: boolean;
+  installed: boolean;
+  update_available: boolean;
+  present: boolean;
+  download_bytes: number;
+  required_bytes: number;
+  free_bytes: number | null;
+  components: WindowsComponent[];
+  job: "install" | "test" | "remove" | null;
+  progress: WindowsProgress | null;
+  stages: WindowsStage[];
+  report: string | null;
+}
+
 export interface AndroidStatus {
   storage_access: boolean;
   can_install_packages: boolean;

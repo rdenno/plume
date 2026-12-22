@@ -271,6 +271,28 @@ const androidStatus = {
   ],
 };
 
+// Windows support. `?winfail` makes the self test fail at the x86 stage.
+const winPart = (id: string, name: string, version: string, size: number, unpacked: number, license: string) => ({
+  id, name, version, installed_version: null as string | null, state: "missing", download_bytes: size, downloaded_bytes: 0,
+  unpacked_bytes: unpacked, url: `https://downloads.gamenative.app/${id}-${version}.wcp`, sha256: "0".repeat(64), license,
+  source: "https://github.com/GameNative/proton-wine",
+});
+const windows = {
+  supported: true, installed: false, update_available: false, present: false,
+  download_bytes: 117_866_769, required_bytes: 1_200_000_000, free_bytes: 51e9,
+  components: [
+    winPart("proton", "Proton (runs Windows programs)", "11.0-3-arm64ec-8", 115_956_877, 866_000_000, "LGPL-2.1-or-later"),
+    winPart("fexcore", "FEXCore (runs x86 code on ARM)", "2611-gn-13", 1_909_892, 18_400_000, "MIT"),
+  ],
+  job: null, progress: null, stages: [], report: null as string | null,
+};
+const winStages = [
+  ["device", "Check this device"], ["components", "Check the downloaded files"], ["exec", "Run a downloaded program"],
+  ["prefix", "Create a test Windows folder"], ["wineserver", "Start the Wine server"], ["wineboot", "Set up Windows"],
+  ["cmd", "Run a Windows command (cmd /c ver)"], ["x64", "Run 64-bit x86 code through FEXCore"],
+  ["x86", "Run 32-bit x86 code through FEXCore"], ["stop", "Stop Wine"],
+];
+
 async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
   const g = games.find((x) => x.info.id === a.id);
   // `?setup` (nothing configured) and `?down`: the server cannot be reached.
@@ -281,6 +303,38 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
     case "platform_info": return { android };
     case "android_status": return androidStatus;
     case "android_request_storage": case "android_request_install_permission": return null;
+    case "windows_status": return structuredClone(windows);
+    case "windows_install": {
+      for (const c of windows.components) {
+        for (const phase of ["download", "unpack"]) {
+          for (let i = 1; i <= 4; i++) {
+            emit("windows-progress", { component: c.id, name: c.name, phase, done: (c.download_bytes * i) / 4, total: c.download_bytes });
+            await sleep(150);
+          }
+        }
+        Object.assign(c, { state: "installed", installed_version: c.version });
+      }
+      Object.assign(windows, { installed: true, present: true, download_bytes: 0, required_bytes: 0 });
+      return null;
+    }
+    case "windows_test": {
+      const failAt = q.has("winfail") ? "x86" : "";
+      const stages = [];
+      for (const [id, title] of winStages) {
+        emit("windows-stage", { id, title, state: "running", seconds: 0, detail: "", command: null });
+        await sleep(120);
+        const stage = { id, title, state: id === failAt ? "failed" : "passed", seconds: 1.2, detail: id === failAt ? "Exited with code 5. libwow64fex.dll was loaded." : "", command: null };
+        emit("windows-stage", stage);
+        stages.push(stage);
+      }
+      windows.report = "Plume Windows support self test\n(mock log)\n";
+      return { passed: !failAt, stages, text: windows.report };
+    }
+    case "windows_cancel": case "windows_share_log": return null;
+    case "windows_remove":
+      for (const c of windows.components) Object.assign(c, { state: "missing", installed_version: null });
+      Object.assign(windows, { installed: false, present: false, download_bytes: 117_866_769, required_bytes: 1_200_000_000, report: null });
+      return null;
     case "save_reach": return a.id === "nebula-drifter" ? "sandboxed" : "reachable";
     case "get_launch_args":
       return { big_picture: q.has("bp"), forced: q.has("bp"), play: q.get("play") };

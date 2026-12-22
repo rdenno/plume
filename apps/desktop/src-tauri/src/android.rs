@@ -75,6 +75,10 @@ pub struct DeviceInfo {
     pub can_install_packages: bool,
     pub downloads_dir: PathBuf,
     pub device_name: String,
+    /// The API level this build targets (28, so that downloaded programs may run).
+    pub target_sdk: u32,
+    /// The Vulkan version the device reports.
+    pub vulkan: Option<String>,
 }
 
 pub async fn device_info(app: &AppHandle) -> Result<DeviceInfo, String> {
@@ -87,6 +91,14 @@ pub async fn request_storage_access(app: &AppHandle) -> Result<(), String> {
 
 pub async fn request_install_permission(app: &AppHandle) -> Result<(), String> {
     run(app, "requestInstallPermission", json!({})).await
+}
+
+pub async fn keep_screen_on(app: &AppHandle, on: bool) -> Result<(), String> {
+    run(app, "keepScreenOn", json!({ "on": on })).await
+}
+
+pub async fn share_log(app: &AppHandle, file: &Path) -> Result<(), String> {
+    run(app, "shareLog", json!({ "path": file })).await
 }
 
 pub async fn open_url(app: &AppHandle, url: &str) -> Result<(), String> {
