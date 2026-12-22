@@ -61,6 +61,9 @@ pub async fn item(
     let mut d = service(&state)?.detail(&key).await.map_err(map_err)?;
     let ann = Annotator::load(state.db()).await?;
     discover::annotate_detail(&ann, &mut d);
+    if let Some(appid) = d.item.steam_appid {
+        d.linux_compat = state.compat_for(appid).await;
+    }
     Ok(Json(d))
 }
 

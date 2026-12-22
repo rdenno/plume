@@ -50,6 +50,33 @@ pub struct Config {
     pub unpack: UnpackConfig,
     /// Achievement definitions and rarity.
     pub achievements: AchievementsConfig,
+    /// ProtonDB / Steam Deck ratings.
+    pub compat: CompatConfig,
+}
+
+/// `[compat]`: Linux compatibility ratings (ProtonDB tier, Steam Deck review) by Steam app id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CompatConfig {
+    pub enabled: bool,
+    /// Days before a rating is looked up again.
+    pub refresh_days: u64,
+    /// Override for tests / mirrors. `None` = `https://www.protondb.com`.
+    pub protondb_base_url: Option<String>,
+    /// Override for tests. `None` = `[metadata] steam_store_base_url`, else
+    /// `https://store.steampowered.com`.
+    pub steam_store_base_url: Option<String>,
+}
+
+impl Default for CompatConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            refresh_days: 14,
+            protondb_base_url: None,
+            steam_store_base_url: None,
+        }
+    }
 }
 
 /// `[achievements]`.
@@ -200,6 +227,7 @@ impl Default for Config {
             discover: DiscoverConfig::default(),
             unpack: UnpackConfig::default(),
             achievements: AchievementsConfig::default(),
+            compat: CompatConfig::default(),
         }
     }
 }
@@ -262,6 +290,10 @@ impl Config {
             achievements: AchievementsConfig {
                 steam_rarity: false,
                 ..AchievementsConfig::default()
+            },
+            compat: CompatConfig {
+                enabled: false,
+                ..CompatConfig::default()
             },
             ..Self::default()
         }

@@ -65,6 +65,7 @@ struct Ctx {
     playtime: HashMap<String, PlaytimeSummary>,
     achievements: HashMap<String, AchievementSummary>,
     progress: HashMap<String, plume_core::api::AcquisitionProgress>,
+    compat: HashMap<u64, plume_core::api::LinuxCompat>,
 }
 
 /// Per-game extras beyond metadata / save paths (launch detection, pins, unpack source).
@@ -76,6 +77,8 @@ struct Extra<'a> {
     playtime: Option<PlaytimeSummary>,
     achievements: Option<AchievementSummary>,
     acquisition: Option<plume_core::api::AcquisitionProgress>,
+    /// Ratings by Steam app id (the game's id is only known once its meta is merged).
+    compat: Option<&'a HashMap<u64, plume_core::api::LinuxCompat>>,
 }
 
 async fn load_ctx(state: &AppState) -> anyhow::Result<Ctx> {
@@ -119,6 +122,7 @@ async fn load_ctx(state: &AppState) -> anyhow::Result<Ctx> {
         playtime: crate::playtime::all_summaries(pool, now).await?,
         achievements: crate::achievements::all_summaries(pool).await?,
         progress: db::list_progress(pool, now).await?,
+        compat: crate::compat::all(pool).await?,
     })
 }
 
@@ -164,6 +168,9 @@ fn build(
     }
     let title = effective_title(&row.title, &plume_meta, md.as_ref());
     let save_paths = effective_set(&plume_meta, srow, detected);
+    let linux_compat = meta
+        .steam_appid
+        .and_then(|id| extra.compat.and_then(|m| m.get(&id)).cloned());
     Ok(GameInfo {
         id: row.id,
         title,
@@ -187,6 +194,7 @@ fn build(
         playtime: extra.playtime.unwrap_or_default(),
         achievements: extra.achievements.unwrap_or_default(),
         acquisition: extra.acquisition,
+        linux_compat,
         updated_at: row.updated_at,
     })
 }
@@ -214,6 +222,7 @@ pub async fn list(state: &AppState) -> anyhow::Result<Vec<GameInfo>> {
                 playtime: ctx.playtime.remove(&row.id),
                 achievements: ctx.achievements.remove(&row.id),
                 acquisition: ctx.progress.remove(&db::progress_target_game(&row.id)),
+                compat: Some(&ctx.compat),
             };
             build(state, row, head, m, s, d, extra)
         })
@@ -239,6 +248,7 @@ pub async fn get(state: &AppState, id: &str) -> anyhow::Result<Option<GameInfo>>
     let pins = launch::pins_for(state.db(), id).await?;
     let job = unpack::get_job(state.db(), id).await?;
     let now = chrono::Utc::now().timestamp();
+    let compat = crate::compat::all(state.db()).await?;
     let extra = Extra {
         launch: lrow.as_ref(),
         pins: &pins,
@@ -246,6 +256,7 @@ pub async fn get(state: &AppState, id: &str) -> anyhow::Result<Option<GameInfo>>
         playtime: Some(crate::playtime::summary(state.db(), id, now).await?),
         achievements: Some(crate::achievements::summary(state.db(), id).await?),
         acquisition: db::get_progress(state.db(), &db::progress_target_game(id), now).await?,
+        compat: Some(&compat),
     };
     build(state, row, head, m.as_ref(), s.as_ref(), &d, extra).map(Some)
 }

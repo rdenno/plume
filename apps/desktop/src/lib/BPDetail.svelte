@@ -5,6 +5,7 @@
   import { pushLayer } from "./nav";
   import Art from "./Art.svelte";
   import type { ArtKind } from "./types";
+  import CompatChips from "./CompatChips.svelte";
 
   let { id, onclose, onoptions }: { id: string; onclose: () => void; onoptions: (id: string) => void } = $props();
   const game = $derived(store.games.find((g) => g.info.id === id));
@@ -70,6 +71,7 @@
           {#if game.update_available}<span class="chip warn">Update available</span>{/if}
           {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
           {#if md?.rating != null}<span class="chip info">★ {Math.round(md.rating)}</span>{/if}
+          {#if info.linux_compat}<CompatChips c={info.linux_compat} link={false} />{/if}
         </div>
         <p class="line">
           {#if year}<span>{year}</span>{/if}

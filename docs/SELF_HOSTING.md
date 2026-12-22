@@ -346,6 +346,24 @@ guess (marked as such); to give exact definitions, put a Goldberg-format
 `achievements.json` (and optionally `stats.json`) into `<game>/.plume/`. Icons referenced
 there are relative to `.plume/`.
 
+## Linux compatibility ratings
+
+Game pages and Discover pages of Steam games show the game's
+[ProtonDB](https://www.protondb.com) tier (players' reports of how it runs with Proton) and its
+Steam Deck review by Valve (Verified, Playable, Unsupported, with what the review flagged). The
+server looks them up by Steam app id, with no key: library games in the background (a few each
+hour), a Discover item when it is opened. Ratings are kept and looked up again after
+`refresh_days`; `POST /api/v1/games/{id}/compat/refresh` does it now.
+
+```toml
+[compat]
+enabled = true      # look up ProtonDB and Steam Deck ratings
+refresh_days = 14
+```
+
+Neither ProtonDB nor the Deck report has a documented API (they are what those sites' own pages
+use), so a change on their side can stop the lookups; a source that fails keeps its last answer.
+
 ## Library layout
 
 ```text

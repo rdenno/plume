@@ -59,6 +59,7 @@ Non-2xx responses carry an `ApiError` body:
 | GET | `/metadata/search?q=` | `MetadataCandidate[]` |
 | POST | `/games/{id}/metadata/match` | `GameInfo` (pin a metadata match) |
 | POST | `/games/{id}/metadata/refresh` | `GameInfo` (refetch metadata and art) |
+| POST | `/games/{id}/compat/refresh` | `LinuxCompat` (look the ProtonDB tier and Steam Deck review up now; `400` without a Steam app id) |
 | GET | `/games/{id}/saves` | `SaveRevision[]`, newest first |
 | GET | `/games/{id}/saves/latest` | `SaveRevision`, or 404 `no_saves` |
 | GET | `/games/{id}/saves/{rev}` | bundle, `application/zstd` |
