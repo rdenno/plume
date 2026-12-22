@@ -26,7 +26,9 @@ class DiscoverStore {
   extraCategories = $state<DiscoverCategory[]>([]);
 
   route = $state<Route>({ page: "home" });
-  private stack: Route[] = [];
+  // Reactive, so `canGoBack` (the Back button) follows every push and pop. A plain array was
+  // invisible to Svelte: the button only updated when something else re-rendered the bar.
+  private stack = $state.raw<Route[]>([]);
 
   // browse
   items = $state<DiscoverItem[]>([]);
@@ -91,14 +93,17 @@ class DiscoverStore {
   }
 
   // ---- routing (desktop) ----
+  private push(r: Route) {
+    this.stack = [...this.stack, r].slice(-40);
+  }
   go(r: Route) {
-    this.stack.push(this.route);
-    if (this.stack.length > 40) this.stack.shift();
+    this.push(this.route);
     this.apply(r);
   }
   back(): boolean {
-    const prev = this.stack.pop();
+    const prev = this.stack[this.stack.length - 1];
     if (!prev) return false;
+    this.stack = this.stack.slice(0, -1);
     this.apply(prev, true);
     return true;
   }
@@ -111,7 +116,7 @@ class DiscoverStore {
   }
   openBrowse(query: BrowseQuery) {
     const next = { sort: "trending", ...query };
-    if (this.route.page === "browse") { this.stack.push(this.route); this.route = { page: "browse", query: next }; void this.browse(next); }
+    if (this.route.page === "browse") { this.push(this.route); this.route = { page: "browse", query: next }; void this.browse(next); }
     else this.go({ page: "browse", query: next });
   }
   /** Changes the filters of the open browse page in place (no new history entry). */
