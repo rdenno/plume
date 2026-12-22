@@ -167,7 +167,14 @@ name contains `setup`/`install` or they have `-N.bin` parts.
 
 Where things go: files are unpacked to `<data_dir>/unpacked/<slug>/` (or `[unpack] dir`) via a
 staging directory and an atomic rename; an archive that wraps everything in one top-level folder
-is unwrapped. Unpacking runs on a single background worker, one game at a time. **Disk use:**
+is unwrapped.
+
+Archives that wrap an installer: many releases are an archive holding the real installer
+(`Game.v1.0.GOG/setup_game_1.0.exe`, maybe with `-N.bin` parts) next to a README, `.nfo` or `.url`
+links. When an extracted archive holds nothing but installers/archives and such ignorable files,
+those are unpacked too (two levels at most: an archive in an archive holding an installer), so
+the game is the installed tree, not the installer. A game archive that also ships its own exe
+(`Game.exe` next to `Setup.exe`) is left as it is. Unpacking runs on a single background worker, one game at a time. **Disk use:**
 you keep the original archive and the unpacked copy, so budget for both, unless you set
 `delete_source_after = true` (the originals are deleted after a successful unpack; this needs a
 writable library, so drop `:ro` from the Docker volume).
