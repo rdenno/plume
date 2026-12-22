@@ -32,6 +32,8 @@ settings; there is no `rustfmt.toml`.
   `plume_core::sync`; data-loss bugs there are the most serious kind.
 - Keep user-facing docs (`README.md`, `docs/`) in sync with behaviour changes.
 - Small, focused pull requests with a clear description.
+- Open pull requests against `experimental`; one opened against `main` is retargeted
+  automatically. `main` only takes the promotion PR from `experimental`.
 
 ## Try it locally
 

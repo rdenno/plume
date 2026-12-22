@@ -1,0 +1,26 @@
+# New PRs against main are moved to experimental, where changes are tested first.
+# main only takes the promotion PR from experimental. Same idea as eglantine's retarget_prs.yml.
+#
+# pull_request_target runs this file as it is on main (never the PR's own copy),
+# and the job runs no code from the PR, so a fork cannot change what it does.
+name: Retarget PRs
+on:
+  pull_request_target:
+    types: [opened, reopened]
+    branches: [main]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  retarget:
+    # Leave the promotion PR (experimental -> main from this repository) alone.
+    if: github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.head.ref != 'experimental'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --base experimental
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "Retargeted to \`experimental\`: changes are tested there first and promoted to \`main\` from it."
