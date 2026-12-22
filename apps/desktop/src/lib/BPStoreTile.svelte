@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { discover } from "./discover.svelte";
+  import { discover } from "./discover-state.svelte";
   import type { DiscoverItem } from "./types";
   import Poster from "./Poster.svelte";
 

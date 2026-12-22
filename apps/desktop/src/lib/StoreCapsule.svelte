@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { discover } from "./discover.svelte";
+  import { discover } from "./discover-state.svelte";
   import type { DiscoverItem } from "./types";
   import RImg from "./RImg.svelte";
-  import { releaseLabel } from "./discover.svelte";
+  import { releaseLabel } from "./discover-state.svelte";
 
   let { item, width = 292 }: { item: DiscoverItem; width?: number } = $props();
   const wid = $derived(discover.wishlistId(item));

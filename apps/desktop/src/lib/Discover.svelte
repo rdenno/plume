@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover } from "./discover.svelte";
+  import { discover } from "./discover-state.svelte";
   import { ago } from "./format";
   import DiscoverHome from "./DiscoverHome.svelte";
   import DiscoverBrowse from "./DiscoverBrowse.svelte";

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { discover } from "./discover.svelte";
+  import { discover } from "./discover-state.svelte";
   import Spotlight from "./Spotlight.svelte";
   import Shelf from "./Shelf.svelte";
   import StoreCard from "./StoreCard.svelte";

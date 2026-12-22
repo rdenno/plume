@@ -6,7 +6,7 @@
   import type { WishlistItem } from "./types";
   import RImg from "./RImg.svelte";
   import { theme } from "./theme.svelte";
-  import { ambient } from "./ambient.svelte";
+  import { ambient } from "./ambient-state.svelte";
 
   let title = $state("");
   let igdb = $state("");

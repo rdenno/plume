@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover, releaseLabel, storeName } from "./discover.svelte";
+  import { discover, releaseLabel, storeName } from "./discover-state.svelte";
   import type { DiscoverItem } from "./types";
   import RImg from "./RImg.svelte";
   import { theme } from "./theme.svelte";
-  import { ambient } from "./ambient.svelte";
+  import { ambient } from "./ambient-state.svelte";
 
   let { items, interval = 7000 }: { items: DiscoverItem[]; interval?: number } = $props();
   let i = $state(0);

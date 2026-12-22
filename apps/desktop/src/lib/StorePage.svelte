@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { discover, releaseLabel, storeName } from "./discover.svelte";
+  import { discover, releaseLabel, storeName } from "./discover-state.svelte";
   import { openExternal } from "./api";
   import { platformLabel } from "./icons";
   import type { DiscoverItem } from "./types";
@@ -9,7 +9,7 @@
   import StoreCard from "./StoreCard.svelte";
   import Lightbox from "./Lightbox.svelte";
   import { theme } from "./theme.svelte";
-  import { ambient } from "./ambient.svelte";
+  import { ambient } from "./ambient-state.svelte";
 
   const route = $derived(discover.route.page === "item" ? discover.route : null);
   const d = $derived(discover.detail);

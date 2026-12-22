@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover, SORTS } from "./discover.svelte";
+  import { discover, SORTS } from "./discover-state.svelte";
   import { trapScope } from "./nav";
   import type { BrowseQuery, DiscoverItem } from "./types";
   import BPStoreTile from "./BPStoreTile.svelte";
