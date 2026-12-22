@@ -118,24 +118,207 @@ fn classify_names(names: &[String]) -> Option<(Vec<String>, Vec<String>)> {
     Some((primaries, parts))
 }
 
+/// Subfolders of a game folder that hold add-ons applied over the game, in this order: DLC
+/// first, then updates, so the newest executable wins. Questarr files a DLC or an update for
+/// a game it already has as `<game>/dlc/<release>` and `<game>/update/<release>`.
+const ADDON_DIRS: &[(&str, u8)] = &[
+    ("dlc", 0),
+    ("dlcs", 0),
+    ("update", 1),
+    ("updates", 1),
+    ("patch", 1),
+    ("patches", 1),
+];
+
+fn addon_rank(dir_name: &str) -> Option<u8> {
+    let n = dir_name.to_ascii_lowercase();
+    ADDON_DIRS.iter().find(|(d, _)| *d == n).map(|(_, r)| *r)
+}
+
+/// Is `name` a top-level add-on folder of a game folder?
+pub(crate) fn is_addon_dir(name: &str) -> bool {
+    addon_rank(name).is_some()
+}
+
+/// Order names so that `v1.9` comes before `v1.10`: digit runs compare as numbers.
+fn natural_key(s: &str) -> Vec<(u8, u64, String)> {
+    let mut out = Vec::new();
+    let mut chars = s.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_ascii_digit() {
+            let mut n = String::new();
+            while let Some(&d) = chars.peek().filter(|d| d.is_ascii_digit()) {
+                n.push(d);
+                chars.next();
+            }
+            out.push((0, n.parse().unwrap_or(u64::MAX), String::new()));
+        } else {
+            let mut t = String::new();
+            while let Some(&d) = chars.peek().filter(|d| !d.is_ascii_digit()) {
+                t.extend(d.to_lowercase());
+                chars.next();
+            }
+            out.push((1, 0, t));
+        }
+    }
+    out
+}
+
+/// Inside an add-on folder an update's installer is often named `patch.exe` or `update.exe`.
+fn is_addon_primary(name: &str, all: &[String]) -> bool {
+    let lower = name.to_ascii_lowercase();
+    is_primary(name, all)
+        || (matches!(Format::from_name(name), Some(Format::Exe))
+            && (lower.contains("update") || lower.contains("patch")))
+}
+
+/// The layers of one add-on folder (`<game>/update`), relative to the library root, in the
+/// order they apply, plus the `.bin` parts. A layer is an installer/archive file or, for files
+/// that came unpacked, a directory (written with a trailing `/`). `plain` tells whether any
+/// layer is such a directory.
+struct AddonLayers {
+    primaries: Vec<String>,
+    parts: Vec<String>,
+    plain: bool,
+}
+
+fn addon_layers(library: &Path, rel: &str) -> Option<AddonLayers> {
+    let mut entries = list_names(&library.join(rel)).ok()?;
+    entries.retain(|(n, _)| !n.starts_with('.'));
+    entries.sort_by_cached_key(|(n, _)| natural_key(n));
+    let files: Vec<String> = entries
+        .iter()
+        .filter(|(_, d)| !d)
+        .map(|(n, _)| n.clone())
+        .collect();
+    let mut out = AddonLayers {
+        primaries: Vec::new(),
+        parts: Vec::new(),
+        plain: false,
+    };
+    // Files directly in the folder: installers/archives, or else the folder is one plain layer.
+    let loose: Vec<&String> = files.iter().filter(|n| !ignorable(n)).collect();
+    if !loose.is_empty() {
+        if loose
+            .iter()
+            .all(|n| is_addon_primary(n, &files) || is_part_bin(n).is_some())
+        {
+            for n in loose {
+                let r = format!("{rel}/{n}");
+                if is_part_bin(n).is_some() && !is_addon_primary(n, &files) {
+                    out.parts.push(r);
+                } else {
+                    out.primaries.push(r);
+                }
+            }
+        } else {
+            return Some(AddonLayers {
+                primaries: vec![format!("{rel}/")],
+                parts: Vec::new(),
+                plain: true,
+            });
+        }
+    }
+    // Each release folder in it.
+    for (name, _) in entries.iter().filter(|(_, d)| *d) {
+        let sub = format!("{rel}/{name}");
+        let inner = list_names(&library.join(&sub)).ok()?;
+        let has_subdir = inner.iter().any(|(n, d)| *d && !n.starts_with('.'));
+        let names: Vec<String> = inner
+            .iter()
+            .filter(|(_, d)| !d)
+            .map(|(n, _)| n.clone())
+            .collect();
+        let installers = (!has_subdir)
+            .then(|| {
+                let mut p = Vec::new();
+                let mut parts = Vec::new();
+                for n in names.iter().filter(|n| !ignorable(n)) {
+                    if is_addon_primary(n, &names) {
+                        p.push(n.clone());
+                    } else if is_part_bin(n).is_some() {
+                        parts.push(n.clone());
+                    } else {
+                        return None;
+                    }
+                }
+                (!p.is_empty()).then_some((p, parts))
+            })
+            .flatten();
+        match installers {
+            Some((mut p, parts)) => {
+                p.sort_by_cached_key(|n| natural_key(n));
+                out.primaries
+                    .extend(p.into_iter().map(|n| format!("{sub}/{n}")));
+                out.parts
+                    .extend(parts.into_iter().map(|n| format!("{sub}/{n}")));
+            }
+            None if inner.iter().any(|(n, _)| !n.starts_with('.')) => {
+                out.primaries.push(format!("{sub}/"));
+                out.plain = true;
+            }
+            None => {}
+        }
+    }
+    (!out.primaries.is_empty()).then_some(out)
+}
+
+/// Hash over names, sizes and mtimes; directories are walked.
+fn hash_path(h: &mut Sha256, path: &Path, depth: usize) {
+    match std::fs::metadata(path) {
+        Ok(md) if md.is_dir() => {
+            h.update(b"dir");
+            if depth > 16 {
+                return;
+            }
+            let mut names: Vec<_> = std::fs::read_dir(path)
+                .map(|rd| rd.flatten().map(|e| e.file_name()).collect())
+                .unwrap_or_default();
+            names.sort();
+            for n in names {
+                h.update(n.to_string_lossy().as_bytes());
+                hash_path(h, &path.join(&n), depth + 1);
+            }
+        }
+        Ok(md) => {
+            let mtime = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            h.update(md.len().to_le_bytes());
+            h.update(mtime.to_le_bytes());
+        }
+        Err(_) => h.update(b"missing"),
+    }
+    h.update([0]);
+}
+
 fn fingerprint(library: &Path, files: &[String]) -> String {
     let mut h = Sha256::new();
     for f in files {
         h.update(f.as_bytes());
-        match std::fs::metadata(library.join(f)) {
-            Ok(md) => {
-                let mtime = md
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_nanos())
-                    .unwrap_or(0);
-                h.update(md.len().to_le_bytes());
-                h.update(mtime.to_le_bytes());
+        if let Some(dir) = f.strip_suffix('/') {
+            // A plain layer: what is inside counts, except the base folder's own add-on
+            // folders, whose layers are listed separately.
+            let root = library.join(dir);
+            let mut names: Vec<_> = std::fs::read_dir(&root)
+                .map(|rd| rd.flatten().map(|e| e.file_name()).collect())
+                .unwrap_or_default();
+            names.sort();
+            for n in names {
+                let name = n.to_string_lossy();
+                if !dir.contains('/') && is_addon_dir(&name) {
+                    continue;
+                }
+                h.update(name.as_bytes());
+                hash_path(&mut h, &root.join(&n), 1);
             }
-            Err(_) => h.update(b"missing"),
+            h.update([0]);
+            continue;
         }
-        h.update([0]);
+        hash_path(&mut h, &library.join(f), 16);
     }
     hex::encode(h.finalize())
 }
@@ -210,6 +393,8 @@ pub fn plan(library: &Path) -> std::io::Result<Plan> {
     let mut dir_groups: BTreeMap<String, ()> = BTreeMap::new();
     let mut overlay_dirs: HashSet<String> = HashSet::new();
     let mut real_dirs: HashSet<String> = HashSet::new();
+    // Groups whose primaries are already in the order they apply (base, then add-ons).
+    let mut ordered: HashSet<String> = HashSet::new();
     // Same slugs as the scanner gives these directories (it reports the skipped ones).
     let (dir_slugs, _) = slug::assign_dir_slugs(
         entries
@@ -222,9 +407,21 @@ pub fn plan(library: &Path) -> std::io::Result<Plan> {
             Ok(i) => i,
             Err(_) => continue,
         };
+        // `update/` and `dlc/` folders that hold add-ons for this game, in the order they apply.
+        let mut addons: Vec<(u8, AddonLayers)> = inner
+            .iter()
+            .filter(|(n, d)| *d && !n.starts_with('.'))
+            .filter_map(|(n, _)| {
+                Some((
+                    addon_rank(n)?,
+                    addon_layers(library, &format!("{name}/{n}"))?,
+                ))
+            })
+            .collect();
+        addons.sort_by_key(|(rank, _)| *rank);
         let has_subdir = inner
             .iter()
-            .any(|(n, d)| *d && n != META_DIR && !n.starts_with('.'));
+            .any(|(n, d)| *d && n != META_DIR && !n.starts_with('.') && addon_rank(n).is_none());
         let names: Vec<String> = inner
             .iter()
             .filter(|(_, d)| !d)
@@ -232,21 +429,47 @@ pub fn plan(library: &Path) -> std::io::Result<Plan> {
             .collect();
         let has_content = inner.iter().any(|(n, d)| {
             if *d {
-                !n.starts_with('.')
+                !n.starts_with('.') && addon_rank(n).is_none()
             } else {
                 !ignorable(n)
             }
         });
+        let rel = |v: Vec<String>| -> Vec<String> {
+            v.into_iter().map(|f| format!("{name}/{f}")).collect()
+        };
+        let (addon_p, addon_parts, addon_plain) = addons.into_iter().fold(
+            (Vec::new(), Vec::new(), false),
+            |(mut p, mut parts, plain), (_, l)| {
+                p.extend(l.primaries);
+                parts.extend(l.parts);
+                (p, parts, plain || l.plain)
+            },
+        );
         match (!has_subdir).then(|| classify_names(&names)).flatten() {
-            Some((p, parts)) => {
-                let rel = |v: Vec<String>| v.into_iter().map(|f| format!("{name}/{f}")).collect();
-                add(slug.clone(), rel(p), rel(parts));
+            Some((mut p, parts)) => {
+                // Installers/archives, then the add-ons over them.
+                p.sort();
+                let mut primaries = rel(p);
+                primaries.extend(addon_p);
+                let mut all_parts = rel(parts);
+                all_parts.extend(addon_parts);
+                add(slug.clone(), primaries, all_parts);
+                ordered.insert(slug.clone());
                 dir_groups.insert(slug.clone(), ());
             }
-            None if !has_content => {
+            None if has_content && !addon_p.is_empty() && !addon_plain => {
+                // A plain game folder with add-on installers: copy the game, apply them.
+                let mut primaries = vec![format!("{name}/")];
+                primaries.extend(addon_p);
+                add(slug.clone(), primaries, addon_parts);
+                ordered.insert(slug.clone());
+                dir_groups.insert(slug.clone(), ());
+            }
+            None if !has_content && addon_p.is_empty() => {
                 overlay_dirs.insert(slug.clone());
             }
             None => {
+                // Many games ship their own `DLC/` folder of plain files: not an add-on.
                 real_dirs.insert(slug.clone());
             }
         }
@@ -260,7 +483,9 @@ pub fn plan(library: &Path) -> std::io::Result<Plan> {
             ));
             continue;
         }
-        p.sort();
+        if !ordered.contains(&slug) {
+            p.sort();
+        }
         parts.sort();
         let mut files: Vec<String> = p.iter().chain(parts.iter()).cloned().collect();
         files.sort();
@@ -621,7 +846,8 @@ impl AppState {
         let unpack_dir = self.config().unpack_dir();
         let slug2 = slug.clone();
         let result = tokio::task::spawn_blocking(move || {
-            if let Some(missing) = sources.iter().find(|s| !s.is_file()) {
+            // A layer is a file, or a folder for files that came unpacked.
+            if let Some(missing) = sources.iter().find(|s| !s.exists()) {
                 return Err(UnpackError::failed(format!(
                     "source file {} is gone",
                     missing.display()
@@ -655,6 +881,8 @@ impl AppState {
             let files: Vec<PathBuf> = serde_json::from_str::<Vec<String>>(&job.files_json)
                 .unwrap_or_default()
                 .into_iter()
+                // Folders (a plain game with add-ons) are never deleted.
+                .filter(|f| !f.ends_with('/'))
                 .map(|f| library.join(f))
                 .collect();
             let mut all_ok = true;

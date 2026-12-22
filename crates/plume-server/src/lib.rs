@@ -200,6 +200,9 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
             device_lock: Mutex::new(()),
         }),
     };
+    routes::reload_webhooks(&state)
+        .await
+        .context("loading registered webhooks")?;
     // Background work: never delays startup or scans.
     state.spawn_enrichment();
     state.spawn_unpack_worker();

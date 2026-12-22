@@ -180,6 +180,8 @@ export interface GameInfo {
   updated_at: number;
   playtime?: PlaytimeSummary;
   achievements?: AchievementSummary;
+  /** An update on its way, reported by the acquisition tool. */
+  acquisition?: AcquisitionProgress | null;
 }
 
 export type PlayPlatform = "windows" | "linux" | "macos" | "proton";
@@ -396,7 +398,29 @@ export interface WishlistItem {
   gog_id?: number | null;
   cover_url?: string | null;
   store_url?: string | null;
+  /** What the acquisition tool (Questarr) is doing for it. */
+  progress?: AcquisitionProgress | null;
   created_at: number;
+  updated_at: number;
+}
+
+export type AcquisitionStage =
+  | "searching"
+  | "needs_attention"
+  | "not_found"
+  | "queued"
+  | "downloading"
+  | "paused"
+  | "importing"
+  | "update_available"
+  | "failed";
+
+export interface AcquisitionProgress {
+  stage: AcquisitionStage;
+  percent?: number | null;
+  eta_secs?: number | null;
+  detail?: string | null;
+  source?: string | null;
   updated_at: number;
 }
 

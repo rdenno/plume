@@ -84,6 +84,9 @@ pub struct GameInfo {
     /// Achievement SDK found in the build and unlock counts.
     #[serde(default)]
     pub achievements: crate::achievements::AchievementSummary,
+    /// An acquisition tool's report for this game, such as an update on its way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acquisition: Option<AcquisitionProgress>,
     /// Unix seconds of last (re)scan that changed this game.
     pub updated_at: i64,
 }
@@ -375,8 +378,107 @@ pub struct WishlistItem {
     /// Store page URL the item was added from.
     #[serde(default)]
     pub store_url: Option<String>,
+    /// What the acquisition tool is doing for this item right now (searching, 43 %...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<AcquisitionProgress>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// Where an acquisition tool (Questarr through its bridge, for example) is with a game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AcquisitionStage {
+    /// Looking for a release.
+    Searching,
+    /// Releases were found but none could be picked automatically; the tool needs a person.
+    NeedsAttention,
+    /// Nothing found yet; the tool keeps looking on its schedule.
+    NotFound,
+    Queued,
+    Downloading,
+    Paused,
+    /// Download finished, being checked, unpacked or moved into the library.
+    Importing,
+    /// A newer version of a library game exists (the tool only notifies).
+    UpdateAvailable,
+    Failed,
+}
+
+impl AcquisitionStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Searching => "searching",
+            Self::NeedsAttention => "needs_attention",
+            Self::NotFound => "not_found",
+            Self::Queued => "queued",
+            Self::Downloading => "downloading",
+            Self::Paused => "paused",
+            Self::Importing => "importing",
+            Self::UpdateAvailable => "update_available",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "searching" => Self::Searching,
+            "needs_attention" => Self::NeedsAttention,
+            "not_found" => Self::NotFound,
+            "queued" => Self::Queued,
+            "downloading" => Self::Downloading,
+            "paused" => Self::Paused,
+            "importing" => Self::Importing,
+            "update_available" => Self::UpdateAvailable,
+            "failed" => Self::Failed,
+            _ => return None,
+        })
+    }
+}
+
+/// `PUT /api/v1/wishlist/{id}/progress` and `PUT /api/v1/games/{id}/progress` body, and how
+/// clients see it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AcquisitionProgress {
+    pub stage: AcquisitionStage,
+    /// 0-100, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eta_secs: Option<u64>,
+    /// Short human text: the release name, "3 results, pick one in Questarr", an error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Who reported it (`questarr`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Set by the server.
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// `PUT /api/v1/webhooks/{name}`: register (or replace) a receiver at runtime.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebhookRegistration {
+    pub url: String,
+    /// Event names; empty = all events.
+    #[serde(default)]
+    pub events: Vec<String>,
+    /// HMAC-SHA256 secret for `x-plume-signature`.
+    #[serde(default)]
+    pub secret: Option<String>,
+}
+
+/// `GET /api/v1/webhooks` entry. Secrets are never returned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebhookInfo {
+    /// `None` for receivers from `plume.toml`.
+    pub name: Option<String>,
+    pub url: String,
+    pub events: Vec<String>,
+    pub has_secret: bool,
+    /// `config` (plume.toml) or `api`.
+    pub source: String,
 }
 
 /// `POST /api/v1/wishlist`.

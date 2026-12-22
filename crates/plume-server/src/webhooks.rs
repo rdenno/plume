@@ -1,6 +1,6 @@
 //! Fire-and-forget webhook delivery with HMAC signatures and retries.
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use hmac::{Hmac, Mac};
@@ -15,7 +15,10 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
 pub struct Webhooks {
+    /// From `plume.toml`.
     hooks: Arc<Vec<WebhookConfig>>,
+    /// Registered through the API (`PUT /api/v1/webhooks/{name}`), by name.
+    registered: Arc<RwLock<Vec<(String, WebhookConfig)>>>,
     client: reqwest::Client,
 }
 
@@ -37,13 +40,40 @@ impl Webhooks {
             .unwrap_or_default();
         Self {
             hooks: Arc::new(hooks),
+            registered: Arc::default(),
             client,
         }
     }
 
+    /// Receivers from `plume.toml`.
+    pub fn configured(&self) -> &[WebhookConfig] {
+        &self.hooks
+    }
+
+    /// Replace the API-registered receivers (after loading them or changing one).
+    pub fn set_registered(&self, hooks: Vec<(String, WebhookConfig)>) {
+        *self.registered.write().unwrap_or_else(|e| e.into_inner()) = hooks;
+    }
+
     /// Queue delivery of `event` to every interested receiver. Never blocks or fails.
     pub fn fire(&self, event: &str, data: serde_json::Value) {
-        let targets: Vec<&WebhookConfig> = self.hooks.iter().filter(|h| h.wants(event)).collect();
+        let registered = self
+            .registered
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        // A receiver registered by its integration replaces a plume.toml entry with the same
+        // URL: the integration knows its current secret, the file may hold an old one.
+        let mut targets: Vec<&WebhookConfig> = registered
+            .iter()
+            .map(|(_, h)| h)
+            .filter(|h| h.wants(event))
+            .collect();
+        targets.extend(
+            self.hooks
+                .iter()
+                .filter(|h| h.wants(event) && !registered.iter().any(|(_, r)| r.url == h.url)),
+        );
         if targets.is_empty() {
             return;
         }

@@ -51,6 +51,65 @@ pub struct Args {
     /// Wait after an import before searching, so several imports cause one search (default 60s).
     #[arg(long, env = "SEARCH_AFTER_IMPORT_DELAY")]
     pub search_after_import_delay: Option<String>,
+    /// URL at which Plume and Questarr reach this bridge (e.g. http://plume-questarr:7879).
+    /// With it and the Questarr login, the bridge registers both webhooks itself.
+    #[arg(long, env = "BRIDGE_PUBLIC_URL")]
+    pub bridge_public_url: Option<String>,
+    /// Create the Questarr account from QUESTARR_USERNAME/PASSWORD on a fresh Questarr (default true).
+    #[arg(long, env = "QUESTARR_BOOTSTRAP")]
+    pub questarr_bootstrap: Option<bool>,
+    /// IGDB credentials for a fresh Questarr (its setup asks for them).
+    #[arg(long, env = "QUESTARR_IGDB_CLIENT_ID")]
+    pub questarr_igdb_client_id: Option<String>,
+    #[arg(long, env = "QUESTARR_IGDB_CLIENT_SECRET", hide_env_values = true)]
+    pub questarr_igdb_client_secret: Option<String>,
+    /// Apply the Questarr settings Plume needs: post-processing on, library root (default true).
+    #[arg(long, env = "QUESTARR_CONFIGURE")]
+    pub questarr_configure: Option<bool>,
+    /// Questarr's library root, as Questarr sees Plume's library (e.g. /games).
+    #[arg(long, env = "QUESTARR_LIBRARY_ROOT")]
+    pub questarr_library_root: Option<String>,
+    /// Updates for games you have: off, notify or auto. Unset leaves Questarr's setting alone.
+    #[arg(long, env = "UPDATES")]
+    pub updates: Option<String>,
+    /// Seconds between progress reports to Plume (default 20; 0 disables them).
+    #[arg(long, env = "PROGRESS_SECONDS")]
+    pub progress_seconds: Option<u64>,
+    /// Prowlarr, to import its indexers into Questarr.
+    #[arg(long, env = "PROWLARR_URL")]
+    pub prowlarr_url: Option<String>,
+    #[arg(long, env = "PROWLARR_API_KEY", hide_env_values = true)]
+    pub prowlarr_api_key: Option<String>,
+    /// FlareSolverr, as Prowlarr reaches it, to add it to Prowlarr as a proxy.
+    #[arg(long, env = "FLARESOLVERR_URL")]
+    pub flaresolverr_url: Option<String>,
+}
+
+/// What the bridge sets as Questarr's policy for newer versions of games you have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Updates {
+    Off,
+    Notify,
+    Auto,
+}
+
+impl Updates {
+    pub fn parse(s: &str) -> anyhow::Result<Self> {
+        Ok(match s.trim().to_ascii_lowercase().as_str() {
+            "off" => Self::Off,
+            "notify" => Self::Notify,
+            "auto" => Self::Auto,
+            other => bail!("UPDATES must be off, notify or auto (got {other:?})"),
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Notify => "notify",
+            Self::Auto => "auto",
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -70,6 +129,17 @@ pub struct FileConfig {
     pub questarr_username: Option<String>,
     pub questarr_password: Option<String>,
     pub search_after_import_delay: Option<String>,
+    pub bridge_public_url: Option<String>,
+    pub questarr_bootstrap: Option<bool>,
+    pub questarr_igdb_client_id: Option<String>,
+    pub questarr_igdb_client_secret: Option<String>,
+    pub questarr_configure: Option<bool>,
+    pub questarr_library_root: Option<String>,
+    pub updates: Option<String>,
+    pub progress_seconds: Option<u64>,
+    pub prowlarr_url: Option<String>,
+    pub prowlarr_api_key: Option<String>,
+    pub flaresolverr_url: Option<String>,
 }
 
 #[derive(Clone)]
@@ -78,7 +148,8 @@ pub struct Config {
     pub plume_token: Option<String>,
     pub plume_webhook_secret: Option<String>,
     pub questarr_url: String,
-    pub questarr_api_key: String,
+    /// None: the bridge creates (and remembers) a key itself, which needs the Questarr login.
+    pub questarr_api_key: Option<String>,
     pub questarr_webhook_secret: Option<String>,
     pub bind: String,
     pub state_path: PathBuf,
@@ -88,6 +159,16 @@ pub struct Config {
     /// Questarr username and password, for search after import. None disables it.
     pub questarr_login: Option<(String, String)>,
     pub search_delay: Duration,
+    pub public_url: Option<String>,
+    pub bootstrap: bool,
+    pub questarr_igdb: Option<(String, String)>,
+    pub configure: bool,
+    pub library_root: Option<String>,
+    pub updates: Option<Updates>,
+    pub progress_interval: Option<Duration>,
+    /// Prowlarr URL and API key.
+    pub prowlarr: Option<(String, String)>,
+    pub flaresolverr_url: Option<String>,
 }
 
 // Secrets must never reach logs, even through `{:?}`.
@@ -103,6 +184,13 @@ impl std::fmt::Debug for Config {
             .field("annotate_notes", &self.annotate_notes)
             .field("search_after_import", &self.questarr_login.is_some())
             .field("search_delay", &self.search_delay)
+            .field("public_url", &self.public_url)
+            .field("configure", &self.configure)
+            .field("library_root", &self.library_root)
+            .field("updates", &self.updates)
+            .field("progress_interval", &self.progress_interval)
+            .field("prowlarr", &self.prowlarr.as_ref().map(|(u, _)| u))
+            .field("flaresolverr_url", &self.flaresolverr_url)
             .finish_non_exhaustive()
     }
 }
@@ -153,10 +241,8 @@ impl Config {
         let plume_url = non_empty(args.plume_url.or(file.plume_url));
         let questarr_url = non_empty(args.questarr_url.or(file.questarr_url));
         let questarr_api_key = non_empty(args.questarr_api_key.or(file.questarr_api_key));
-        let (Some(plume_url), Some(questarr_url), Some(questarr_api_key)) =
-            (plume_url, questarr_url, questarr_api_key)
-        else {
-            bail!("PLUME_URL, QUESTARR_URL and QUESTARR_API_KEY are required");
+        let (Some(plume_url), Some(questarr_url)) = (plume_url, questarr_url) else {
+            bail!("PLUME_URL and QUESTARR_URL are required");
         };
         let minutes = args
             .reconcile_minutes
@@ -177,6 +263,38 @@ impl Config {
             (None, None) => None,
             _ => bail!("set both QUESTARR_USERNAME and QUESTARR_PASSWORD, or neither"),
         };
+        if questarr_api_key.is_none() && questarr_login.is_none() {
+            bail!(
+                "set QUESTARR_USERNAME and QUESTARR_PASSWORD (the bridge then makes its own API \
+                 key), or QUESTARR_API_KEY"
+            );
+        }
+        let pair = |a: Option<String>, b: Option<String>, what: &str| -> anyhow::Result<_> {
+            match (non_empty(a), non_empty(b)) {
+                (Some(a), Some(b)) => Ok(Some((a, b))),
+                (None, None) => Ok(None),
+                _ => bail!("set both {what}, or neither"),
+            }
+        };
+        let questarr_igdb = pair(
+            args.questarr_igdb_client_id
+                .or(file.questarr_igdb_client_id),
+            args.questarr_igdb_client_secret
+                .or(file.questarr_igdb_client_secret),
+            "QUESTARR_IGDB_CLIENT_ID and QUESTARR_IGDB_CLIENT_SECRET",
+        )?;
+        let prowlarr = pair(
+            args.prowlarr_url.or(file.prowlarr_url),
+            args.prowlarr_api_key.or(file.prowlarr_api_key),
+            "PROWLARR_URL and PROWLARR_API_KEY",
+        )?;
+        let updates = non_empty(args.updates.or(file.updates))
+            .map(|u| Updates::parse(&u))
+            .transpose()?;
+        let progress_secs = args
+            .progress_seconds
+            .or(file.progress_seconds)
+            .unwrap_or(20);
         let search_delay = parse_duration(
             &args
                 .search_after_import_delay
@@ -206,6 +324,22 @@ impl Config {
             annotate_notes: args.annotate_notes.or(file.annotate_notes).unwrap_or(true),
             questarr_login,
             search_delay,
+            public_url: non_empty(args.bridge_public_url.or(file.bridge_public_url))
+                .map(|u| u.trim_end_matches('/').to_string()),
+            bootstrap: args
+                .questarr_bootstrap
+                .or(file.questarr_bootstrap)
+                .unwrap_or(true),
+            questarr_igdb,
+            configure: args
+                .questarr_configure
+                .or(file.questarr_configure)
+                .unwrap_or(true),
+            library_root: non_empty(args.questarr_library_root.or(file.questarr_library_root)),
+            updates,
+            progress_interval: (progress_secs > 0).then(|| Duration::from_secs(progress_secs)),
+            prowlarr: prowlarr.map(|(u, k)| (u.trim_end_matches('/').to_string(), k)),
+            flaresolverr_url: non_empty(args.flaresolverr_url.or(file.flaresolverr_url)),
         })
     }
 }
@@ -278,5 +412,40 @@ mod tests {
             ..base()
         })
         .is_err());
+    }
+
+    #[test]
+    fn login_alone_is_enough_and_new_options_parse() {
+        let c = Config::resolve(Args {
+            plume_url: Some("http://p".into()),
+            questarr_url: Some("http://q".into()),
+            questarr_username: Some("me".into()),
+            questarr_password: Some("pw".into()),
+            bridge_public_url: Some("http://bridge:7879/".into()),
+            updates: Some("Auto".into()),
+            progress_seconds: Some(0),
+            prowlarr_url: Some("http://prowlarr:9696/".into()),
+            prowlarr_api_key: Some("pk".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(c.questarr_api_key.is_none());
+        assert_eq!(c.public_url.as_deref(), Some("http://bridge:7879"));
+        assert_eq!(c.updates, Some(Updates::Auto));
+        assert!(c.progress_interval.is_none());
+        assert_eq!(
+            c.prowlarr,
+            Some(("http://prowlarr:9696".into(), "pk".into()))
+        );
+        assert!(c.bootstrap && c.configure);
+        assert!(!format!("{c:?}").contains("pk\""));
+        // Neither a key nor a login: refused.
+        assert!(Config::resolve(Args {
+            plume_url: Some("http://p".into()),
+            questarr_url: Some("http://q".into()),
+            ..Default::default()
+        })
+        .is_err());
+        assert!(Updates::parse("sometimes").is_err());
     }
 }

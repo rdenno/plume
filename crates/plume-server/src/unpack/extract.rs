@@ -827,10 +827,46 @@ fn count_files(dir: &Path) -> usize {
     n
 }
 
+/// Copy a plain layer (a game folder, or an update that came unpacked) into `out`. Links are
+/// skipped like everywhere else; the base folder's own add-on folders are left out, since
+/// they are layers of their own.
+fn copy_tree(src: &Path, out: &Path, skip_addons: bool, budget: &mut Budget) -> Res<()> {
+    fs::create_dir_all(out)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let lossy = name.to_string_lossy();
+        if skip_addons && super::is_addon_dir(&lossy) {
+            continue;
+        }
+        let ft = entry.file_type()?;
+        let to = out.join(&name);
+        if ft.is_symlink() {
+            budget.skipped_links += 1;
+        } else if ft.is_dir() {
+            copy_tree(&entry.path(), &to, false, budget)?;
+        } else if ft.is_file() {
+            budget.charge(entry.metadata()?.len())?;
+            fs::copy(entry.path(), &to)?;
+        }
+    }
+    Ok(())
+}
+
 fn unpack_into(cfg: &UnpackConfig, sources: &[PathBuf], staging: &Path) -> Res<(PathBuf, usize)> {
     let mut budget = Budget::new(cfg.max_unpack_bytes);
     let merged = staging.join("out");
     for (i, src) in sources.iter().enumerate() {
+        if src.is_dir() {
+            let part = staging.join(format!("part{i}"));
+            copy_tree(src, &part, i == 0, &mut budget)?;
+            if i == 0 && !merged.exists() {
+                fs::rename(&part, &merged)?;
+            } else {
+                merge_dir(&part, &merged)?;
+            }
+            continue;
+        }
         let name = src
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())

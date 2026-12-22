@@ -32,7 +32,7 @@ export function duration(secs: number): string {
 
 export const short = (rev: string | null | undefined) => (rev ? rev.slice(0, 8) : "none");
 
-import type { GameInfo, ArtKind, SavePathSource, LaunchSource, Platform, GameView, UnpackStatus } from "./types";
+import type { AcquisitionProgress, GameInfo, ArtKind, SavePathSource, LaunchSource, Platform, GameView, UnpackStatus } from "./types";
 
 export function hasArt(info: GameInfo, kind: ArtKind): boolean {
   return info.art?.[kind] ?? (kind === "cover" && info.has_cover);
@@ -99,4 +99,33 @@ export function launchTargetFor(info: GameInfo): { platform: Platform; exe: stri
     if (exe) return { platform: p, exe, source: info.launch_sources?.[p] ?? "none" };
   }
   return null;
+}
+
+
+const STAGE_LABEL: Record<AcquisitionProgress["stage"], string> = {
+  searching: "Searching",
+  needs_attention: "Needs you",
+  not_found: "Not found",
+  queued: "Queued",
+  downloading: "Downloading",
+  paused: "Paused",
+  importing: "Importing",
+  update_available: "Update available",
+  failed: "Failed",
+};
+
+/** "Downloading 43% · 2m left" */
+export function progressLabel(p: AcquisitionProgress, update = false): string {
+  let s = STAGE_LABEL[p.stage] ?? p.stage;
+  if (update && ["queued", "downloading", "paused", "importing"].includes(p.stage)) s = `Update: ${s.toLowerCase()}`;
+  if (p.percent != null && (p.stage === "downloading" || p.stage === "paused")) s += ` ${Math.floor(p.percent)}%`;
+  if (p.eta_secs && p.stage === "downloading") s += ` · ${duration(p.eta_secs)} left`;
+  return s;
+}
+
+/** Chip colour for a stage. */
+export function progressTone(p: AcquisitionProgress): "ok" | "info" | "warn" {
+  if (p.stage === "failed" || p.stage === "needs_attention" || p.stage === "not_found") return "warn";
+  if (p.stage === "update_available") return "ok";
+  return "info";
 }

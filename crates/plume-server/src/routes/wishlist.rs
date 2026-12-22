@@ -11,7 +11,27 @@ use crate::{db, AppState};
 
 pub async fn list(State(state): State<AppState>) -> AppResult<Json<Vec<WishlistItem>>> {
     let rows = db::list_wishlist(state.db()).await?;
-    Ok(Json(rows.into_iter().map(Into::into).collect()))
+    let mut progress = db::list_progress(state.db(), chrono::Utc::now().timestamp()).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| {
+                let mut item: WishlistItem = r.into();
+                item.progress = with_progress(&item, &mut progress);
+                item
+            })
+            .collect(),
+    ))
+}
+
+/// The item's progress report, unless the game is already in the library.
+fn with_progress(
+    item: &WishlistItem,
+    all: &mut std::collections::HashMap<String, plume_core::api::AcquisitionProgress>,
+) -> Option<plume_core::api::AcquisitionProgress> {
+    if item.status == plume_core::api::WishlistStatus::Available {
+        return None;
+    }
+    all.remove(&db::progress_target_wishlist(item.id))
 }
 
 pub async fn create(
