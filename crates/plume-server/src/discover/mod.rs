@@ -265,8 +265,12 @@ impl Discover {
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .build()?;
+        let cache = Cache::new(db).await;
+        // Cached pages were built by the code that ran before this start, which may have filtered
+        // or resolved art differently: serve them stale once and rebuild them in the background.
+        cache.expire_all().await;
         Ok(Arc::new(Self {
-            cache: Cache::new(db).await,
+            cache,
             gog: cfg.gog.then(|| Gog::new(http.clone(), cfg.clone())),
             steam: cfg.steam.then(|| {
                 Steam::new(
@@ -274,6 +278,7 @@ impl Discover {
                     cfg,
                     config.metadata.steam_store_base_url.as_deref(),
                     config.metadata.steam_cdn_base_url.as_deref(),
+                    config.metadata.steam_api_base_url.as_deref(),
                 )
             }),
         }))

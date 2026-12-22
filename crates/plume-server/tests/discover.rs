@@ -38,10 +38,14 @@ struct Mock {
     delay_ms: AtomicU64,
     /// Appended to the first catalog product title of the trending fixture.
     title_suffix: Mutex<String>,
+    /// Also turns that first trending product into a `pack`.
+    first_is_pack: AtomicBool,
     /// Replaces the Steam storesearch response when set.
     steam_search_override: Mutex<Option<Value>>,
     /// Steam appids without hash-less library art on the CDN.
     no_library_art: Mutex<Vec<u64>>,
+    /// Apps that GetItems answers for with hashed art paths.
+    hashed_art: Mutex<Vec<u64>>,
     /// Query strings of Steam store-search (top sellers) calls.
     steam_search_queries: Mutex<Vec<HashMap<String, String>>>,
     /// Catalog product ids tagged `nsfw` in every response.
@@ -108,6 +112,9 @@ async fn catalog(State(m): M, Query(q): Query<HashMap<String, String>>) -> Respo
         if !suffix.is_empty() {
             let t = v["products"][0]["title"].as_str().unwrap().to_string();
             v["products"][0]["title"] = json!(format!("{t}{suffix}"));
+        }
+        if m.first_is_pack.load(Ordering::SeqCst) {
+            v["products"][0]["productType"] = json!("pack");
         }
     }
     Json(v).into_response()
@@ -229,6 +236,26 @@ async fn cdn(State(m): M, Path((id, file)): Path<(u64, String)>) -> Response {
     StatusCode::OK.into_response()
 }
 
+async fn get_items(State(m): M, Query(q): Query<HashMap<String, String>>) -> Response {
+    let input: Value = serde_json::from_str(&q["input_json"]).unwrap();
+    let hashed = m.hashed_art.lock().unwrap().clone();
+    let items: Vec<Value> = input["ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["appid"].as_u64())
+        .filter(|id| hashed.contains(id))
+        .map(|id| {
+            json!({"appid": id, "success": 1, "assets": {
+                "asset_url_format": format!("steam/apps/{id}/abc123/${{FILENAME}}?t=1"),
+                "library_capsule_2x": "library_capsule_2x.jpg",
+                "library_hero": "library_hero.jpg",
+            }})
+        })
+        .collect();
+    Json(json!({"response": {"store_items": items}})).into_response()
+}
+
 async fn mock() -> (Arc<Mock>, String) {
     let m = Arc::new(Mock::default());
     let app = Router::new()
@@ -240,6 +267,7 @@ async fn mock() -> (Arc<Mock>, String) {
         .route("/api/appdetails", get(appdetails))
         .route("/search/results/", get(steam_search))
         .route("/store_item_assets/steam/apps/{id}/{file}", get(cdn))
+        .route("/IStoreBrowseService/GetItems/v1", get(get_items))
         .with_state(m.clone());
     (m, spawn_router(app).await)
 }
@@ -471,6 +499,55 @@ async fn steam_art_missing_on_cdn_is_dropped() {
     assert_eq!(it.cover_url, None);
     assert_eq!(it.hero_url, None);
     assert!(it.header_url.is_some(), "landscape header stays");
+}
+
+#[tokio::test]
+async fn steam_art_under_a_content_hash_comes_from_get_items() {
+    let (s, m, base) = start(|_| {}).await;
+    // Defilade has no art at the hash-less paths, only under a content hash.
+    *m.no_library_art.lock().unwrap() = vec![5246700];
+    *m.hashed_art.lock().unwrap() = vec![5246700];
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    let (_, it) = find_home(&h, "Defilade");
+    assert_eq!(
+        it.cover_url.as_deref(),
+        Some(
+            format!(
+                "{base}/store_item_assets/steam/apps/5246700/abc123/library_capsule_2x.jpg?t=1"
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(
+        it.hero_url.as_deref(),
+        Some(
+            format!("{base}/store_item_assets/steam/apps/5246700/abc123/library_hero.jpg?t=1")
+                .as_str()
+        )
+    );
+}
+
+#[tokio::test]
+async fn gog_bundles_are_hidden_but_single_game_packs_stay() {
+    let (s, m, _) = start(|_| {}).await;
+    // Turns the first trending product (a game) into a multi-game pack.
+    *m.title_suffix.lock().unwrap() = " + Sequel Bundle".into();
+    m.first_is_pack.store(true, Ordering::SeqCst);
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    let titles: Vec<&str> = h
+        .sections
+        .iter()
+        .flat_map(|sec| sec.items.iter().map(|i| i.title.as_str()))
+        .collect();
+    assert!(
+        titles.iter().all(|t| !t.ends_with(" + Sequel Bundle")),
+        "{titles:?}"
+    );
+    // Cyberpunk 2077: Ultimate Edition is a pack too, but one game.
+    assert!(
+        titles.contains(&"Cyberpunk 2077: Ultimate Edition"),
+        "{titles:?}"
+    );
 }
 
 #[tokio::test]

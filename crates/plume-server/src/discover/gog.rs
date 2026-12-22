@@ -36,6 +36,52 @@ pub struct CatalogQuery {
     pub limit: u32,
 }
 
+/// Whether a GOG pack's title names several games. GOG has no field for this: single-game packs
+/// and bundles both have `productType: "pack"`, and both may list no `editions`.
+pub fn is_bundle_title(title: &str) -> bool {
+    let t = title.to_lowercase();
+    let words: Vec<&str> = t
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |w: &str| words.contains(&w);
+    if [
+        "bundle",
+        "collection",
+        "trilogy",
+        "duology",
+        "quadrilogy",
+        "anthology",
+    ]
+    .iter()
+    .any(|w| has(w))
+    {
+        return true;
+    }
+    if t.contains("complete series") || t.contains("two pack") || t.contains("dual pack") {
+        return true;
+    }
+    // "6-pack", "3 pack"
+    if words
+        .windows(2)
+        .any(|w| w[1] == "pack" && w[0].bytes().all(|b| b.is_ascii_digit()))
+    {
+        return true;
+    }
+    // "1+2", "1+2+3", "1 & 2", "DOOM + DOOM II"
+    let joined = |sep: char| {
+        t.split(sep).count() > 1
+            && t.split(sep)
+                .all(|part| part.trim().chars().any(char::is_alphanumeric))
+    };
+    let num_join =
+        t.as_bytes().windows(3).any(|w| {
+            w[0].is_ascii_digit() && (w[1] == b'+' || w[1] == b'&') && w[2].is_ascii_digit()
+        }) || t.contains(" & 2")
+            || t.contains("1 & ");
+    num_join || joined('+')
+}
+
 impl CatalogQuery {
     pub fn new(order: &str, limit: u32) -> Self {
         Self {
@@ -64,6 +110,8 @@ impl CatalogQuery {
             ("limit".to_string(), self.limit.to_string()),
             ("page".to_string(), self.page.max(1).to_string()),
             ("order".to_string(), self.order.clone()),
+            // Packs are kept: GOG sells many single games as a pack (editions, GOTY,
+            // "Remastered"). Multi-game bundles are dropped in `parse_product`.
             ("productType".to_string(), "in:game,pack".to_string()),
             ("countryCode".to_string(), cfg.country.clone()),
             ("currencyCode".to_string(), "USD".to_string()),
@@ -190,6 +238,11 @@ impl Gog {
             .or_else(|| p["id"].as_u64())?;
         let title = s(&p["title"])?;
         if self.cfg.hide_adult && is_adult(p) {
+            return None;
+        }
+        // Bundles of several games ("Fallout Franchise Bundle", "Space Quest 1+2+3") are not one
+        // game. Single-game packs (editions, GOTY, remasters) stay.
+        if p["productType"].as_str() == Some("pack") && is_bundle_title(&title) {
             return None;
         }
         let screenshots: Vec<&str> = p["screenshots"]
@@ -563,5 +616,50 @@ mod tests {
             Some("2020-10-06")
         );
         assert_eq!(iso_date("soon"), None);
+    }
+}
+
+#[cfg(test)]
+mod bundle_tests {
+    use super::is_bundle_title;
+
+    #[test]
+    fn bundles_and_single_game_packs() {
+        for t in [
+            "Fallout Franchise Bundle",
+            "Batman™: Arkham Bundle",
+            "Dungeons & Dragons: Enhanced Classics Ultimate Bundle",
+            "Tomb Raider Definitive Survivor Trilogy",
+            "Taboo University Duology",
+            "Blitzkrieg 2 Anthology",
+            "Dungeon Siege Collection",
+            "Yakuza Complete Series",
+            "Wolfenstein: The Two Pack",
+            "The Surge 1 & 2 - Dual Pack",
+            "Might and Magic® 6-pack Limited Edition",
+            "Lands of Lore® 1+2",
+            "Mortal Kombat 1+2+3",
+            "Space Quest 4+5+6",
+            "DOOM + DOOM II",
+            "Star Wars®: Rebel Assault 1 + 2",
+        ] {
+            assert!(is_bundle_title(t), "{t} is a bundle");
+        }
+        for t in [
+            "Cyberpunk 2077: Ultimate Edition",
+            "The Witcher 3: Wild Hunt — Remastered",
+            "The Elder Scrolls III: Morrowind GOTY Edition",
+            "Fallout: New Vegas Ultimate Edition",
+            "Sanitarium Enhanced",
+            "BioShock® Remastered",
+            "DOOM 3",
+            "Fallout 2",
+            "STAR WARS™: TIE Fighter Special Edition",
+            "Planescape: Torment: Enhanced Edition",
+            "Wallace & Gromit's Grand Adventures",
+            "Songs of Rats - Deluxe Edition",
+        ] {
+            assert!(!is_bundle_title(t), "{t} is one game");
+        }
     }
 }
