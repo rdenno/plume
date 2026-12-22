@@ -2,7 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::AtomicU64;
 use std::sync::Mutex;
 
-use plume_client::{Config, Plume};
+use plume_client::Plume;
 use plume_core::sync::ConflictChoice;
 use tokio::sync::{oneshot, Notify};
 
@@ -26,11 +26,9 @@ pub struct AppState {
 impl AppState {
     #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn load() -> Self {
-        Self::with(
-            Config::load()
-                .and_then(Plume::new)
-                .map_err(|e| format!("failed to load Plume config: {e}")),
-        )
+        // `Plume::load` remembers the config file, so `set_config` (Settings) writes back to it.
+        // `Plume::new` keeps changes in memory only: the token was lost on every restart.
+        Self::with(Plume::load().map_err(|e| format!("failed to load Plume config: {e}")))
     }
 
     /// Android: config and state live in the app's private directory, games in
@@ -48,12 +46,12 @@ impl AppState {
             let data_dir = paths.app_data_dir().map_err(err)?.join("plume");
             // On Android the "home" directory is the root of shared storage.
             let library_dir = paths.home_dir().map_err(err)?.join("Download/Plume");
-            Plume::open_or_create(config_file, || Config {
+            Plume::open_or_create(config_file, || plume_client::Config {
                 device_name: crate::android::DEFAULT_DEVICE_NAME.into(),
                 library_dir,
                 prefixes_dir: data_dir.join("prefixes"),
                 data_dir,
-                ..Config::default()
+                ..plume_client::Config::default()
             })
             .map_err(|e| format!("failed to load Plume config: {e}"))
         };
