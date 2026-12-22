@@ -8,20 +8,20 @@ if (!/^\d+\.\d+\.\d+$/.test(v ?? "")) {
   process.exit(1);
 }
 
-function edit(path, fn) {
+// Fails only when the version field is missing. Stamping the version a file already has (the
+// first release of a series, e.g. 0.1.0 over 0.1.0) leaves it unchanged and is fine.
+function edit(path, re) {
   const before = readFileSync(path, "utf8");
-  const after = fn(before);
-  if (after === before) throw new Error(`${path}: version not found`);
-  writeFileSync(path, after);
+  if (!re.test(before)) throw new Error(`${path}: version not found`);
+  writeFileSync(path, before.replace(re, `$1"${v}"`));
   console.log(`${path} -> ${v}`);
 }
 
 // The first `version = "..."` after the given table header.
-const tomlVersion = (header) => (s) =>
-  s.replace(new RegExp(`(^\\[${header}\\][^\\[]*?^version = )"[^"]*"`, "m"), `$1"${v}"`);
+const tomlVersion = (header) => new RegExp(`(^\\[${header}\\][^\\[]*?^version = )"[^"]*"`, "m");
 
 edit("Cargo.toml", tomlVersion("workspace\\.package"));
 edit("apps/desktop/src-tauri/Cargo.toml", tomlVersion("package"));
 for (const json of ["apps/desktop/src-tauri/tauri.conf.json", "apps/desktop/package.json"]) {
-  edit(json, (s) => s.replace(/("version":\s*)"[^"]*"/, `$1"${v}"`));
+  edit(json, /("version":\s*)"[^"]*"/);
 }
