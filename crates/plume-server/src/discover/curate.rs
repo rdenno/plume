@@ -258,6 +258,18 @@ fn browse(sort: &str, category: Option<String>) -> Option<BrowseQuery> {
 
 /// Build the home page for one request.
 pub fn curate(pools: &HomePools, ann: &Annotator, seed: u64) -> DiscoverHome {
+    curate_with(pools, ann, seed, ann.taste(), &[])
+}
+
+/// [`curate`] with a taste profile (it may hold IGDB themes) and IGDB candidates for
+/// "Recommended for you".
+pub fn curate_with(
+    pools: &HomePools,
+    ann: &Annotator,
+    seed: u64,
+    taste: &super::taste::Profile,
+    extra: &[super::taste::Extra],
+) -> DiscoverHome {
     let mut p = Picker {
         seed,
         ann,
@@ -284,9 +296,18 @@ pub fn curate(pools: &HomePools, ann: &Annotator, seed: u64) -> DiscoverHome {
             .chain(&pools.top_sellers)
             .chain(&pools.spotlight)
             .chain(pools.shelves.values().flatten());
+        let igdb = extra.iter().map(|e| super::taste::Candidate {
+            item: &e.item,
+            themes: &e.themes,
+            similar_to: &e.similar_to,
+        });
         let picked = super::taste::recommend(
-            p.ann.taste(),
-            pools_iter.filter(|i| !i.coming_soon),
+            taste,
+            igdb.chain(
+                pools_iter
+                    .filter(|i| !i.coming_soon)
+                    .map(super::taste::Candidate::plain),
+            ),
             |i| !p.available(i) || p.ann.wishlisted(i).is_some(),
             SHELF_ITEMS,
             MIN_SHELF_ITEMS,

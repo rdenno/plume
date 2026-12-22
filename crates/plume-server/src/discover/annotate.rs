@@ -60,7 +60,9 @@ impl Annotator {
             let md = metas.get(&g.id).and_then(|m| m.as_ref());
             if let Some(md) = md {
                 let secs = played.get(&g.id).map_or(0, |p| p.total_secs);
-                a.taste.add_library_game(&g.title, &md.genres, secs);
+                let igdb_id = md.igdb_id.or(g.igdb_id.map(|v| v as u64));
+                a.taste
+                    .add_library_game(&g.title, &md.genres, secs, igdb_id);
             }
             let mut titles = vec![g.title.clone(), g.id.clone()];
             let (mut igdb, mut steam) = (g.igdb_id, g.steam_appid);
@@ -118,6 +120,19 @@ impl Annotator {
         }
         a.taste.finish();
         Ok(a)
+    }
+
+    /// IGDB ids of library and wishlist games (left out of IGDB candidate queries).
+    pub fn known_igdb_ids(&self) -> Vec<u64> {
+        let mut v: Vec<u64> = self
+            .owned_igdb
+            .keys()
+            .chain(self.wish_igdb.keys())
+            .copied()
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 
     pub fn taste(&self) -> &super::taste::Profile {
