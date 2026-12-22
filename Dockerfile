@@ -12,10 +12,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cp target/release/plume-server /plume-server
 
 FROM debian:bookworm-slim
-# innoextract unpacks GOG / Inno Setup installers, p7zip-full (7z) handles NSIS and .rar fallbacks.
+# innoextract unpacks GOG / Inno Setup installers, p7zip-full (7z) handles NSIS.
+# unrar (Debian non-free) unpacks .rar: Debian's p7zip-full lists RAR but ships without the
+# RAR codec ("Unsupported Method" on every file), and most game releases are RAR.
 # (unrar-free is left out: its CLI differs from `unrar x` and cannot read RAR5.)
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl innoextract p7zip-full \
+RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl innoextract p7zip-full unrar \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin plume \
     && mkdir -p /games /data \

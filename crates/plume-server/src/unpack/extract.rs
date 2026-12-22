@@ -188,6 +188,10 @@ impl Budget {
         }
         Ok(())
     }
+    /// Give back bytes that were counted but are not part of the game (wrapper archives).
+    fn refund(&mut self, n: u64) {
+        self.written = self.written.saturating_sub(n);
+    }
 }
 
 fn write_capped(reader: &mut dyn Read, dest: &Path, budget: &mut Budget, exec: bool) -> Res<()> {
@@ -368,26 +372,32 @@ fn local_header_offsets(path: &Path, limit: usize) -> std::io::Result<Vec<u64>> 
     Ok(out)
 }
 
-fn extract_mojo(file: &Path, out: &Path, budget: &mut Budget) -> Res<()> {
-    const PREFIX: &str = "data/noarch/";
+const MOJO_PREFIX: &str = "data/noarch/";
+
+/// The zip embedded in a GOG MojoSetup `.sh` installer, if `file` is one.
+fn mojo_zip(file: &Path) -> std::io::Result<Option<zip::ZipArchive<OffsetReader>>> {
     let try_open = |start: u64| -> Option<zip::ZipArchive<OffsetReader>> {
         let r = OffsetReader::new(File::open(file).ok()?, start).ok()?;
         zip::ZipArchive::new(r).ok()
     };
     let has_game_data =
-        |z: &zip::ZipArchive<OffsetReader>| z.file_names().any(|n| n.starts_with(PREFIX));
+        |z: &zip::ZipArchive<OffsetReader>| z.file_names().any(|n| n.starts_with(MOJO_PREFIX));
     // The zip crate copes with data prepended to an archive; if that fails try each local
     // file header as the start of the embedded zip.
-    let mut zip = try_open(0).filter(has_game_data);
-    if zip.is_none() {
-        for off in local_header_offsets(file, 64)? {
-            if let Some(z) = try_open(off).filter(has_game_data) {
-                zip = Some(z);
-                break;
-            }
+    if let Some(z) = try_open(0).filter(has_game_data) {
+        return Ok(Some(z));
+    }
+    for off in local_header_offsets(file, 64)? {
+        if let Some(z) = try_open(off).filter(has_game_data) {
+            return Ok(Some(z));
         }
     }
-    let zip = zip.ok_or_else(|| {
+    Ok(None)
+}
+
+fn extract_mojo(file: &Path, out: &Path, budget: &mut Budget) -> Res<()> {
+    const PREFIX: &str = MOJO_PREFIX;
+    let zip = mojo_zip(file)?.ok_or_else(|| {
         UnpackError::failed(
             "not a GOG MojoSetup installer: no embedded zip with data/noarch/ found",
         )
@@ -833,7 +843,11 @@ fn unpack_into(cfg: &UnpackConfig, sources: &[PathBuf], staging: &Path) -> Res<(
         let external = matches!(format, Format::Rar | Format::Exe);
         // Native extractors already counted bytes; external tools are measured afterwards.
         sanitize_tree(&part, &mut budget, external)?;
-        let root = finalize_root(format, &part);
+        let mut root = finalize_root(format, &part);
+        if format.is_archive() {
+            let work = staging.join(format!("part{i}-nested"));
+            root = unpack_nested(cfg, root, &work, &mut budget, 1)?;
+        }
         if is_empty_dir(&root) {
             return Err(UnpackError::failed(format!(
                 "{name}: no files were extracted"
@@ -846,6 +860,117 @@ fn unpack_into(cfg: &UnpackConfig, sources: &[PathBuf], staging: &Path) -> Res<(
         }
     }
     Ok((merged, budget.skipped_links))
+}
+
+/// How deep [`unpack_nested`] looks: an archive holding an installer, or an archive holding an
+/// archive that holds one.
+const MAX_NESTING: usize = 2;
+
+/// The installers/archives to unpack when an extracted archive holds nothing else.
+///
+/// Game releases are often an archive that wraps the real installer (`setup_game.exe`, maybe
+/// with `-N.bin` parts) next to a README, `.nfo` or `.url` links. Then the game is what the
+/// installer holds. `None` when the tree has a subdirectory or a file that is neither an
+/// installer/archive nor ignorable, as a game's own `Game.exe` is (an `.exe` only counts as an
+/// installer when named like one or when it has `.bin` parts, see [`super::classify_names`]).
+fn nested_sources(dir: &Path) -> Option<Vec<PathBuf>> {
+    let mut names = Vec::new();
+    for e in fs::read_dir(dir).ok()? {
+        let e = e.ok()?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if is_junk_name(&name) {
+            continue;
+        }
+        if !e.file_type().ok()?.is_file() {
+            return None;
+        }
+        names.push(name);
+    }
+    let (mut primaries, _parts) = super::classify_names(&names)?;
+    // `.bin` parts are read by innoextract next to their installer, never extracted alone.
+    // Inside an archive a `.sh` is usually the game's own launcher: it only counts when it
+    // really is a GOG MojoSetup installer.
+    let installer = |p: &String| match Format::from_name(p) {
+        None | Some(Format::Apple) => false,
+        Some(Format::MojoSh) => matches!(mojo_zip(&dir.join(p)), Ok(Some(_))),
+        Some(_) => true,
+    };
+    if !primaries.iter().all(installer) {
+        return None;
+    }
+    primaries.sort();
+    Some(primaries.into_iter().map(|p| dir.join(p)).collect())
+}
+
+fn tree_size(dir: &Path) -> u64 {
+    let mut n = 0;
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => n += tree_size(&e.path()),
+                Ok(_) => n += e.metadata().map(|m| m.len()).unwrap_or(0),
+                Err(_) => {}
+            }
+        }
+    }
+    n
+}
+
+/// If the extracted archive at `root` holds only installers/archives ([`nested_sources`]),
+/// unpack those (in name order, later ones overlaying earlier ones) under `work` and return
+/// that tree instead. Otherwise `root` is the game and is returned unchanged.
+fn unpack_nested(
+    cfg: &UnpackConfig,
+    root: PathBuf,
+    work: &Path,
+    budget: &mut Budget,
+    depth: usize,
+) -> Res<PathBuf> {
+    if depth > MAX_NESTING {
+        return Ok(root);
+    }
+    let Some(sources) = nested_sources(&root) else {
+        return Ok(root);
+    };
+    let wrapper_bytes = tree_size(&root);
+    let merged = work.join("out");
+    for (j, src) in sources.iter().enumerate() {
+        let name = src
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let Some(format) = Format::from_name(&name) else {
+            continue; // nested_sources only returns recognised formats
+        };
+        let part = work.join(format!("p{j}"));
+        fs::create_dir_all(&part)?;
+        extract_one(cfg, format, src, &part, budget)?;
+        sanitize_tree(&part, budget, matches!(format, Format::Rar | Format::Exe))?;
+        let mut r = finalize_root(format, &part);
+        if format.is_archive() {
+            r = unpack_nested(
+                cfg,
+                r,
+                &work.join(format!("p{j}-nested")),
+                budget,
+                depth + 1,
+            )?;
+        }
+        if is_empty_dir(&r) {
+            return Err(UnpackError::failed(format!(
+                "{name} (inside the archive): no files were extracted"
+            )));
+        }
+        if !merged.exists() {
+            fs::rename(&r, &merged)?;
+        } else {
+            merge_dir(&r, &merged)?;
+        }
+    }
+    // The wrapper (installers, README, links) was counted when the outer archive was
+    // extracted; only what the installers hold is the game.
+    budget.refund(wrapper_bytes);
+    Ok(merged)
 }
 
 fn extract_one(

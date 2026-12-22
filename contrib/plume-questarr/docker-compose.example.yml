@@ -36,6 +36,10 @@ services:
       QUESTARR_URL: http://questarr:5000
       QUESTARR_API_KEY: ${QUESTARR_API_KEY:?create in Questarr with library:write scope}
       QUESTARR_WEBHOOK_SECRET: ${QUESTARR_WEBHOOK_SECRET:?set (min 16 chars)}
+      # Optional: start Questarr's auto-search right after an import (see README).
+      # QUESTARR_USERNAME: ${QUESTARR_USERNAME:-}
+      # QUESTARR_PASSWORD: ${QUESTARR_PASSWORD:-}
+      # SEARCH_AFTER_IMPORT_DELAY: "60s"
       RECONCILE_MINUTES: "10"
       SCAN_DELAYS: "30s,2m,10m"
     volumes:

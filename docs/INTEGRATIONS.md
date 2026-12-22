@@ -121,6 +121,10 @@ that sends `wanted` wishlist items to Questarr and, on Questarr's `download.comp
 `download.failed` webhooks, updates wishlist items and triggers library scans. Neither project
 depends on the other. Removals are not mirrored (Questarr's import never deletes).
 
+Setting up the whole chain (Questarr version, shared library folder, Questarr import and
+downloader settings, webhooks, networking between containers) and the problems to expect:
+[QUESTARR.md](QUESTARR.md).
+
 ## Minimal webhook receiver
 
 Python, standard library only. It verifies the signature and starts a search for newly wishlisted

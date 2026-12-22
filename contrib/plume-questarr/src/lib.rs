@@ -6,6 +6,7 @@ pub mod config;
 pub mod plume;
 pub mod questarr;
 pub mod scans;
+pub mod search;
 pub mod server;
 pub mod sig;
 pub mod state;
@@ -28,6 +29,8 @@ pub struct App {
     /// Serialises sync runs (webhook and periodic reconcile never overlap).
     pub sync_lock: Arc<Mutex<()>>,
     pub scans: scans::ScanScheduler,
+    /// Set when Questarr credentials are configured (search after import).
+    pub search: Option<search::SearchTrigger>,
     pub health: Arc<Mutex<server::Health>>,
 }
 
@@ -38,6 +41,14 @@ impl App {
         let questarr =
             questarr::QuestarrClient::new(&cfg.questarr_url, cfg.questarr_api_key.clone())?;
         let scans = scans::ScanScheduler::new(plume.clone(), cfg.scan_delays.clone());
+        let search = cfg.questarr_login.as_ref().map(|(user, pass)| {
+            search::SearchTrigger::new(
+                questarr.clone(),
+                user.clone(),
+                pass.clone(),
+                cfg.search_delay,
+            )
+        });
         Ok(Self {
             cfg: Arc::new(cfg),
             plume,
@@ -45,6 +56,7 @@ impl App {
             state: Arc::new(Mutex::new(state)),
             sync_lock: Arc::new(Mutex::new(())),
             scans,
+            search,
             health: Arc::new(Mutex::new(server::Health::default())),
         })
     }

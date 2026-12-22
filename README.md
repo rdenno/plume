@@ -60,7 +60,8 @@ zips, GOG installers) on your server and install them on any device as easily as
   Early and not yet tested on devices; see
   [docs/ANDROID.md](docs/ANDROID.md) for what does and does not work.
 - **Wishlist and webhooks.** A small REST API plus HMAC-signed webhooks let tools such as
-  Questarr hand finished downloads to Plume. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+  Questarr hand finished downloads to Plume. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md);
+  setting up Plume with Questarr: [docs/QUESTARR.md](docs/QUESTARR.md).
 - **Token auth** on every API route except `GET /api/v1/info`.
 - **One SQLite file** plus plain files on disk; trivial to back up.
 

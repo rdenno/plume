@@ -155,19 +155,27 @@ in-process. These need an external tool on the server:
 | --- | --- | --- |
 | GOG / Inno Setup `.exe` (`setup_*.exe`, or an exe that contains the Inno marker) | `innoextract` | GOG `app/` becomes the game root; `__redist`, `tmp`, `commonappdata` are dropped |
 | other `.exe` installers (NSIS) | `7z` | |
-| `.rar` | `unrar`, else `7z` | |
+| `.rar` | `unrar`, else `7z` | `7z` only works if it was built with the RAR codec; Debian's `p7zip-full` is not |
 | GOG Linux `.sh` (MojoSetup) | none | built in; `data/noarch/` becomes the root |
 | `.dmg`, `.pkg` | n/a | always `unsupported` |
 
-The **Docker image already includes `innoextract` and `p7zip-full` (`7z`)**; it does not ship
-`unrar` (RAR archives still work through `7z`). On a bare-metal install, install the tools you need
-(`apt install innoextract p7zip-full`); override locations with `[unpack] innoextract`, `sevenzip`,
-`unrar`. A bare `game.exe` is a game, not an installer: loose `.exe` files only count when their
+The **Docker image already includes `innoextract`, `p7zip-full` (`7z`) and `unrar`**. On a
+bare-metal install, install the tools you need: `apt install innoextract p7zip-full`, plus
+`unrar` from Debian's `non-free` component for `.rar` (Debian's `7z` lists RAR but cannot
+extract it: every file fails with `Unsupported Method`; `unrar-free` does not read RAR5).
+Override locations with `[unpack] innoextract`, `sevenzip`, `unrar`. A bare `game.exe` is a game, not an installer: loose `.exe` files only count when their
 name contains `setup`/`install` or they have `-N.bin` parts.
 
 Where things go: files are unpacked to `<data_dir>/unpacked/<slug>/` (or `[unpack] dir`) via a
 staging directory and an atomic rename; an archive that wraps everything in one top-level folder
-is unwrapped. Unpacking runs on a single background worker, one game at a time. **Disk use:**
+is unwrapped.
+
+Archives that wrap an installer: many releases are an archive holding the real installer
+(`Game.v1.0.GOG/setup_game_1.0.exe`, maybe with `-N.bin` parts) next to a README, `.nfo` or `.url`
+links. When an extracted archive holds nothing but installers/archives and such ignorable files,
+those are unpacked too (two levels at most: an archive in an archive holding an installer), so
+the game is the installed tree, not the installer. A game archive that also ships its own exe
+(`Game.exe` next to `Setup.exe`) is left as it is. Unpacking runs on a single background worker, one game at a time. **Disk use:**
 you keep the original archive and the unpacked copy, so budget for both, unless you set
 `delete_source_after = true` (the originals are deleted after a successful unpack; this needs a
 writable library, so drop `:ro` from the Docker volume).
@@ -444,9 +452,23 @@ docker compose up -d --build
 
 The compose file mounts `./games` at `/games` (read-only is fine, unless you enable
 `[unpack] delete_source_after`) and `./data` at `/data`. Unpacked games are stored in `/data/unpacked`, so size that
-volume for them. The image includes `innoextract` and `p7zip-full`.
+volume for them. The image includes `innoextract`, `p7zip-full` and `unrar`.
 The container runs as an unprivileged user (uid 10001); make `./data` writable by it:
 `sudo chown -R 10001 data`.
+
+The compose file configures the server through environment variables only. To use settings that
+only exist in the TOML file (such as `[[webhooks]]`), put a `plume.toml` in `./data` and point
+`PLUME_CONFIG` at it, for example in a `docker-compose.override.yml` next to the compose file
+(Compose reads it automatically, and it keeps `docker-compose.yml` unchanged for updates):
+
+```yaml
+services:
+  plume-server:
+    environment:
+      PLUME_CONFIG: /data/plume.toml
+```
+
+Without `PLUME_CONFIG` the file is ignored silently: webhook receivers then never get an event.
 
 ## Backups
 

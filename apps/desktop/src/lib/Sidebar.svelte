@@ -1,5 +1,6 @@
 <script lang="ts">
   import { store, type View } from "./store.svelte";
+  import { discover } from "./discover-state.svelte";
   import logo from "./logo.svg";
 
   const items: { id: View; label: string; icon: string }[] = [
@@ -21,8 +22,13 @@
       <li>
         <button class:active={store.view === it.id} role="tab" aria-selected={store.view === it.id}
           onclick={() => {
-            // Opening the page loads it; choosing its tab again reloads.
-            if (it.id === "wishlist" && store.view === "wishlist") void store.loadWishlist();
+            // Choosing the tab you are already on goes to that tab's home, like Steam:
+            // Discover's front page, the library grid, a fresh wishlist.
+            if (store.view === it.id) {
+              if (it.id === "discover") discover.reset();
+              else if (it.id === "library") store.selectedId = null;
+              else if (it.id === "wishlist") void store.loadWishlist();
+            }
             store.view = it.id;
           }}>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d={it.icon} /></svg>
