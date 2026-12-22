@@ -96,6 +96,9 @@ pub struct MetadataConfig {
     pub igdb_image_base_url: Option<String>,
     pub steam_store_base_url: Option<String>,
     pub steam_cdn_base_url: Option<String>,
+    /// `api.steampowered.com` (Discover art paths). Defaults to `steam_store_base_url` when only
+    /// that is overridden, so a mirror or test server answers both.
+    pub steam_api_base_url: Option<String>,
 }
 
 impl Default for MetadataConfig {
@@ -112,6 +115,7 @@ impl Default for MetadataConfig {
             igdb_image_base_url: None,
             steam_store_base_url: None,
             steam_cdn_base_url: None,
+            steam_api_base_url: None,
         }
     }
 }
