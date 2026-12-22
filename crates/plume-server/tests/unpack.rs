@@ -886,3 +886,177 @@ async fn restart_retries_unsupported_games() {
         .unwrap();
     assert_eq!(job.status, "ready", "{:?}", job.message);
 }
+
+// ---- installers and archives inside an archive ---------------------------------------------
+
+#[tokio::test]
+async fn archive_wrapping_an_installer_unpacks_the_installer() {
+    let tools = tempfile::tempdir().unwrap();
+    let (bin, log) = fake_innoextract(tools.path(), 0);
+    let s = TestServer::start_full(
+        |lib| {
+            lib_write(
+                lib,
+                "Undertale.v1.08-GOG.zip",
+                &zip_bytes(&[
+                    (
+                        "Undertale.v1.08.GOG/setup_undertale_1.08_(18328).exe",
+                        b"MZ pretend installer",
+                    ),
+                    ("Undertale.v1.08.GOG/README.txt", b"release notes"),
+                    ("Undertale.v1.08.GOG/GAMES.url", b"[InternetShortcut]"),
+                    ("Undertale.v1.08.GOG/release.nfo", b"nfo"),
+                ]),
+            );
+        },
+        |_| {},
+        |c| {
+            c.unpack.innoextract = bin.to_string_lossy().into_owned();
+            c.unpack.sevenzip = nonexistent(&c.data_dir);
+        },
+    )
+    .await;
+    idle(&s).await;
+    let id = info_by_source(&s, "Undertale.v1.08-GOG.zip").await;
+    let g = info(&s, &id).await;
+    assert_eq!(
+        g.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        g.source.message
+    );
+    assert_eq!(g.source.kind, SourceKind::Archive);
+    // The installed tree, not the installer next to the release's README and links.
+    assert_eq!(
+        manifest_paths(&s, &id).await,
+        vec!["data/level1.dat", "game.exe"]
+    );
+    let args = std::fs::read_to_string(log).unwrap();
+    assert!(args.contains("setup_undertale_1.08_(18328).exe"), "{args}");
+}
+
+#[tokio::test]
+async fn archive_wrapping_an_archive_unpacks_both() {
+    let inner = zip_bytes(&[
+        ("Tunic/Tunic.exe", b"MZ-tunic"),
+        ("Tunic/data/a.pak", b"pak"),
+    ]);
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(
+                lib,
+                "Tunic-Release.zip",
+                &zip_bytes(&[
+                    ("Tunic-Release/tunic.zip", &inner),
+                    ("Tunic-Release/info.txt", b"x"),
+                ]),
+            );
+        },
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    let id = info_by_source(&s, "Tunic-Release.zip").await;
+    let g = info(&s, &id).await;
+    assert_eq!(
+        g.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        g.source.message
+    );
+    assert_eq!(
+        manifest_paths(&s, &id).await,
+        vec!["Tunic.exe", "data/a.pak"]
+    );
+}
+
+#[tokio::test]
+async fn archive_wrapping_a_gog_linux_installer_unpacks_it_but_a_launcher_script_stays() {
+    let installer = mojo_sh(&[
+        ("data/noarch/start.sh", b"#!/bin/sh"),
+        ("data/noarch/game/Stardew", b"ELF"),
+    ]);
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(
+                lib,
+                "Stardew-Linux.zip",
+                &zip_bytes(&[
+                    ("Stardew/stardew_valley_1_6_9_24310_70161.sh", &installer),
+                    ("Stardew/README.txt", b"x"),
+                ]),
+            );
+            // A game whose archive holds just its launcher script is a game, not an installer.
+            lib_write(
+                lib,
+                "Tiny.zip",
+                &zip_bytes(&[("Tiny/run.sh", b"#!/bin/sh\necho hi")]),
+            );
+        },
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    let id = info_by_source(&s, "Stardew-Linux.zip").await;
+    let g = info(&s, &id).await;
+    assert_eq!(
+        g.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        g.source.message
+    );
+    assert_eq!(
+        manifest_paths(&s, &id).await,
+        vec!["game/Stardew", "start.sh"]
+    );
+    let t = info(&s, "tiny").await;
+    assert_eq!(
+        t.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        t.source.message
+    );
+    assert_eq!(manifest_paths(&s, "tiny").await, vec!["run.sh"]);
+}
+
+#[tokio::test]
+async fn game_archive_with_its_own_setup_exe_is_not_treated_as_a_wrapper() {
+    let s = TestServer::start_full(
+        |lib| {
+            lib_write(
+                lib,
+                "Fez.zip",
+                &zip_bytes(&[
+                    ("Fez/Fez.exe", b"MZ-fez"),
+                    ("Fez/Setup.exe", b"MZ-config-tool"),
+                    ("Fez/README.txt", b"x"),
+                ]),
+            );
+        },
+        |_| {},
+        no_tools,
+    )
+    .await;
+    idle(&s).await;
+    let g = info(&s, "fez").await;
+    assert_eq!(
+        g.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        g.source.message
+    );
+    assert_eq!(
+        manifest_paths(&s, "fez").await,
+        vec!["Fez.exe", "README.txt", "Setup.exe"]
+    );
+}
+
+/// Id of the game whose source is the library file `name`.
+async fn info_by_source(s: &TestServer, name: &str) -> String {
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    games
+        .into_iter()
+        .find(|g| g.source.files.iter().any(|f| f == name))
+        .unwrap_or_else(|| panic!("no game from {name}"))
+        .id
+}
