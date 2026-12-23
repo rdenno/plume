@@ -43,6 +43,11 @@ delete its settings, but not the games in `Download/Plume/`. After a reinstall:
 Versions up to 0.1.2 used a random id, so a phone reinstalled with one of those left an old entry
 behind. Remove it once with **Forget…**.
 
+Releases up to 0.1.3 were each signed with a different key, so none of them could update the one
+before. Later releases are all signed with one release key: uninstall Plume once to move to the
+first of them, and update in place from then on. The id from Android also depends on the signing
+key, so that move adds one more device entry to forget.
+
 ## Using it on a phone or tablet
 
 The app asks at first run what it is mainly for on this device, and you can change the answer
