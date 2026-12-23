@@ -136,7 +136,7 @@
               {/if}
               <hr />
             {/if}
-            <button role="menuitem" disabled={!ready} onclick={() => { menuOpen = false; store.launchFor = info.id; }}>Choose executable…</button>
+            <button role="menuitem" disabled={!ready} onclick={() => { menuOpen = false; store.launchFor = info.id; }} title={target ? `${target.exe} · ${launchSourceLabel(target.source)}` : undefined}>Choose executable…{#if target}<span class="cur">{target.exe.split("/").pop()}</span>{/if}</button>
             <button role="menuitem" onclick={() => { menuOpen = false; store.refreshMetadata(info.id); }}>Refresh metadata</button>
             <button role="menuitem" onclick={() => { menuOpen = false; store.matchFor = info.id; }}>Fix metadata match…</button>
             {#if game.install}
@@ -179,14 +179,6 @@
 
     {#if info.acquisition}
       <div class="acqline"><Progress p={info.acquisition} update /></div>
-    {/if}
-
-    {#if target}
-      <p class="launchline" title={target.exe}>
-        <span>Launches <b>{target.exe.split("/").pop()}</b></span>
-        <span class="muted">· {launchSourceLabel(target.source)}</span>
-        <button class="link" onclick={() => (store.launchFor = info.id)}>Change</button>
-      </p>
     {/if}
 
     {#if act?.kind === "installing"}
@@ -326,7 +318,7 @@
   .playrow { display: flex; gap: 10px; align-items: center; }
   .menuwrap { position: relative; }
   .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 200px; background: var(--panel); border: 1px solid var(--line); border-radius: calc(10px * var(--rs)); padding: 6px; box-shadow: 0 16px 40px #000c; display: grid; }
-  .menu button { background: none; border: 0; text-align: left; padding: 8px 10px; border-radius: calc(6px * var(--rs)); cursor: pointer; }
+  .menu button { background: none; border: 0; text-align: left; padding: 8px 10px; border-radius: calc(6px * var(--rs)); cursor: pointer; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
   .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--panel-2); }
   .menu button:disabled { opacity: .4; cursor: not-allowed; }
   .menu button.danger { color: var(--danger); }
@@ -351,9 +343,8 @@
   .spin { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 3px solid rgb(var(--accent-rgb) / .2); border-top-color: var(--accent); animation: spin .9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .acqline { max-width: 420px; }
-  .launchline { margin: -4px 0 0; font-size: 12.5px; display: flex; gap: 6px; align-items: baseline; min-width: 0; color: var(--text-body); }
-  .launchline span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .launchline b { font-weight: 600; color: var(--text); }
+  /* The file "Choose executable…" would change, shown in the menu. */
+  .cur { color: var(--muted); font-size: 12px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: 12.5px; margin-left: auto; }
   .link:hover { text-decoration: underline; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
