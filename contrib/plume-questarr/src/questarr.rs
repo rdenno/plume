@@ -591,6 +591,24 @@ impl QuestarrClient {
         Ok(())
     }
 
+    /// Release titles blacklisted for a game. Questarr's own auto-search leaves them out, but
+    /// its search route (`/api/search`) still returns them.
+    pub async fn game_blacklist(&self, token: &str, game_id: &str) -> anyhow::Result<Vec<String>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct E {
+            #[serde(default)]
+            release_title: String,
+        }
+        let path = format!("/api/games/{game_id}/blacklist");
+        let l: Vec<E> = Self::json_ok(
+            self.session(reqwest::Method::GET, &path, token),
+            &format!("GET {path}"),
+        )
+        .await?;
+        Ok(l.into_iter().map(|e| e.release_title).collect())
+    }
+
     /// Never offer this release for the game again.
     pub async fn blacklist(&self, token: &str, game_id: &str, title: &str) -> anyhow::Result<()> {
         self.send_json(

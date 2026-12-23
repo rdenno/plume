@@ -211,6 +211,18 @@ fn fetching(live: &QLiveDownload, client: Option<&QDownloader>) -> Option<f64> {
     }
 }
 
+/// Releases never to grab again for a game: every one it was sent before (a game that needs a
+/// release again gave that one up: it failed, stalled, or Plume could not unpack it, and
+/// taking it again would only repeat that) and the game's blacklist.
+pub fn skip_titles(downloads: &[QGameDownload], blacklist: &[String]) -> HashSet<String> {
+    downloads
+        .iter()
+        .map(|d| d.download_title.as_str())
+        .chain(blacklist.iter().map(String::as_str))
+        .map(normalize_title)
+        .collect()
+}
+
 fn is_settled(d: &QGameDownload) -> bool {
     matches!(
         d.status.as_str(),
@@ -396,12 +408,7 @@ impl Picker {
                 })
                 .await?;
         }
-        let skip: HashSet<String> = downloads
-            .iter()
-            .filter(|d| matches!(d.status.as_str(), "failed" | "error"))
-            .map(|d| normalize_title(&d.download_title))
-            .collect();
-        let ranked = self.candidates(app, game, &skip).await?;
+        let ranked = self.candidates(app, game, downloads).await?;
         if let Some(c) = self.grab_first(app, game, &ranked).await {
             self.inner.lock().await.backoff.remove(&game.id);
             self.note(&game.title, format!("grabbed {}", c.describe()))
@@ -461,13 +468,7 @@ impl Picker {
         if !stalled && !check_swap {
             return Ok(());
         }
-        let mut skip: HashSet<String> = downloads
-            .iter()
-            .filter(|x| matches!(x.status.as_str(), "failed" | "error"))
-            .map(|x| normalize_title(&x.download_title))
-            .collect();
-        skip.insert(normalize_title(&d.download_title));
-        let ranked = self.candidates(app, game, &skip).await?;
+        let ranked = self.candidates(app, game, downloads).await?;
         let why = if stalled {
             format!(
                 "{} made no progress on the debrid service for {} min",
@@ -500,15 +501,23 @@ impl Picker {
         Ok(())
     }
 
-    /// Ranked releases for a game, without the titles in `skip`.
+    /// Ranked releases for a game, without those it was sent before or that are blacklisted
+    /// for it.
     async fn candidates(
         &self,
         app: &App,
         game: &QGame,
-        skip: &HashSet<String>,
+        downloads: &[QGameDownload],
     ) -> anyhow::Result<Vec<Candidate>> {
         let session = app.session.as_ref().expect("checked in pass");
         let (title, gid) = (game.title.clone(), game.id.clone());
+        let blacklist = session
+            .call(|c, t| {
+                let gid = gid.clone();
+                async move { c.game_blacklist(&t, &gid).await }
+            })
+            .await?;
+        let skip = skip_titles(downloads, &blacklist);
         let releases = session
             .call(|c, t| {
                 let (title, gid) = (title.clone(), gid.clone());
@@ -723,6 +732,21 @@ mod tests {
         let mut r = rel("unscored", 1, 1.0);
         r.evaluation = None;
         assert!(!eligible(&r));
+    }
+
+    #[test]
+    fn earlier_downloads_and_the_blacklist_are_skipped() {
+        let old = QGameDownload {
+            download_title: "Snufkin Melody of Moominvalley-TENOKE".into(),
+            status: "imported".into(),
+            ..Default::default()
+        };
+        let skip = skip_titles(&[old], &["Some.Other-GROUP".into()]);
+        assert!(skip.contains(&normalize_title("Snufkin Melody of Moominvalley-TENOKE")));
+        assert!(skip.contains(&normalize_title("Some Other-GROUP")));
+        assert!(!skip.contains(&normalize_title(
+            "Snufkin Melody of Moominvalley v20241218-TENOKE"
+        )));
     }
 
     #[test]
