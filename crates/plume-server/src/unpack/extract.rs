@@ -47,6 +47,8 @@ pub enum Format {
     Exe,
     /// `.dmg` / `.pkg`.
     Apple,
+    /// Disc image (`.iso`), opened with 7z.
+    Iso,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +84,8 @@ impl Format {
             Format::MojoSh
         } else if ends(".exe") {
             Format::Exe
+        } else if ends(".iso") {
+            Format::Iso
         } else if ends(".dmg") || ends(".pkg") {
             Format::Apple
         } else {
@@ -93,8 +97,13 @@ impl Format {
     pub fn is_archive(self) -> bool {
         matches!(
             self,
-            Format::Zip | Format::SevenZ | Format::Tar(_) | Format::Rar
+            Format::Zip | Format::SevenZ | Format::Tar(_) | Format::Rar | Format::Iso
         )
+    }
+
+    /// Unpacked by an external tool, so the size cap is applied to what it produced.
+    fn external(self) -> bool {
+        matches!(self, Format::Rar | Format::Exe | Format::Iso)
     }
 }
 
@@ -617,7 +626,8 @@ fn extract_exe(file: &Path, out: &Path, cfg: &UnpackConfig) -> Res<()> {
             Err(e) => match z {
                 Some(z) if !is_inno => {
                     reset_dir(out)?;
-                    sevenzip_extract(&z, file, out).map_err(|_| e)
+                    sevenzip_extract(&z, file, out).map_err(|_| e)?;
+                    not_pe_sections(file, out)
                 }
                 _ => Err(e),
             },
@@ -627,16 +637,45 @@ fn extract_exe(file: &Path, out: &Path, cfg: &UnpackConfig) -> Res<()> {
              (or set [unpack] innoextract) to unpack it"
                 .into(),
         )),
-        (None, Some(z)) => sevenzip_extract(&z, file, out).map_err(|e| match e {
-            UnpackError::Failed(m) => UnpackError::Failed(format!(
-                "{m}; if this is an Inno Setup installer, install innoextract"
-            )),
-            o => o,
-        }),
+        (None, Some(z)) => {
+            sevenzip_extract(&z, file, out).map_err(|e| match e {
+                UnpackError::Failed(m) => UnpackError::Failed(format!(
+                    "{m}; if this is an Inno Setup installer, install innoextract"
+                )),
+                o => o,
+            })?;
+            not_pe_sections(file, out)
+        }
         (None, None) => Err(UnpackError::Unsupported(
             "unpacking .exe installers needs innoextract (GOG / Inno Setup) or 7z (NSIS) on \
              the server: install innoextract or p7zip-full"
                 .into(),
+        )),
+    }
+}
+
+/// 7z opens any Windows program, not only NSIS installers: from one it cannot unpack it
+/// extracts the program's own sections (`.text`, `.rsrc`, ...), which are not a game.
+fn not_pe_sections(file: &Path, out: &Path) -> Res<()> {
+    let sections = [".text", ".rdata", ".data", ".rsrc", ".reloc", ".pdata"];
+    if sections.iter().any(|s| out.join(s).exists()) {
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        return Err(UnpackError::Unsupported(format!(
+            "{name} is an installer Plume cannot unpack (neither Inno Setup nor NSIS): run it on \
+             a PC and put the installed game's folder in the library instead"
+        )));
+    }
+    Ok(())
+}
+
+fn extract_iso(file: &Path, out: &Path, cfg: &UnpackConfig) -> Res<()> {
+    match find_tool(&cfg.sevenzip) {
+        Some(z) => sevenzip_extract(&z, file, out),
+        None => Err(UnpackError::Unsupported(
+            "opening .iso disc images needs 7z on the server: install p7zip-full".into(),
         )),
     }
 }
@@ -681,6 +720,12 @@ fn sanitize_tree(dir: &Path, budget: &mut Budget, count: bool) -> Res<()> {
 
 fn is_junk_name(n: &str) -> bool {
     matches!(n, "__MACOSX" | ".DS_Store" | "Thumbs.db")
+}
+
+/// What a disc image holds besides its installer: autorun files and folders (redistributables,
+/// extras). Not part of the game.
+fn is_disc_extra(name: &str, is_dir: bool) -> bool {
+    is_dir || name.eq_ignore_ascii_case("autorun.inf")
 }
 
 /// If `dir` contains exactly one directory (ignoring macOS junk), return it.
@@ -876,13 +921,12 @@ fn unpack_into(cfg: &UnpackConfig, sources: &[PathBuf], staging: &Path) -> Res<(
         let part = staging.join(format!("part{i}"));
         fs::create_dir_all(&part)?;
         extract_one(cfg, format, src, &part, &mut budget)?;
-        let external = matches!(format, Format::Rar | Format::Exe);
         // Native extractors already counted bytes; external tools are measured afterwards.
-        sanitize_tree(&part, &mut budget, external)?;
+        sanitize_tree(&part, &mut budget, format.external())?;
         let mut root = finalize_root(format, &part);
         if format.is_archive() {
             let work = staging.join(format!("part{i}-nested"));
-            root = unpack_nested(cfg, root, &work, &mut budget, 1)?;
+            root = unpack_nested(cfg, root, &work, &mut budget, 1, format == Format::Iso)?;
         }
         if is_empty_dir(&root) {
             return Err(UnpackError::failed(format!(
@@ -909,7 +953,8 @@ const MAX_NESTING: usize = 2;
 /// installer holds. `None` when the tree has a subdirectory or a file that is neither an
 /// installer/archive nor ignorable, as a game's own `Game.exe` is (an `.exe` only counts as an
 /// installer when named like one or when it has `.bin` parts, see [`super::classify_names`]).
-fn nested_sources(dir: &Path) -> Option<Vec<PathBuf>> {
+/// In a disc image (`disc`) the extras next to the installer are left out ([`is_disc_extra`]).
+fn nested_sources(dir: &Path, disc: bool) -> Option<Vec<PathBuf>> {
     let mut names = Vec::new();
     for e in fs::read_dir(dir).ok()? {
         let e = e.ok()?;
@@ -917,7 +962,11 @@ fn nested_sources(dir: &Path) -> Option<Vec<PathBuf>> {
         if is_junk_name(&name) {
             continue;
         }
-        if !e.file_type().ok()?.is_file() {
+        let is_file = e.file_type().ok()?.is_file();
+        if disc && is_disc_extra(&name, !is_file) {
+            continue;
+        }
+        if !is_file {
             return None;
         }
         names.push(name);
@@ -961,11 +1010,20 @@ fn unpack_nested(
     work: &Path,
     budget: &mut Budget,
     depth: usize,
+    disc: bool,
 ) -> Res<PathBuf> {
     if depth > MAX_NESTING {
         return Ok(root);
     }
-    let Some(sources) = nested_sources(&root) else {
+    let Some(sources) = nested_sources(&root, disc) else {
+        if disc {
+            // A disc image is not a game folder: without an installer it is nothing to play.
+            return Err(UnpackError::Unsupported(
+                "this disc image holds no installer or archive Plume can unpack: install the game \
+                 on a PC and put its folder in the library instead"
+                    .into(),
+            ));
+        }
         return Ok(root);
     };
     let wrapper_bytes = tree_size(&root);
@@ -981,7 +1039,7 @@ fn unpack_nested(
         let part = work.join(format!("p{j}"));
         fs::create_dir_all(&part)?;
         extract_one(cfg, format, src, &part, budget)?;
-        sanitize_tree(&part, budget, matches!(format, Format::Rar | Format::Exe))?;
+        sanitize_tree(&part, budget, format.external())?;
         let mut r = finalize_root(format, &part);
         if format.is_archive() {
             r = unpack_nested(
@@ -990,6 +1048,7 @@ fn unpack_nested(
                 &work.join(format!("p{j}-nested")),
                 budget,
                 depth + 1,
+                format == Format::Iso,
             )?;
         }
         if is_empty_dir(&r) {
@@ -1023,6 +1082,7 @@ fn extract_one(
         Format::MojoSh => extract_mojo(file, out, budget),
         Format::Rar => extract_rar(file, out, cfg),
         Format::Exe => extract_exe(file, out, cfg),
+        Format::Iso => extract_iso(file, out, cfg),
         Format::Apple => Err(UnpackError::Unsupported(
             "macOS .dmg/.pkg installers cannot be unpacked on the server: extract the game \
              and place its folder in the library instead"

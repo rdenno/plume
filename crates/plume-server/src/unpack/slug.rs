@@ -43,7 +43,7 @@ const VERSION_WORDS: &[&str] = &["build", "version", "ver", "rev", "release"];
 /// Archive extensions (longest first so `.tar.gz` beats `.gz`).
 pub const KNOWN_EXTS: &[&str] = &[
     ".tar.gz", ".tar.xz", ".tar.zst", ".tar.bz2", ".tar.bz", ".tgz", ".txz", ".tzst", ".tbz2",
-    ".tbz", ".tar", ".zip", ".7z", ".rar", ".exe", ".sh", ".dmg", ".pkg", ".bin",
+    ".tbz", ".tar", ".zip", ".7z", ".rar", ".exe", ".sh", ".dmg", ".pkg", ".bin", ".iso",
 ];
 
 /// File name without its recognised archive/installer extension.

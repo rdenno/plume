@@ -40,7 +40,9 @@ The server watches `library_dir` (`/games` in Docker). Everything below can be m
 
 Supported inputs: `.zip`, `.7z`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`, `.tar.zst`, `.tar.bz2`,
 `.rar`, GOG/Inno Setup `setup_*.exe` (including multi-part `.exe` + `-1.bin`, `-2.bin`), NSIS
-`.exe`, and GOG Linux `.sh`. `.dmg`/`.pkg` are recognised but marked `unsupported`. The details
+`.exe`, `.iso` disc images holding one of those, and GOG Linux `.sh`. `.dmg`/`.pkg`, and
+installers of other kinds, are recognised but marked `unsupported`: run those on a PC and put the
+installed game's folder in the library. The details
 (slug rules, external tools, safety, status) are in
 [SELF_HOSTING.md](SELF_HOSTING.md#archives-and-installers).
 

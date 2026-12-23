@@ -156,7 +156,8 @@ in-process. These need an external tool on the server:
 | Input | Tool | Notes |
 | --- | --- | --- |
 | GOG / Inno Setup `.exe` (`setup_*.exe`, or an exe that contains the Inno marker) | `innoextract` | GOG `app/` becomes the game root; `__redist`, `tmp`, `commonappdata` are dropped |
-| other `.exe` installers (NSIS) | `7z` | |
+| other `.exe` installers (NSIS) | `7z` | an installer that is neither is marked `unsupported` |
+| `.iso` disc images | `7z` | the installer or archive on the disc is unpacked; autorun files and the disc's other folders are left out. A disc without one is marked `unsupported` |
 | `.rar` | `unrar`, else `7z` | `7z` only works if it was built with the RAR codec; Debian's `p7zip-full` is not |
 | GOG Linux `.sh` (MojoSetup) | none | built in; `data/noarch/` becomes the root |
 | `.dmg`, `.pkg` | n/a | always `unsupported` |
