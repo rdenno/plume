@@ -531,9 +531,37 @@ pub fn templates_in_install_dir(templates: Vec<String>) -> Vec<String> {
     }
 }
 
+/// The device id for Android's `ANDROID_ID`, which stays the same when the app is reinstalled
+/// (it changes with a factory reset or another signing key). Hashed, so the raw value never
+/// leaves the device. `None` for values that do not identify a device.
+pub fn device_id(android_id: &str) -> Option<String> {
+    let android_id = android_id.trim();
+    // The second is shared by many old devices with a broken ROM.
+    if android_id.is_empty() || android_id == "9774d56d682e549c" {
+        return None;
+    }
+    let digest = Sha256::digest(format!("plume-device:{android_id}").as_bytes());
+    let bytes: [u8; 16] = digest[..16].try_into().ok()?;
+    Some(
+        uuid::Builder::from_random_bytes(bytes)
+            .into_uuid()
+            .to_string(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_id_is_stable_and_hides_the_android_id() {
+        let id = device_id("a1b2c3d4e5f60718").unwrap();
+        assert_eq!(device_id(" a1b2c3d4e5f60718 "), Some(id.clone()));
+        assert!(uuid::Uuid::parse_str(&id).is_ok() && !id.contains("a1b2c3d4"));
+        assert_ne!(device_id("a1b2c3d4e5f60719"), Some(id));
+        assert_eq!(device_id(""), None);
+        assert_eq!(device_id("9774d56d682e549c"), None);
+    }
 
     fn target(exe: &str, args: &[&str]) -> LaunchTarget {
         LaunchTarget {

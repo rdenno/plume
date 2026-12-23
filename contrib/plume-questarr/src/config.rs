@@ -70,6 +70,10 @@ pub struct Args {
     /// (default true).
     #[arg(long, env = "REMOVE_UNWISHED")]
     pub remove_unwished: Option<bool>,
+    /// Replace a download Plume cannot unpack: blacklist the release, delete it and search again
+    /// (default true).
+    #[arg(long, env = "REPLACE_UNPLAYABLE")]
+    pub replace_unplayable: Option<bool>,
     /// Questarr's library root, as Questarr sees Plume's library (e.g. /games).
     #[arg(long, env = "QUESTARR_LIBRARY_ROOT")]
     pub questarr_library_root: Option<String>,
@@ -139,6 +143,7 @@ pub struct FileConfig {
     pub questarr_igdb_client_secret: Option<String>,
     pub questarr_configure: Option<bool>,
     pub remove_unwished: Option<bool>,
+    pub replace_unplayable: Option<bool>,
     pub questarr_library_root: Option<String>,
     pub updates: Option<String>,
     pub progress_seconds: Option<u64>,
@@ -169,6 +174,7 @@ pub struct Config {
     pub questarr_igdb: Option<(String, String)>,
     pub configure: bool,
     pub remove_unwished: bool,
+    pub replace_unplayable: bool,
     pub library_root: Option<String>,
     pub updates: Option<Updates>,
     pub progress_interval: Option<Duration>,
@@ -193,6 +199,7 @@ impl std::fmt::Debug for Config {
             .field("public_url", &self.public_url)
             .field("configure", &self.configure)
             .field("remove_unwished", &self.remove_unwished)
+            .field("replace_unplayable", &self.replace_unplayable)
             .field("library_root", &self.library_root)
             .field("updates", &self.updates)
             .field("progress_interval", &self.progress_interval)
@@ -345,6 +352,10 @@ impl Config {
             remove_unwished: args
                 .remove_unwished
                 .or(file.remove_unwished)
+                .unwrap_or(true),
+            replace_unplayable: args
+                .replace_unplayable
+                .or(file.replace_unplayable)
                 .unwrap_or(true),
             library_root: non_empty(args.questarr_library_root.or(file.questarr_library_root)),
             updates,

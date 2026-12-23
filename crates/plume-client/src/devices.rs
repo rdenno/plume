@@ -298,10 +298,15 @@ impl Plume {
             }
             Err(e) => return Err(e),
         };
+        // The whole game, not just what this run fetched: after an interruption the two differ,
+        // and the smaller number reads like an incomplete install.
+        let size = self
+            .inner
+            .read_state(|s| s.games.get(id).map_or(0, |g| g.size_bytes));
         let mut message = format!(
-            "installed ({} file(s), {} downloaded)",
-            r.downloaded_files,
-            human_bytes(r.downloaded_bytes)
+            "installed and checked ({} files, {})",
+            r.downloaded_files + r.up_to_date_files,
+            human_bytes(size)
         );
         if self.inner.sandboxed() && self.has_apk(id) {
             // Android only installs an app after someone confirms it on the device.

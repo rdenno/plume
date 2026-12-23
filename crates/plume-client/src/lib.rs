@@ -29,6 +29,7 @@ mod galaxy;
 mod install;
 pub mod launch;
 mod playtime;
+mod recover;
 pub mod saves;
 mod savesync;
 mod state;
@@ -95,6 +96,8 @@ pub(crate) struct Inner {
     busy: Mutex<HashSet<String>>,
     /// One `device_sync` pass at a time.
     device_sync: tokio::sync::Mutex<()>,
+    /// Library folders [`Plume::recover_installs`] found not to be complete games.
+    not_games: Mutex<HashSet<String>>,
     ludusavi: Mutex<Option<(PathBuf, Arc<saves::LudusaviIndex>)>>,
     /// Running-session checkpoints (`playtime-active.json`).
     active: playtime::ActiveFile,
@@ -440,6 +443,7 @@ impl Plume {
                 state: Mutex::new(state),
                 busy: Mutex::new(HashSet::new()),
                 device_sync: tokio::sync::Mutex::new(()),
+                not_games: Mutex::new(HashSet::new()),
                 ludusavi: Mutex::new(None),
                 active,
                 live_sessions: Mutex::new(HashSet::new()),

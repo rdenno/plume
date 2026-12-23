@@ -98,6 +98,16 @@ impl PlumeClient {
         Ok(r.json().await?)
     }
 
+    /// `DELETE /games/{id}`: delete a game's files from the library (needs `manage_library`).
+    pub async fn delete_game(&self, id: &str) -> anyhow::Result<()> {
+        self.send(
+            self.req(reqwest::Method::DELETE, &format!("/games/{id}")),
+            "DELETE /games/{id}",
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn games(&self) -> anyhow::Result<Vec<GameInfo>> {
         let r = self
             .send(self.req(reqwest::Method::GET, "/games"), "GET /games")

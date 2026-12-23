@@ -28,6 +28,21 @@ Requirements: Android 7 or newer on a 64-bit ARM device.
 
 Managing your library needs neither.
 
+## Updating and reinstalling
+
+Install a newer APK over the old one and everything stays. Uninstalling Plume first makes Android
+delete its settings, but not the games in `Download/Plume/`. After a reinstall:
+
+1. Enter the server URL and token again. The device keeps its place in the Devices list: its id
+   comes from Android and is the same after a reinstall (not after a factory reset).
+2. Allow file access, on the Devices screen or under Settings → This Android device. Plume then
+   looks for games already in `Download/Plume/` and checks every file against the server. A
+   complete game counts as installed again. One with changed files shows an update, which repairs
+   it. One with missing files stays "not installed"; installing it downloads only what is missing.
+
+Versions up to 0.1.2 used a random id, so a phone reinstalled with one of those left an old entry
+behind. Remove it once with **Forget…**.
+
 ## Using it on a phone or tablet
 
 The app asks at first run what it is mainly for on this device, and you can change the answer

@@ -732,6 +732,131 @@ async fn failing_tool_marks_the_game_failed() {
     assert!(g.source.message.unwrap().contains("not an Inno Setup file"));
 }
 
+// ---- disc images ---------------------------------------------------------------------------
+
+/// Fake `7z`: an `.iso` opens to the given shell commands' tree; any `.exe` opens to the
+/// sections of a Windows program, as real 7z does with one it cannot unpack.
+fn fake_7z(dir: &Path, disc: &str) -> String {
+    let bin = dir.join("7z");
+    script(
+        &bin,
+        &format!(
+            r#"for a in "$@"; do case "$a" in -o*) out="${{a#-o}}";; esac; file="$a"; done
+mkdir -p "$out" && cd "$out" || exit 1
+case "$file" in
+  *.iso) {disc} ;;
+  *.exe) mkdir .rsrc && echo x > .text && echo x > .rsrc/ICON ;;
+esac"#
+        ),
+    );
+    bin.to_string_lossy().into_owned()
+}
+
+#[tokio::test]
+async fn a_disc_image_is_unpacked_through_its_installer() {
+    let tools = tempfile::tempdir().unwrap();
+    let (inno, _) = fake_innoextract(tools.path(), 0);
+    let sevenzip = fake_7z(
+        tools.path(),
+        "echo MZ > setup_moomin.exe; echo data > setup_moomin-1.bin; \
+         printf '[autorun]\\nopen=setup_moomin.exe' > autorun.inf; \
+         mkdir Redist && echo vc > Redist/vcredist.exe",
+    );
+    let s = TestServer::start_full(
+        |lib| lib_write(lib, "Moomin Valley/moomin.valley.iso", b"CD001"),
+        |_| {},
+        |c| {
+            c.unpack.innoextract = inno.to_string_lossy().into_owned();
+            c.unpack.sevenzip = sevenzip.clone();
+        },
+    )
+    .await;
+    idle(&s).await;
+    let g = info(&s, "moomin-valley").await;
+    assert_eq!(
+        g.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        g.source.message
+    );
+    assert_eq!(
+        manifest_paths(&s, "moomin-valley").await,
+        vec!["data/level1.dat", "game.exe"]
+    );
+}
+
+#[tokio::test]
+async fn a_disc_whose_installer_cannot_be_unpacked_is_unsupported() {
+    let tools = tempfile::tempdir().unwrap();
+    let sevenzip = fake_7z(
+        tools.path(),
+        "echo MZ > SETUP.exe; echo scrambled > SETUP.bin; echo x > autorun.inf; \
+         mkdir -p Extras && echo x > Extras/readme.dll",
+    );
+    // A downloader learns of it, to fetch another release.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+    let hook = axum::Router::new().route(
+        "/hook",
+        axum::routing::post(move |axum::Json(b): axum::Json<serde_json::Value>| {
+            let tx = tx.clone();
+            async move {
+                let _ = tx.send(b);
+            }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hook_url = format!("http://{}/hook", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, hook).await.unwrap() });
+    let s = TestServer::start_full(
+        |lib| lib_write(lib, "Snufkin/snufkin.iso", b"CD001"),
+        |_| {},
+        |c| {
+            c.unpack.innoextract = nonexistent(&c.data_dir);
+            c.unpack.sevenzip = sevenzip.clone();
+            c.webhooks = vec![plume_server::WebhookConfig {
+                url: hook_url.clone(),
+                events: vec!["library.unpack_failed".into()],
+                secret: None,
+            }];
+        },
+    )
+    .await;
+    idle(&s).await;
+    let g = info(&s, "snufkin").await;
+    assert_eq!(g.source.status, UnpackStatus::Unsupported);
+    let why = g.source.message.unwrap();
+    assert!(
+        why.contains("SETUP.exe is an installer Plume cannot unpack"),
+        "{why}"
+    );
+    let sent = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sent["event"], "library.unpack_failed");
+    let d = &sent["data"];
+    assert_eq!(d["game_id"], "snufkin");
+    assert_eq!(d["status"], "unsupported");
+    assert_eq!(d["library_paths"], serde_json::json!(["Snufkin"]));
+    assert!(d["message"].as_str().unwrap().contains("SETUP.exe"));
+}
+
+#[tokio::test]
+async fn a_disc_without_an_installer_is_unsupported() {
+    let tools = tempfile::tempdir().unwrap();
+    let sevenzip = fake_7z(tools.path(), "mkdir Docs && echo x > Docs/manual.pdf");
+    let s = TestServer::start_full(
+        |lib| lib_write(lib, "Artbook/artbook.iso", b"CD001"),
+        |_| {},
+        |c| c.unpack.sevenzip = sevenzip.clone(),
+    )
+    .await;
+    idle(&s).await;
+    let g = info(&s, "artbook").await;
+    assert_eq!(g.source.status, UnpackStatus::Unsupported);
+    assert!(g.source.message.unwrap().contains("holds no installer"));
+}
+
 // ---- guards ----------------------------------------------------------------------------------
 
 #[tokio::test]

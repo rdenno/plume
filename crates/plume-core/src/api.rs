@@ -558,6 +558,9 @@ pub mod events {
     pub const PLAYTIME_SESSION: &str = "playtime.session";
     /// Achievements were unlocked for the first time (`game_id`, `keys`, `names`).
     pub const ACHIEVEMENT_UNLOCKED: &str = "achievement.unlocked";
+    /// A game's archive or installer could not be unpacked (`game_id`, `title`, `status`,
+    /// `message`, `library_paths`): `status` is `unsupported` (no way to unpack it) or `failed`.
+    pub const LIBRARY_UNPACK_FAILED: &str = "library.unpack_failed";
     pub const ALL: &[&str] = &[
         WISHLIST_ADDED,
         WISHLIST_REMOVED,
@@ -569,6 +572,7 @@ pub mod events {
         METADATA_UPDATED,
         PLAYTIME_SESSION,
         ACHIEVEMENT_UNLOCKED,
+        LIBRARY_UNPACK_FAILED,
     ];
 }
 

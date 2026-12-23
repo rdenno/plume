@@ -66,6 +66,16 @@ fn is_part_bin(name: &str) -> Option<String> {
     (!num.is_empty() && num.bytes().all(|b| b.is_ascii_digit())).then(|| base.to_string())
 }
 
+/// `setup.bin` next to `setup.exe`: an installer's data in one piece rather than `-N.bin` parts.
+fn is_single_bin(name: &str, all: &[String]) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let Some(stem) = lower.strip_suffix(".bin") else {
+        return false;
+    };
+    all.iter()
+        .any(|n| n.to_ascii_lowercase() == format!("{stem}.exe") && is_primary(n, all))
+}
+
 /// An archive/installer we would unpack. A bare `game.exe` is a game, not an installer, so
 /// `.exe` files only count when named like one or when they have `-N.bin` parts.
 fn is_primary(name: &str, all: &[String]) -> bool {
@@ -95,7 +105,7 @@ fn classify_names(names: &[String]) -> Option<(Vec<String>, Vec<String>)> {
         }
         if is_primary(n, names) {
             primaries.push(n.clone());
-        } else if is_part_bin(n).is_some() {
+        } else if is_part_bin(n).is_some() || is_single_bin(n, names) {
             parts.push(n.clone());
         } else {
             return None;
@@ -109,10 +119,10 @@ fn classify_names(names: &[String]) -> Option<(Vec<String>, Vec<String>)> {
         .iter()
         .map(|p| slug::strip_known_ext(p).to_ascii_lowercase())
         .collect();
-    if parts
-        .iter()
-        .any(|p| !stems.contains(&is_part_bin(p).unwrap_or_default()))
-    {
+    let stem_of = |p: &String| {
+        is_part_bin(p).unwrap_or_else(|| slug::strip_known_ext(p).to_ascii_lowercase())
+    };
+    if parts.iter().any(|p| !stems.contains(&stem_of(p))) {
         return None;
     }
     Some((primaries, parts))
@@ -325,6 +335,13 @@ fn fingerprint(library: &Path, files: &[String]) -> String {
         hash_path(&mut h, &library.join(f), 16);
     }
     hex::encode(h.finalize())
+}
+
+fn message_of<T>(result: &Result<T, UnpackError>) -> String {
+    match result {
+        Err(UnpackError::Unsupported(m) | UnpackError::Failed(m)) => m.clone(),
+        Ok(_) => String::new(),
+    }
 }
 
 fn kind_of(primaries: &[String]) -> SourceKind {
@@ -916,5 +933,36 @@ impl AppState {
         if let Err(e) = self.scan().await {
             tracing::error!(error = %format!("{e:#}"), "rescan after unpack failed");
         }
+        if applied && status != UnpackStatus::Ready {
+            self.report_unpack_failure(&job, status, message_of(&result))
+                .await;
+        }
+    }
+
+    /// `library.unpack_failed`, after the rescan, so the game is listed (and can be deleted).
+    async fn report_unpack_failure(&self, job: &JobRow, status: UnpackStatus, message: String) {
+        let title: Option<String> = sqlx::query_scalar("SELECT title FROM games WHERE id = ?")
+            .bind(&job.slug)
+            .fetch_optional(self.db())
+            .await
+            .ok()
+            .flatten();
+        let mut library_paths: Vec<String> = serde_json::from_str::<Vec<String>>(&job.files_json)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|f| f.split('/').find(|s| !s.is_empty()).map(str::to_string))
+            .collect();
+        library_paths.sort();
+        library_paths.dedup();
+        self.webhooks().fire(
+            plume_core::api::events::LIBRARY_UNPACK_FAILED,
+            serde_json::json!({
+                "game_id": job.slug,
+                "title": title.unwrap_or_else(|| job.slug.clone()),
+                "status": status,
+                "message": message,
+                "library_paths": library_paths,
+            }),
+        );
     }
 }

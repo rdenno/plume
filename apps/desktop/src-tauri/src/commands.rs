@@ -42,8 +42,13 @@ pub async fn get_config(state: State<'_, AppState>) -> CmdResult<Config> {
 /// Persists the config, then verifies the server connection. The config is saved even when
 /// the connection test fails (the error is returned so the UI can show it).
 #[tauri::command]
-pub async fn save_config(state: State<'_, AppState>, config: Config) -> CmdResult<ServerInfo> {
+pub async fn save_config(
+    state: State<'_, AppState>,
+    mut config: Config,
+) -> CmdResult<ServerInfo> {
     let plume = state.plume()?;
+    // Not a setting: the form may have been opened before the id changed (Android).
+    config.device_id = plume.config().device_id;
     plume.set_config(config).map_err(err)?;
     state.art.lock().map_err(err)?.clear();
     state.sync_now.notify_one();
@@ -684,7 +689,12 @@ pub async fn android_status(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<android::AndroidStatus> {
-    android::status(&app, &state.plume()?).await
+    let status = android::status(&app, &state.plume()?).await?;
+    if status.storage_access {
+        // Just granted, maybe: look for games that are already on the device.
+        state.sync_now.notify_one();
+    }
+    Ok(status)
 }
 
 /// Android: whether the launcher can read a game's saves.

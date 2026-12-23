@@ -1090,6 +1090,91 @@ async fn remote_commands_round_trip() {
     assert!(desk.plume.devices().await.unwrap().is_empty());
 }
 
+/// An app reinstall loses config and state but not the games: they are found again, only when
+/// complete, and the device does not show up twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reinstalled_app_finds_its_games_and_its_identity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let library = make_library(tmp.path());
+    let server = TestServer::start(&library, &tmp.path().join("server-data"), 0);
+    let phone = Device::new(tmp.path(), "phone", &server.url());
+    phone
+        .plume
+        .install(GAME, NullProgress::arc())
+        .await
+        .unwrap();
+    phone.plume.device_sync(NullProgress::arc()).await.unwrap();
+    let before = phone.record();
+    assert!(phone.plume.recover_installs().await.unwrap().is_empty());
+
+    let reinstall = |id: &str| {
+        std::fs::remove_dir_all(phone.root.join("data")).unwrap();
+        let mut cfg = phone.plume.config();
+        cfg.device_id = id.into();
+        Plume::new(cfg).unwrap()
+    };
+    let big = phone.install_dir().join("data/big.bin");
+    write(&phone.root.join("games/holiday-photos/a.jpg"), "x");
+
+    // Complete: installed again, as the same build.
+    let app = reinstall("random-id");
+    assert!(app.installed().is_empty());
+    assert_eq!(app.recover_installs().await.unwrap(), [GAME]);
+    let found = app.installed();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].manifest_hash, before.manifest_hash);
+    assert_eq!(found[0].size_bytes, before.size_bytes);
+    assert!(!app.game(GAME).await.unwrap().update_available);
+    let v = app.verify(GAME, NullProgress::arc()).await.unwrap();
+    assert_eq!(v.downloaded_files, 0);
+
+    // The stable id replaces the random one, and its entry goes.
+    app.device_sync(NullProgress::arc()).await.unwrap();
+    assert_eq!(app.devices().await.unwrap().len(), 2);
+    assert!(app.change_device_id("device-phone").await.unwrap());
+    assert!(!app.change_device_id("device-phone").await.unwrap());
+    app.device_sync(NullProgress::arc()).await.unwrap();
+    let devices = app.devices().await.unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].id, "device-phone");
+    assert_eq!(devices[0].installed[0].game_id, GAME);
+
+    // A damaged file: recorded as a different build, and the update repairs it.
+    write(&big, "cut short");
+    let app = reinstall("device-phone");
+    assert_eq!(app.recover_installs().await.unwrap(), [GAME]);
+    assert!(app.game(GAME).await.unwrap().update_available);
+    let r = app.install(GAME, NullProgress::arc()).await.unwrap();
+    assert_eq!(r.downloaded_files, 1);
+    assert_eq!(std::fs::read(&big).unwrap(), big_bytes());
+    assert!(!app.game(GAME).await.unwrap().update_available);
+
+    // A missing file: not installed; a remote install fetches just that file and reports the
+    // whole game.
+    std::fs::remove_file(&big).unwrap();
+    let app = reinstall("device-phone");
+    assert!(app.recover_installs().await.unwrap().is_empty());
+    assert!(app.installed().is_empty());
+    let mut cfg = app.config();
+    cfg.remote_manage = true;
+    app.set_config(cfg).unwrap();
+    app.device_sync(NullProgress::arc()).await.unwrap();
+    app.send_device_command("device-phone", CommandAction::Install, GAME)
+        .await
+        .unwrap();
+    // Not while a command is waiting for the current id.
+    assert!(!app.change_device_id("other").await.unwrap());
+    let r = app.device_sync(NullProgress::arc()).await.unwrap();
+    assert_eq!(r.executed[0].status, CommandStatus::Done);
+    let files = app.game(GAME).await.unwrap().info.file_count;
+    let message = r.executed[0].message.clone().unwrap();
+    assert!(
+        message.starts_with(&format!("installed and checked ({files} files, ")),
+        "{message}"
+    );
+    assert_eq!(std::fs::read(&big).unwrap(), big_bytes());
+}
+
 /// Sync a device's saves with the server; no dialog is expected.
 async fn sync_cloud(d: &Device) {
     d.plume.sync_saves(GAME, Arc::new(NoDialogs)).await.unwrap();
