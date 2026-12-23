@@ -12,6 +12,7 @@
   import StoreCard from "./StoreCard.svelte";
   import Lightbox from "./Lightbox.svelte";
   import { theme } from "./theme.svelte";
+  import { bytes, sizeLabel, sizeTitle } from "./format";
   import { ambient } from "./ambient-state.svelte";
 
   const route = $derived(discover.route.page === "item" ? discover.route : null);
@@ -71,6 +72,7 @@
             {#if releaseLabel(item)}<span>{releaseLabel(item)}</span>{/if}
             {#if d?.developers?.length}<span>{d.developers.join(", ")}</span>{/if}
             {#if item.genres?.length}<span>{item.genres.slice(0, 4).join(" · ")}</span>{/if}
+            {#if item.size}<span title={sizeTitle(item.size)}>{sizeLabel(item.size)}</span>{/if}
             {#if item.rating != null}<span>★ {Math.round(item.rating)} / 100</span>{/if}
           </p>
           <div class="buy">
@@ -139,6 +141,7 @@
           {#if d?.developers?.length}<dt>Developer</dt><dd>{d.developers.join(", ")}</dd>{/if}
           {#if d?.publishers?.length}<dt>Publisher</dt><dd>{d.publishers.join(", ")}</dd>{/if}
           {#if item.platforms?.length}<dt>Platforms</dt><dd>{item.platforms.map((p) => platformLabel[p] ?? p).join(", ")}</dd>{/if}
+          {#if item.size}<dt>Size</dt><dd title={sizeTitle(item.size)}>{sizeLabel(item.size)}{#if item.size.dlc_bytes}<br /><span class="muted">DLC: {bytes(item.size.dlc_bytes)} more</span>{/if}</dd>{/if}
           {#if item.rating != null}<dt>Rating</dt><dd>{Math.round(item.rating)} / 100</dd>{/if}
           {#if item.genres?.length}<dt>Genres</dt><dd>{item.genres.join(", ")}</dd>{/if}
         </dl>

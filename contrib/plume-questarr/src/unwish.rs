@@ -336,6 +336,7 @@ mod tests {
             cover_url: None,
             store_url: None,
             progress: None,
+            size: None,
             created_at: 0,
             updated_at: 0,
         }

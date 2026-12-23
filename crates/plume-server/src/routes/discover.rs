@@ -15,7 +15,7 @@ use crate::discover::annotate::Annotator;
 use crate::discover::cache::NotFound;
 use crate::discover::{self, BadRequest, Discover};
 use crate::error::{AppError, AppResult};
-use crate::{db, AppState};
+use crate::{db, sizes, AppState};
 
 fn service(state: &AppState) -> AppResult<&Arc<Discover>> {
     state
@@ -35,7 +35,11 @@ fn map_err(e: anyhow::Error) -> AppError {
 
 pub async fn home(State(state): State<AppState>) -> AppResult<Json<DiscoverHome>> {
     let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
-    let home = service(&state)?.home(&ann).await.map_err(map_err)?;
+    let mut home = service(&state)?.home(&ann).await.map_err(map_err)?;
+    let sizes = sizes::all(state.db()).await?;
+    for s in &mut home.sections {
+        sizes.apply(&mut s.items);
+    }
     Ok(Json(home))
 }
 
@@ -47,6 +51,7 @@ pub async fn browse(
     let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
     let searching = q.q.as_deref().is_some_and(|s| !s.trim().is_empty());
     discover::annotate_page(&ann, &mut page, searching);
+    sizes::all(state.db()).await?.apply(&mut page.items);
     Ok(Json(page))
 }
 
@@ -61,9 +66,16 @@ pub async fn item(
     let mut d = service(&state)?.detail(&key).await.map_err(map_err)?;
     let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
     discover::annotate_detail(&ann, &mut d);
-    if let Some(appid) = d.item.steam_appid {
-        d.linux_compat = state.compat_for(appid).await;
-    }
+    let compat = async {
+        match d.item.steam_appid {
+            Some(appid) => state.compat_for(appid).await,
+            None => None,
+        }
+    };
+    let (compat, size) = tokio::join!(compat, state.size_for(d.item.steam_appid, d.item.gog_id));
+    d.linux_compat = compat;
+    d.item.size = size;
+    sizes::all(state.db()).await?.apply(&mut d.similar);
     Ok(Json(d))
 }
 
@@ -114,7 +126,10 @@ pub async fn wishlist(
     let row = db::get_wishlist(state.db(), id)
         .await?
         .ok_or_else(|| AppError::Internal(anyhow::anyhow!("inserted wishlist row vanished")))?;
-    let out: WishlistItem = row.into();
+    let mut out: WishlistItem = row.into();
+    out.size = sizes::all(state.db())
+        .await?
+        .get(out.steam_appid, out.gog_id);
     state.webhooks().fire(events::WISHLIST_ADDED, json!(out));
     Ok((StatusCode::CREATED, Json(out)))
 }

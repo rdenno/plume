@@ -4,6 +4,7 @@
   import { trapScope } from "./nav";
   import { openExternal } from "./api";
   import type { DiscoverItem } from "./types";
+  import { sizeLabel } from "./format";
   import RImg from "./RImg.svelte";
   import Poster from "./Poster.svelte";
   import BPStoreTile from "./BPStoreTile.svelte";
@@ -55,6 +56,7 @@
           {#if releaseLabel(item)}<span>{releaseLabel(item)}</span>{/if}
           {#if d?.developers?.length}<span>{d.developers.join(", ")}</span>{/if}
           {#if item.genres?.length}<span>{item.genres.slice(0, 3).join(" · ")}</span>{/if}
+          {#if item.size}<span>{sizeLabel(item.size)}</span>{/if}
           {#if item.platforms?.length}<span>{item.platforms.join(" · ")}</span>{/if}
         </p>
         {#if item.stores?.length}

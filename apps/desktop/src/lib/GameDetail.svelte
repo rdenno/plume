@@ -2,7 +2,7 @@
   import { api } from "./api";
   import { store } from "./store.svelte";
   import type { GameView, SaveReach, SaveRevision, SavePathReport } from "./types";
-  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, short, statusLabel, statusMessage, when } from "./format";
+  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, short, statusLabel, statusMessage, unpackLabel, unpackProgress, when } from "./format";
   import { platformLabel } from "./icons";
   import Art from "./Art.svelte";
   import { theme } from "./theme.svelte";
@@ -10,6 +10,7 @@
   import { prefs } from "./prefs.svelte";
   import { backLayer } from "./back";
   import RemoteInstall from "./RemoteInstall.svelte";
+  import UnpackBar from "./UnpackBar.svelte";
   import Progress from "./Progress.svelte";
   import CompatChips from "./CompatChips.svelte";
 
@@ -20,6 +21,7 @@
   /** Deleted from the server but still installed here: only Uninstall works. */
   const gone = $derived(!!game.removed_from_server);
   const st = $derived(info.source?.status ?? "ready");
+  const unpacking = $derived(unpackProgress(info));
   const target = $derived(launchTargetFor(info));
   const busy = $derived(!!act || (!game.install && !ready));
   const md = $derived(info.metadata ?? null);
@@ -192,8 +194,9 @@
       <div class="notice {st}" role="status">
         {#if st === "unpacking" || st === "pending"}<span class="spin" aria-hidden="true"></span>{:else}<span class="ico" aria-hidden="true">{st === "failed" ? "✕" : "!"}</span>{/if}
         <div>
-          <strong>{statusLabel(st)}</strong>
+          <strong>{unpackLabel(info)}</strong>
           <p>{statusMessage(game)}</p>
+          {#if unpacking}<UnpackBar p={unpacking} />{/if}
           {#if info.source?.files?.length}<p class="muted files">{info.source.kind === "installer" ? "Installer" : "Archive"}: {info.source.files.join(", ")}</p>{/if}
         </div>
       </div>

@@ -216,7 +216,7 @@ Status (`GameInfo.source.status`, shown by `plume games` and the apps):
 | Status | Meaning |
 | --- | --- |
 | `pending` | queued |
-| `unpacking` | being extracted |
+| `unpacking` | being extracted or installed; `source.progress` says how far it is |
 | `failed` | extraction error (`source.message`); retried after a server restart or when the files change |
 | `unsupported` | format recognised but the tool is missing (message says which) |
 | `ready` | installable |
@@ -396,6 +396,33 @@ refresh_days = 14
 
 Neither ProtonDB nor the Deck report has a documented API (they are what those sites' own pages
 use), so a change on their side can stop the lookups; a source that fails keeps its last answer.
+
+## Expected game sizes
+
+Discover pages and the wishlist show how big a game is before you add or download it. The server
+looks it up by store id, with no key, and says where the number comes from:
+
+| Shown as | Source |
+| --- | --- |
+| `52.3 GB installed` | Steam's own file lists, through [steamcmd.net](https://www.steamcmd.net) (a community service) |
+| `about 60 GB` | the "Storage" line of the Steam page's system requirements, when the first has no answer |
+| `107 GB download` | GOG's Windows installer, for games not on Steam |
+
+Sizes are for the Windows build in English; DLC is listed apart. A size is looked up when a store
+page is opened, and for wishlist items in the background; it is kept and looked up again after
+`refresh_days`. Browsing sends no size requests: lists show only sizes already known.
+
+The same number drives the progress bar of a game being installed from a repack or a GOG installer,
+which do not say how much they will write. It is an estimate (a repack may hold DLC or leave
+languages out), so it stops at 99 % until the installer is done. Zip and 7z archives list their
+contents, so their progress is exact; for `.rar` and compressed `.tar` files only the amount written
+so far is shown.
+
+```toml
+[sizes]
+enabled = true      # look up expected sizes
+refresh_days = 30
+```
 
 ## Library layout
 

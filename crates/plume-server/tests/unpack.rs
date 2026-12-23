@@ -1579,3 +1579,85 @@ async fn a_failing_repack_installer_marks_the_game_failed() {
     assert_eq!(g.source.status, UnpackStatus::Failed);
     assert!(g.source.message.as_deref().unwrap().contains("exit code 2"));
 }
+
+/// While a repack's installer runs, the game shows how much of its expected size is there. The
+/// size comes from its store ids, here those of the wish with its title.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_running_installer_reports_its_progress() {
+    use axum::{routing::get, Json, Router};
+    let store = common::spawn_router(Router::new().route(
+        "/v1/info/77",
+        get(|| async {
+            Json(
+                serde_json::json!({"data": {"77": {"depots": {"78": {"manifests":
+                {"public": {"size": "4000"}}}}}}}),
+            )
+        }),
+    ))
+    .await;
+    let tools = tempfile::tempdir().unwrap();
+    let go = tools.path().join("go");
+    let wine = tools.path().join("wine");
+    script(
+        &wine,
+        &format!(
+            r#"d="$WINEPREFIX/dosdevices"
+if [ "$1" = wineboot ]; then mkdir -p "$d"; exit 0; fi
+mkdir -p "$d/e:/game" && head -c 1000 /dev/zero > "$d/e:/game/a.pak"
+n=0; while [ ! -e '{go}' ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done
+echo game > "$d/e:/game/Game.exe""#,
+            go = go.display()
+        ),
+    );
+    let xvfb = tools.path().join("xvfb-run");
+    script(&xvfb, "[ \"$1\" = -a ] && shift\nexec \"$@\"");
+    let (wine, xvfb) = (wine.display().to_string(), xvfb.display().to_string());
+    let s = TestServer::start_full(
+        |_| {},
+        |_| {},
+        |c| {
+            c.unpack.run_installers = true;
+            c.unpack.wine = wine.clone();
+            c.unpack.xvfb_run = xvfb.clone();
+            c.sizes.enabled = true;
+            c.sizes.steamcmd_base_url = Some(store.clone());
+        },
+    )
+    .await;
+    s.client
+        .post(s.url("/wishlist"))
+        .json(&serde_json::json!({"title": "Snufkin", "steam_appid": 77}))
+        .send()
+        .await
+        .unwrap();
+    write_repack(&s.library, "Snufkin [FitGirl Repack]");
+    s.state.scan().await.unwrap();
+
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    let id = games[0].id.clone();
+    let mut seen = None;
+    for _ in 0..100 {
+        let p = info(&s, &id).await.source.progress;
+        if p.as_ref().is_some_and(|p| p.percent.is_some()) {
+            seen = p;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    std::fs::write(&go, b"").unwrap();
+    assert_eq!(
+        seen,
+        Some(UnpackProgress {
+            phase: UnpackPhase::Installing,
+            percent: Some(25),
+            estimated: true,
+            bytes_done: 1000,
+            bytes_total: Some(4000),
+        })
+    );
+    idle(&s).await;
+    let g = info(&s, &id).await;
+    assert_eq!(g.source.status, UnpackStatus::Ready);
+    assert_eq!(g.source.progress, None);
+}

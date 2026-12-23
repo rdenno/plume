@@ -173,6 +173,32 @@ pub enum UnpackStatus {
     Unsupported,
 }
 
+/// What the server is doing with a game's source right now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UnpackPhase {
+    /// Extracting an archive or installer.
+    #[default]
+    Unpacking,
+    /// Running a repack's installer.
+    Installing,
+}
+
+/// How far the unpacking of a game is. A source can take several steps (an archive that holds
+/// an installer): the numbers are those of the current step.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UnpackProgress {
+    pub phase: UnpackPhase,
+    /// 0-99; `None` when the final size is not known.
+    pub percent: Option<u8>,
+    /// `bytes_total` is a guess (the store's size of the game), not read from the source.
+    pub estimated: bool,
+    /// Bytes on disk so far.
+    pub bytes_done: u64,
+    pub bytes_total: Option<u64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GameSource {
@@ -182,6 +208,9 @@ pub struct GameSource {
     pub status: UnpackStatus,
     /// Error or progress message.
     pub message: Option<String>,
+    /// Only while `unpacking`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<UnpackProgress>,
 }
 
 /// Which artwork exists for a game. Served at `GET /api/v1/games/{id}/art/{kind}` where
@@ -384,6 +413,9 @@ pub struct WishlistItem {
     /// What the acquisition tool is doing for this item right now (searching, 43 %...).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<AcquisitionProgress>,
+    /// Expected size of the game, once looked up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<GameSize>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -848,6 +880,9 @@ pub struct DiscoverItem {
     /// Your feedback on it, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feedback: Option<DiscoverFeedbackKind>,
+    /// Expected size. A store page looks it up; lists only carry sizes already known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<GameSize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -992,6 +1027,52 @@ pub struct DiscoverDetail {
     /// ProtonDB and Steam Deck ratings, for Steam items.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linux_compat: Option<LinuxCompat>,
+}
+
+/// What [`GameSize::bytes`] measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SizeKind {
+    /// Files on disk, from Steam's depots.
+    Installed,
+    /// The installer's size on GOG; the installed game is usually larger.
+    Download,
+    /// The disk space the store page asks for: rounded, often generous.
+    Stated,
+}
+
+impl SizeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Installed => "installed",
+            Self::Download => "download",
+            Self::Stated => "stated",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "installed" => Some(Self::Installed),
+            "download" => Some(Self::Download),
+            "stated" => Some(Self::Stated),
+            _ => None,
+        }
+    }
+}
+
+/// How big a game is, looked up by its Steam or GOG id before anything is downloaded. Counts
+/// the Windows build in English, without DLC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameSize {
+    pub kind: SizeKind,
+    pub bytes: u64,
+    /// Compressed download from Steam, with `installed` sizes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_bytes: Option<u64>,
+    /// Installed size of all DLC together, not part of `bytes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dlc_bytes: Option<u64>,
+    /// Unix seconds of the lookup.
+    pub checked_at: i64,
 }
 
 /// How well a game runs on Linux / Steam Deck: ProtonDB's community tier and Valve's Deck

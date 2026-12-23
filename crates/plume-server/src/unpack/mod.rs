@@ -10,13 +10,14 @@
 //! The scanner then treats the unpacked directory as the game's root.
 
 pub mod extract;
+pub mod progress;
 pub mod slug;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use plume_core::api::{GameSource, SourceKind, UnpackStatus};
+use plume_core::api::{GameSource, SourceKind, UnpackProgress, UnpackStatus};
 use plume_core::meta::{META_DIR, META_FILE};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, SqlitePool};
@@ -611,6 +612,7 @@ impl JobRow {
             files: serde_json::from_str(&self.files_json).unwrap_or_default(),
             status: self.status(),
             message: self.message.clone(),
+            progress: None,
         }
     }
 }
@@ -635,11 +637,29 @@ pub async fn get_job(pool: &SqlitePool, slug: &str) -> sqlx::Result<Option<JobRo
 pub struct Shared {
     notify: Notify,
     busy: std::sync::atomic::AtomicBool,
+    /// The game being unpacked and how far it is.
+    progress: std::sync::Mutex<Option<(String, UnpackProgress)>>,
 }
 
 impl Shared {
     pub fn wake(&self) {
         self.notify.notify_one();
+    }
+
+    fn progress_slot(&self) -> std::sync::MutexGuard<'_, Option<(String, UnpackProgress)>> {
+        self.progress.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set_progress(&self, slug: &str, p: UnpackProgress) {
+        *self.progress_slot() = Some((slug.to_string(), p));
+    }
+
+    /// How far the unpacking of `slug` is, while it runs.
+    pub fn progress(&self, slug: &str) -> Option<UnpackProgress> {
+        self.progress_slot()
+            .as_ref()
+            .filter(|(s, _)| s == slug)
+            .map(|(_, p)| p.clone())
     }
 }
 
@@ -896,6 +916,8 @@ impl AppState {
         let cfg = Arc::new(self.config().unpack.clone());
         let unpack_dir = self.config().unpack_dir();
         let slug2 = slug.clone();
+        let watch = Arc::new(progress::Watch::default());
+        let measuring = tokio::spawn(self.clone().watch_unpack(slug.clone(), watch.clone()));
         let result = tokio::task::spawn_blocking(move || {
             // A layer is a file, or a folder for files that came unpacked.
             if let Some(missing) = sources.iter().find(|s| !s.exists()) {
@@ -904,10 +926,13 @@ impl AppState {
                     missing.display()
                 )));
             }
-            extract::unpack_game(&cfg, &slug2, &sources, &unpack_dir)
+            extract::unpack_game(&cfg, &slug2, &sources, &unpack_dir, &watch)
         })
         .await
         .unwrap_or_else(|e| Err(UnpackError::failed(format!("unpack task crashed: {e}"))));
+        measuring.abort();
+        let _ = measuring.await;
+        *self.unpack().progress_slot() = None;
         let (status, message) = match &result {
             Ok(u) => {
                 tracing::info!(game = %slug, files = u.files, ms = started.elapsed().as_millis() as u64, "unpacked");

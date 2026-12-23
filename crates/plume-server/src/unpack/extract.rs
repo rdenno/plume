@@ -11,6 +11,9 @@ use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+use plume_core::api::UnpackPhase;
+
+use super::progress::{Total, Watch};
 use crate::config::UnpackConfig;
 
 #[derive(Debug)]
@@ -1101,6 +1104,7 @@ pub fn unpack_game(
     slug: &str,
     sources: &[PathBuf],
     unpack_dir: &Path,
+    watch: &Watch,
 ) -> Res<Unpacked> {
     let staging_root = unpack_dir.join(".staging");
     fs::create_dir_all(&staging_root)?;
@@ -1110,7 +1114,7 @@ pub fn unpack_game(
         .unwrap_or(0);
     let staging = staging_root.join(format!("{slug}-{nanos}"));
     fs::create_dir_all(&staging)?;
-    let result = unpack_into(cfg, sources, &staging).and_then(|merged| {
+    let result = unpack_into(cfg, sources, &staging, watch).and_then(|merged| {
         let stats = count_files(&merged.0);
         let final_dir = unpack_dir.join(slug);
         let old = staging.join("old");
@@ -1172,12 +1176,19 @@ fn copy_tree(src: &Path, out: &Path, skip_addons: bool, budget: &mut Budget) -> 
     Ok(())
 }
 
-fn unpack_into(cfg: &UnpackConfig, sources: &[PathBuf], staging: &Path) -> Res<(PathBuf, usize)> {
+fn unpack_into(
+    cfg: &UnpackConfig,
+    sources: &[PathBuf],
+    staging: &Path,
+    watch: &Watch,
+) -> Res<(PathBuf, usize)> {
     let mut budget = Budget::new(cfg.max_unpack_bytes);
     let merged = staging.join("out");
     for (i, src) in sources.iter().enumerate() {
         if src.is_dir() {
             let part = staging.join(format!("part{i}"));
+            let total = Total::About(tree_size(src));
+            watch.begin(&part, UnpackPhase::Unpacking, total);
             copy_tree(src, &part, i == 0, &mut budget)?;
             if i == 0 && !merged.exists() {
                 fs::rename(&part, &merged)?;
@@ -1194,13 +1205,19 @@ fn unpack_into(cfg: &UnpackConfig, sources: &[PathBuf], staging: &Path) -> Res<(
             .ok_or_else(|| UnpackError::failed(format!("unrecognised file type: {name}")))?;
         let part = staging.join(format!("part{i}"));
         fs::create_dir_all(&part)?;
+        announce(watch, format, src, &part, i == 0);
         extract_one(cfg, format, src, &part, &mut budget)?;
         // Native extractors already counted bytes; external tools are measured afterwards.
         sanitize_tree(&part, &mut budget, format.external())?;
         let mut root = finalize_root(format, &part);
         if format.is_archive() {
             let work = staging.join(format!("part{i}-nested"));
-            root = unpack_nested(cfg, root, &work, &mut budget, 1, format == Format::Iso)?;
+            let nest = Nest {
+                depth: 1,
+                disc: format == Format::Iso,
+                base: i == 0,
+            };
+            root = unpack_nested(cfg, root, &work, &mut budget, nest, watch)?;
         }
         if is_empty_dir(&root) {
             return Err(UnpackError::failed(format!(
@@ -1261,7 +1278,7 @@ fn nested_sources(dir: &Path, disc: bool) -> Option<Vec<PathBuf>> {
     Some(primaries.into_iter().map(|p| dir.join(p)).collect())
 }
 
-fn tree_size(dir: &Path) -> u64 {
+pub(super) fn tree_size(dir: &Path) -> u64 {
     let mut n = 0;
     if let Ok(rd) = fs::read_dir(dir) {
         for e in rd.flatten() {
@@ -1275,6 +1292,73 @@ fn tree_size(dir: &Path) -> u64 {
     n
 }
 
+/// Tell `watch` what extracting `file` into `out` will take. `base`: this is the game itself,
+/// not an update or add-on laid over it, so an installer ends up with the size its store gives.
+fn announce(watch: &Watch, format: Format, file: &Path, out: &Path, base: bool) {
+    let len = |p: &Path| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let repack = format == Format::Exe && is_repack_installer(file);
+    let phase = if repack {
+        UnpackPhase::Installing
+    } else {
+        UnpackPhase::Unpacking
+    };
+    let listed = |n: Option<u64>| n.map_or(Total::Unknown, Total::Exact);
+    let total = match format {
+        Format::Zip => listed(zip_total(file)),
+        Format::SevenZ => listed(sevenz_total(file)),
+        // Neither is compressed.
+        Format::Iso | Format::Tar(TarComp::None) => Total::About(len(file)),
+        Format::Exe | Format::MojoSh if base => Total::Game {
+            packed: if repack { repack_len(file) } else { len(file) },
+        },
+        _ => Total::Unknown,
+    };
+    watch.begin(out, phase, total);
+}
+
+/// Extracted size of a zip, from its directory.
+fn zip_total(file: &Path) -> Option<u64> {
+    let mut zip = zip::ZipArchive::new(BufReader::new(File::open(file).ok()?)).ok()?;
+    let mut n = 0u64;
+    for i in 0..zip.len() {
+        n = n.saturating_add(zip.by_index_raw(i).ok()?.size());
+    }
+    Some(n)
+}
+
+/// Extracted size of a 7z archive, from its header.
+fn sevenz_total(file: &Path) -> Option<u64> {
+    let reader = sevenz_rust::SevenZReader::open(file, sevenz_rust::Password::empty()).ok()?;
+    let files = &reader.archive().files;
+    Some(files.iter().fold(0, |n, f| f.size().saturating_add(n)))
+}
+
+/// A repack's installer and the archives next to it.
+fn repack_len(setup: &Path) -> u64 {
+    let Some(rd) = setup.parent().and_then(|d| fs::read_dir(d).ok()) else {
+        return 0;
+    };
+    rd.flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+            n.ends_with(".bin") || n.ends_with(".exe")
+        })
+        .filter_map(|e| e.metadata().ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// Where an extracted archive stands, for [`unpack_nested`].
+#[derive(Clone, Copy)]
+struct Nest {
+    depth: usize,
+    /// It came out of a disc image.
+    disc: bool,
+    /// It is the game itself, not an update or add-on.
+    base: bool,
+}
+
 /// If the extracted archive at `root` holds only installers/archives ([`nested_sources`]),
 /// unpack those (in name order, later ones overlaying earlier ones) under `work` and return
 /// that tree instead. Otherwise `root` is the game and is returned unchanged.
@@ -1283,9 +1367,10 @@ fn unpack_nested(
     root: PathBuf,
     work: &Path,
     budget: &mut Budget,
-    depth: usize,
-    disc: bool,
+    nest: Nest,
+    watch: &Watch,
 ) -> Res<PathBuf> {
+    let Nest { depth, disc, base } = nest;
     if depth > MAX_NESTING {
         return Ok(root);
     }
@@ -1312,6 +1397,7 @@ fn unpack_nested(
         };
         let part = work.join(format!("p{j}"));
         fs::create_dir_all(&part)?;
+        announce(watch, format, src, &part, base && j == 0);
         extract_one(cfg, format, src, &part, budget)?;
         sanitize_tree(&part, budget, format.external())?;
         let mut r = finalize_root(format, &part);
@@ -1321,8 +1407,12 @@ fn unpack_nested(
                 r,
                 &work.join(format!("p{j}-nested")),
                 budget,
-                depth + 1,
-                format == Format::Iso,
+                Nest {
+                    depth: depth + 1,
+                    disc: format == Format::Iso,
+                    base: base && j == 0,
+                },
+                watch,
             )?;
         }
         if is_empty_dir(&r) {
@@ -1406,5 +1496,45 @@ mod repack_tests {
             repack_setup(&names(&["setup-helper.exe", "Setup.exe"])).map(String::as_str),
             Some("Setup.exe")
         );
+    }
+}
+
+#[cfg(test)]
+mod total_tests {
+    use super::*;
+
+    #[test]
+    fn archives_list_their_extracted_size() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        fs::create_dir_all(src.join("data")).unwrap();
+        fs::write(src.join("game.exe"), vec![0u8; 5000]).unwrap();
+        fs::write(src.join("data/a.pak"), vec![1u8; 300]).unwrap();
+        let sz = tmp.path().join("a.7z");
+        sevenz_rust::compress_to_path(&src, &sz).unwrap();
+        assert_eq!(sevenz_total(&sz), Some(5300));
+
+        let zp = tmp.path().join("a.zip");
+        let mut w = zip::ZipWriter::new(File::create(&zp).unwrap());
+        w.start_file("game.exe", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        w.write_all(&vec![0u8; 5000]).unwrap();
+        w.finish().unwrap();
+        assert_eq!(zip_total(&zp), Some(5000));
+        assert_eq!(zip_total(&sz), None);
+        assert_eq!(tree_size(&src), 5300);
+    }
+
+    #[test]
+    fn a_repack_is_as_big_as_its_archives() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (n, len) in [
+            ("setup.exe", 10),
+            ("fitgirl-01.bin", 200),
+            ("readme.txt", 9),
+        ] {
+            fs::write(tmp.path().join(n), vec![0u8; len]).unwrap();
+        }
+        assert_eq!(repack_len(&tmp.path().join("setup.exe")), 210);
     }
 }

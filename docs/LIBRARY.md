@@ -77,7 +77,9 @@ when the game folder also has a plain `dlc/` folder: the update is then served a
 the full installer of the new version.
 
 Unpacking happens once, in the background, on the server. The game shows up immediately with a
-status (`pending`, `unpacking`, ...) and becomes installable when it is `ready`.
+status (`pending`, `unpacking`, ...) and becomes installable when it is `ready`. While it unpacks,
+the apps show how far it is; for installers that is an estimate from the game's expected size
+([SELF_HOSTING.md](SELF_HOSTING.md#expected-game-sizes)).
 
 ## 2. The server learns about each game
 

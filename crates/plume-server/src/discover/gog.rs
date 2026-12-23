@@ -295,6 +295,7 @@ impl Gog {
             wishlist_id: None,
             reason: None,
             feedback: None,
+            size: None,
         })
     }
 

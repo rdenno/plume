@@ -305,6 +305,7 @@ impl From<WishlistRow> for WishlistItem {
             cover_url: r.cover_url,
             store_url: r.store_url,
             progress: None,
+            size: None,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
