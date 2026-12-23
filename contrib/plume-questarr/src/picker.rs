@@ -298,6 +298,17 @@ pub fn skip_titles(downloads: &[QGameDownload], blacklist: &[String]) -> HashSet
         .collect()
 }
 
+/// When Questarr added a download, in Unix seconds (it sends milliseconds or an ISO date).
+fn added_secs(v: &serde_json::Value) -> Option<i64> {
+    match v {
+        serde_json::Value::Number(n) => n.as_f64().map(|ms| (ms / 1000.0) as i64),
+        serde_json::Value::String(s) => chrono::DateTime::parse_from_rfc3339(s)
+            .ok()
+            .map(|t| t.timestamp()),
+        _ => None,
+    }
+}
+
 fn is_settled(d: &QGameDownload) -> bool {
     matches!(
         d.status.as_str(),
@@ -524,10 +535,16 @@ impl Picker {
         };
         let (stalled, check_swap) = {
             let mut i = self.inner.lock().await;
+            // Nothing fetched yet: it has been stuck since it was added, also across restarts.
+            let added = added_secs(&d.added_at).filter(|a| *a <= now);
+            let since = match added {
+                Some(a) if progress <= 0.0 => a,
+                _ => now,
+            };
             let w = i.watches.entry(d.id.clone()).or_insert(Watch {
-                first_seen: now,
+                first_seen: added.unwrap_or(now),
                 progress,
-                since: now,
+                since,
                 swap_checked: false,
             });
             if progress > w.progress + 0.5 {
@@ -887,6 +904,17 @@ mod tests {
         assert!(!skip.contains(&normalize_title(
             "Snufkin Melody of Moominvalley v20241218-TENOKE"
         )));
+    }
+
+    #[test]
+    fn added_times() {
+        use serde_json::json;
+        assert_eq!(
+            added_secs(&json!("2026-12-23T19:25:46.000Z")),
+            Some(1798053946)
+        );
+        assert_eq!(added_secs(&json!(1798053946000_i64)), Some(1798053946));
+        assert_eq!(added_secs(&json!(null)), None);
     }
 
     #[test]
