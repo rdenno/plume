@@ -4,6 +4,7 @@ import { api, errMsg } from "./api";
 import { configure, start as startNav } from "./nav";
 import { enableBack } from "./back";
 import { prefs } from "./prefs.svelte";
+import { hostPlatform } from "./format";
 import type {
   Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, LaunchArgs,
   LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem, AchievementNotice,
@@ -162,6 +163,8 @@ class Store {
       this.view = this.home;
       this.ready = true;
       await this.refresh();
+      this.startBackground();
+      void this.runAutoUpdates();
     }
     this.ready = true;
   }
@@ -185,6 +188,67 @@ class Store {
       this.fail(e);
     } finally {
       this.loading = false;
+    }
+  }
+
+  private background: ReturnType<typeof setInterval> | null = null;
+
+  /** Quiet library refresh every minute, then automatic updates. Started once. */
+  startBackground() {
+    if (this.background) return;
+    this.background = setInterval(() => {
+      if (document.visibilityState !== "visible" || this.setupPending || this.loading) return;
+      void this.quietRefresh();
+    }, 60_000);
+  }
+
+  /** Whether installed games update by themselves (default: yes, except on Android). */
+  get autoUpdate(): boolean {
+    return prefs.autoUpdate ?? !this.android;
+  }
+
+  /** Whether ProtonDB and Steam Deck ratings show (default: only on Linux, Steam Deck included). */
+  get showCompat(): boolean {
+    return prefs.showCompat ?? (!this.android && hostPlatform() === "linux");
+  }
+
+  private updating = false;
+
+  async quietRefresh() {
+    try {
+      this.games = await api.listGames();
+      this.online = true;
+    } catch {
+      return;
+    }
+    await this.runAutoUpdates();
+  }
+
+  /** Install new builds of installed games, one at a time, never while one is in use. */
+  async runAutoUpdates() {
+    if (!this.autoUpdate || this.updating) return;
+    this.updating = true;
+    try {
+      for (;;) {
+        const g = this.games.find(
+          (x) => x.install && x.update_available && !this.activity[x.info.id] && (x.info.source?.status ?? "ready") === "ready",
+        );
+        if (!g) break;
+        const id = g.info.id;
+        this.activity[id] = { kind: "installing", progress: null, verify: false };
+        try {
+          await api.install(id);
+          this.toast("success", `Updated ${g.info.title}`);
+        } catch (e) {
+          this.fail(e);
+          break;
+        } finally {
+          delete this.activity[id];
+          await this.reloadGame(id);
+        }
+      }
+    } finally {
+      this.updating = false;
     }
   }
 

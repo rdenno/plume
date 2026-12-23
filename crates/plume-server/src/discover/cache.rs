@@ -82,7 +82,8 @@ impl Cache {
         })
     }
 
-    /// Mark every entry as expired (it is then served stale and refreshed). For tests.
+    /// Mark every entry as expired (it is then served stale and refreshed): at startup, so a
+    /// new server version rebuilds pages cached by the old one, and in tests.
     pub async fn expire_all(&self) {
         let past = now() - 10;
         for e in self.mem.lock().unwrap().values_mut() {

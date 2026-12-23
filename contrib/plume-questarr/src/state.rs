@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 /// A not_found item is retried at most once per day.
 pub const NOT_FOUND_RETRY_SECS: i64 = 24 * 3600;
+/// A sent item that is gone from Questarr is sent again at most once per hour.
+pub const GONE_RETRY_SECS: i64 = 3600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,6 +26,9 @@ pub struct Entry {
     /// Unix seconds of the last attempt.
     pub last_attempt: i64,
     pub attempts: u32,
+    /// Questarr's id for the game, when its import returned one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub questarr_id: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -77,7 +82,9 @@ impl StateStore {
 
     pub fn record(&mut self, plume_id: i64, title: &str, outcome: Outcome, now: i64) {
         let key = plume_id.to_string();
-        let attempts = self.items.get(&key).map_or(0, |e| e.attempts) + 1;
+        let prev = self.items.get(&key);
+        let attempts = prev.map_or(0, |e| e.attempts) + 1;
+        let questarr_id = prev.and_then(|e| e.questarr_id.clone());
         self.items.insert(
             key,
             Entry {
@@ -85,8 +92,35 @@ impl StateStore {
                 outcome,
                 last_attempt: now,
                 attempts,
+                questarr_id,
             },
         );
+    }
+
+    pub fn set_questarr_id(&mut self, plume_id: i64, questarr_id: String) {
+        if let Some(e) = self.items.get_mut(&plume_id.to_string()) {
+            e.questarr_id = Some(questarr_id);
+        }
+    }
+
+    /// The item was sent but Questarr no longer has the game (removed there): send it again,
+    /// at most once per [`GONE_RETRY_SECS`]. Returns whether it will be re-sent.
+    pub fn resend_if_gone(&mut self, plume_id: i64, now: i64) -> bool {
+        match self.items.get(&plume_id.to_string()) {
+            Some(e)
+                if matches!(e.outcome, Outcome::Added | Outcome::Existing)
+                    && now - e.last_attempt >= GONE_RETRY_SECS =>
+            {
+                self.items.remove(&plume_id.to_string());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A copy of all entries, by Plume item id.
+    pub fn snapshot(&self) -> BTreeMap<String, Entry> {
+        self.items.clone()
     }
 
     pub fn counts(&self) -> Counts {
@@ -148,6 +182,17 @@ mod tests {
                 not_found: 1
             }
         );
+    }
+
+    #[test]
+    fn gone_items_are_resent_at_most_hourly() {
+        let mut s = StateStore::load(PathBuf::from("/nonexistent/x.json")).unwrap();
+        s.record(1, "A", Outcome::Added, 100);
+        assert!(!s.resend_if_gone(1, 100 + 60));
+        assert!(s.resend_if_gone(1, 100 + GONE_RETRY_SECS));
+        assert!(s.needs_send(1, 100 + GONE_RETRY_SECS));
+        s.record(2, "B", Outcome::NotFound, 100);
+        assert!(!s.resend_if_gone(2, 100 + GONE_RETRY_SECS));
     }
 
     #[test]

@@ -50,6 +50,42 @@ least one game, it:
   this. A failure is logged and Questarr's own schedule still applies.
 * The password is stored in the bridge's environment, so keep that file private.
 
+### Progress in Plume
+
+With the Questarr login the bridge also reports, every `PROGRESS_SECONDS` (default 20), what
+Questarr is doing, and Plume's wishlist and game pages show it:
+
+| Shown in Plume | When |
+| --- | --- |
+| Searching | the game is wanted and no release was taken yet |
+| Needs you | releases were found but none could be picked automatically (choose one in Questarr) |
+| Not found | Questarr could not match the title on IGDB |
+| Queued, Downloading 43 % · 2m left, Paused | the newest download of the game, with the download client's live progress |
+| Importing | the download finished; Questarr is moving it, or Plume has not scanned it yet |
+| Failed | the download or import failed (Questarr's message) |
+| Update available / Update: downloading | for games in your library: a newer version Questarr found, or one on its way |
+
+It reads `GET /api/games`, `/api/games/{id}/downloads`, `/api/downloads` and
+`/api/downloads/summary` with the session and sends `PUT /api/v1/wishlist/{id}/progress` and
+`PUT /api/v1/games/{id}/progress` to Plume. Plume drops a report that was not refreshed for 30
+minutes. A library game is matched to Questarr's by its folder (`libraryPath`), Steam app id or
+title.
+
+### Updates for games you have
+
+Questarr already searches games you own for newer releases (its **upgrade policy**, `notify` by
+default: it only tells you). With `UPDATES=auto` the bridge sets the policy to `auto`, so Questarr
+downloads updates by itself, and sets its import options so they reach Plume:
+
+* **Add-on subfolders** on: a patch or DLC for a game goes to `<game>/update/<release>` and
+  `<game>/dlc/<release>`, which Plume applies over the game ([LIBRARY.md](../../docs/LIBRARY.md#updates-and-dlc)).
+* **Replace mode** `archive` (when it was `off`): a newer full release replaces the old folder;
+  the old one is kept in `/games/.questarr-replaced`, which Plume ignores. Empty it now and then.
+
+Plume then serves the new build and clients that have the game update (the desktop app does so by
+itself unless **Update installed games automatically** is off). `UPDATES=notify` or `off` sets
+that policy instead; unset leaves Questarr's setting alone.
+
 ### How items are mapped
 
 Questarr's importer matches **by title only**, through IGDB. `externalId` is echoed back in the
@@ -73,7 +109,9 @@ Notes you wrote yourself are never overwritten; only empty notes or notes starti
   removing a wishlist item in Plume leaves it in Questarr.
 * Matching depends on the title: a title IGDB resolves to a different game is `not_found`.
 * Without `QUESTARR_USERNAME` / `QUESTARR_PASSWORD`, a newly sent game waits for Questarr's own
-  auto-search schedule.
+  auto-search schedule, and there is no automatic setup and no progress in Plume.
+* Automatic setup and progress use Questarr's session routes (what its web UI uses), which may
+  change between Questarr versions.
 * Questarr has no "imported" event; the bridge relies on delayed scans after `download.completed`.
   If an import takes longer than 10 minutes, the next periodic scan of Plume (or a manual one)
   picks it up.
@@ -81,30 +119,44 @@ Notes you wrote yourself are never overwritten; only empty notes or notes starti
 
 ## Setup
 
-1. **Questarr API key.** In Questarr create an API key with the `library:write` scope (`all`
-   also works; `admin` does not include the wishlist import). Put it in `QUESTARR_API_KEY`.
+**With a Questarr login (recommended).** Set `QUESTARR_USERNAME`, `QUESTARR_PASSWORD`,
+`PLUME_TOKEN` and `BRIDGE_PUBLIC_URL` (how Plume and Questarr reach the bridge). At every start
+the bridge then, without changing what is already right:
+
+1. creates that Questarr account if Questarr has none yet (a fresh install; with
+   `QUESTARR_IGDB_CLIENT_ID`/`_SECRET` it also saves IGDB credentials there),
+2. creates its own Questarr API key (`Plume bridge`, scope `library:write`) and keeps it next to
+   the state file, unless `QUESTARR_API_KEY` is set,
+3. registers its Questarr webhook (`download.completed`, `download.failed`, `import.failed`) and
+   its Plume webhook (`wishlist.added`, `PUT /api/v1/webhooks/plume-questarr`), signed with secrets
+   it generated and keeps in `plume-questarr-secrets.json`. A Questarr webhook named `plume` that
+   you made before is updated, not duplicated,
+4. turns on Questarr's post-processing and sets its library root to `QUESTARR_LIBRARY_ROOT`
+   (`QUESTARR_CONFIGURE=false` skips this), and applies `UPDATES`,
+5. with `PROWLARR_URL` and `PROWLARR_API_KEY`, imports Prowlarr's indexers into Questarr; with
+   `FLARESOLVERR_URL` too, adds FlareSolverr to Prowlarr as a proxy for indexers tagged
+   `flaresolverr`.
+
+`GET /healthz` lists each step under `setup` (`ok`, `changed`, `skipped`, `failed`). While
+Questarr is unreachable or refuses the login, setup is retried with backoff. The whole stack in one
+file is [`contrib/stack`](../stack/docker-compose.yml).
+
+**By hand (API key only).** Without the login:
+
+1. **Questarr API key.** Create one with the `library:write` scope (`all` also works; `admin` does
+   not include the wishlist import) and set `QUESTARR_API_KEY`.
 2. **Questarr webhook.** Add an outbound webhook for `download.completed`, `download.failed` and
-   `import.failed` (optionally `webhook.test` via *Send test*) pointing at
-   `http://bridge:7879/questarr`, with a secret of at least 16 characters. Use the same value as
-   `QUESTARR_WEBHOOK_SECRET`.
-3. **Plume webhook.** In Plume's config file add:
+   `import.failed` pointing at `http://bridge:7879/questarr`. Questarr shows its secret once: set it
+   as `QUESTARR_WEBHOOK_SECRET`.
+3. **Plume webhook.** Add `[[webhooks]]` with `url = "http://bridge:7879/plume"`,
+   `events = ["wishlist.added"]` and `secret = "<PLUME_WEBHOOK_SECRET>"` to Plume's config file,
+   or set `BRIDGE_PUBLIC_URL` and the bridge registers it.
 
-   ```toml
-   [[webhooks]]
-   url = "http://bridge:7879/plume"
-   events = ["wishlist.added"]
-   secret = "<same as PLUME_WEBHOOK_SECRET>"
-   ```
+Either way, Questarr must import finished games into Plume's library folder (both containers
+mount the same `/games`), and the bridge needs one of Plume's tokens as `PLUME_TOKEN`.
 
-   and give the bridge one of Plume's bearer tokens as `PLUME_TOKEN`.
-4. **Shared library folder.** Questarr must import finished games into a folder that is (or is
-   inside) Plume's library directory, e.g. both containers mount the same `/games` volume and
-   Questarr's library root is `/games`. Otherwise Plume's scan never sees the result.
-5. Start the bridge (see [`docker-compose.example.yml`](docker-compose.example.yml)) and check
-   `GET /healthz`.
-
-Without a webhook secret the matching route accepts unsigned requests (a warning is logged), so
-set both secrets unless the bridge is only reachable on a trusted network.
+Webhooks are always verified: a secret not given in the environment is generated and kept, so an
+unsigned request is refused.
 
 ## Configuration
 
@@ -115,10 +167,10 @@ names below). Precedence: flag, environment, file, default.
 | --- | --- | --- |
 | `PLUME_URL` | required | Plume base URL |
 | `PLUME_TOKEN` | none | Bearer token for Plume |
-| `PLUME_WEBHOOK_SECRET` | none | Verifies `x-plume-signature` (HMAC-SHA256 of the body) |
+| `PLUME_WEBHOOK_SECRET` | generated | Verifies `x-plume-signature` (HMAC-SHA256 of the body) |
 | `QUESTARR_URL` | required | Questarr base URL |
-| `QUESTARR_API_KEY` | required | Sent as `X-Api-Key` |
-| `QUESTARR_WEBHOOK_SECRET` | none | Verifies `X-Questarr-Signature` (HMAC-SHA256 of `<ts>.<body>`, 5 minute window) |
+| `QUESTARR_API_KEY` | made by the bridge | Sent as `X-Api-Key`; required without the Questarr login |
+| `QUESTARR_WEBHOOK_SECRET` | generated | Verifies `X-Questarr-Signature` (HMAC-SHA256 of `<ts>.<body>`, 5 minute window) |
 | `BRIDGE_BIND` | `0.0.0.0:7879` | Listen address |
 | `BRIDGE_STATE` | `./plume-questarr-state.json` | State file |
 | `RECONCILE_MINUTES` | `10` | `0` disables the periodic reconcile (startup run still happens) |
@@ -127,9 +179,18 @@ names below). Precedence: flag, environment, file, default.
 | `QUESTARR_USERNAME` | none | Questarr login; with the password, enables [search after import](#search-right-after-an-import-optional) |
 | `QUESTARR_PASSWORD` | none | Password for `QUESTARR_USERNAME` (set both or neither) |
 | `SEARCH_AFTER_IMPORT_DELAY` | `60s` | Wait after an import before starting the search (units as in `SCAN_DELAYS`) |
+| `BRIDGE_PUBLIC_URL` | none | URL at which Plume and Questarr reach the bridge; needed to register the webhooks |
+| `QUESTARR_BOOTSTRAP` | `true` | Create the Questarr account on a Questarr that has none |
+| `QUESTARR_IGDB_CLIENT_ID`, `QUESTARR_IGDB_CLIENT_SECRET` | none | IGDB credentials given to a fresh Questarr |
+| `QUESTARR_CONFIGURE` | `true` | Turn on post-processing, set the library root and `UPDATES` |
+| `QUESTARR_LIBRARY_ROOT` | none | Questarr's library root (Plume's library as Questarr mounts it, e.g. `/games`) |
+| `UPDATES` | none | `off`, `notify` or `auto`: Questarr's policy for newer versions of games you have |
+| `PROGRESS_SECONDS` | `20` | Progress reports to Plume; `0` disables them |
+| `PROWLARR_URL`, `PROWLARR_API_KEY` | none | Import Prowlarr's indexers into Questarr |
+| `FLARESOLVERR_URL` | none | FlareSolverr as Prowlarr reaches it; added to Prowlarr as a proxy |
 
 Routes: `POST /plume`, `POST /questarr`, `GET /healthz` (last reconcile result, synced counts,
-reachability, pending scan schedules). Webhook handlers answer `202` immediately and work in the
+reachability, pending scan schedules, setup steps, last progress pass). Webhook handlers answer `202` immediately and work in the
 background. On startup the bridge pings Questarr and Plume, logs clearly if either is
 misconfigured, and keeps retrying while it keeps serving. Secrets are never logged.
 

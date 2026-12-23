@@ -422,6 +422,25 @@ impl ApiClient {
         json_body(resp).await
     }
 
+    pub async fn discover_feedback_set(
+        &self,
+        key: &str,
+        req: &DiscoverFeedbackRequest,
+    ) -> Result<DiscoverFeedback> {
+        let url = self.url(&["api", "v1", "discover", "items", key, "feedback"])?;
+        let resp = self
+            .send(self.req(Method::PUT, url).timeout(JSON_TIMEOUT).json(req))
+            .await?;
+        json_body(resp).await
+    }
+
+    pub async fn discover_feedback_clear(&self, key: &str) -> Result<()> {
+        let url = self.url(&["api", "v1", "discover", "items", key, "feedback"])?;
+        self.send(self.req(Method::DELETE, url).timeout(JSON_TIMEOUT))
+            .await?;
+        Ok(())
+    }
+
     pub async fn launch_candidates(&self, id: &str) -> Result<Vec<LaunchCandidate>> {
         self.get_json(&["api", "v1", "games", id, "launch", "candidates"])
             .await

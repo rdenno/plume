@@ -43,12 +43,13 @@ use std::sync::{Arc, Mutex, RwLock};
 pub use plume_core;
 pub use plume_core::api::{
     BrowsePage, BrowseQuery, CommandAction, CommandStatus, DetectedSavePaths, Device,
-    DeviceCommand, DevicePlatform, DeviceReport, DiscoverCategory, DiscoverDetail, DiscoverHome,
-    DiscoverItem, DiscoverSection, GameArt, GameInfo, GameMetadata, GameSource, InstalledGame,
-    LaunchCandidate, LaunchPin, LaunchSource, LaunchSources, MetadataCandidate,
-    MetadataMatchRequest, MetadataSource, NewWishlistItem, SavePathSet, SavePathSource,
-    SaveRevision, ScanReport, SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus,
-    VideoLink, WishlistItem, ART_KINDS,
+    DeviceCommand, DevicePlatform, DeviceReport, DiscoverCategory, DiscoverDetail,
+    DiscoverFeedback, DiscoverFeedbackKind, DiscoverFeedbackRequest, DiscoverHome, DiscoverItem,
+    DiscoverSection, GameArt, GameInfo, GameMetadata, GameSource, InstalledGame, LaunchCandidate,
+    LaunchPin, LaunchSource, LaunchSources, MetadataCandidate, MetadataMatchRequest,
+    MetadataSource, NewWishlistItem, SavePathSet, SavePathSource, SaveRevision, ScanReport,
+    SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus, VideoLink, WishlistItem,
+    ART_KINDS,
 };
 pub use plume_core::meta::Platform;
 pub use plume_core::sync::ConflictChoice;
@@ -1022,6 +1023,20 @@ impl Plume {
     /// Add a Discover item to the wishlist (idempotent).
     pub async fn discover_wishlist(&self, key: &str) -> Result<WishlistItem> {
         self.inner.api().discover_wishlist(key).await
+    }
+
+    /// "Not interested" / "More like this" on a Discover item (replaces earlier feedback).
+    pub async fn discover_feedback_set(
+        &self,
+        key: &str,
+        req: &DiscoverFeedbackRequest,
+    ) -> Result<DiscoverFeedback> {
+        self.inner.api().discover_feedback_set(key, req).await
+    }
+
+    /// Undo feedback on a Discover item.
+    pub async fn discover_feedback_clear(&self, key: &str) -> Result<()> {
+        self.inner.api().discover_feedback_clear(key).await
     }
 
     /// All launch candidates the server found for a game.

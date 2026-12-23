@@ -1,4 +1,6 @@
 <script lang="ts">
+  import CompatChips from "./CompatChips.svelte";
+  import { store } from "./store.svelte";
   import { discover, releaseLabel, storeName } from "./discover-state.svelte";
   import { openExternal } from "./api";
   import { platformLabel } from "./icons";
@@ -6,6 +8,7 @@
   import RImg from "./RImg.svelte";
   import Poster from "./Poster.svelte";
   import Shelf from "./Shelf.svelte";
+  import FeedbackMenu from "./FeedbackMenu.svelte";
   import StoreCard from "./StoreCard.svelte";
   import Lightbox from "./Lightbox.svelte";
   import { theme } from "./theme.svelte";
@@ -61,6 +64,7 @@
             {#if item.owned_game_id}<span class="chip info">✓ In your library</span>{/if}
             {#if wid != null}<span class="chip warn">♥ On wishlist</span>{/if}
             {#if item.coming_soon}<span class="chip info">Coming soon</span>{/if}
+            {#if d?.linux_compat && store.showCompat}<CompatChips c={d.linux_compat} />{/if}
           </div>
           <h1>{item.title}</h1>
           <p class="meta">
@@ -76,6 +80,7 @@
             <button class="btn" class:primary={!item.owned_game_id} onclick={() => discover.toggleWishlist(item)} aria-pressed={wid != null}>
               {wid != null ? "✓ On wishlist" : "♥ Add to wishlist"}
             </button>
+            {#if !item.owned_game_id}<FeedbackMenu {item} variant="button" />{/if}
           </div>
         </div>
       </div>

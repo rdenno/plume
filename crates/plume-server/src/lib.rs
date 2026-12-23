@@ -5,6 +5,7 @@
 
 pub mod achievements;
 pub mod auth;
+pub mod compat;
 pub mod config;
 pub mod db;
 pub mod discover;
@@ -200,10 +201,14 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
             device_lock: Mutex::new(()),
         }),
     };
+    routes::reload_webhooks(&state)
+        .await
+        .context("loading registered webhooks")?;
     // Background work: never delays startup or scans.
     state.spawn_enrichment();
     state.spawn_unpack_worker();
     state.spawn_rarity_worker();
+    state.spawn_compat_worker();
     tokio::spawn(state.clone().ludusavi_task());
     state.scan().await.context("initial library scan")?;
     let router = routes::router(state.clone());

@@ -235,6 +235,7 @@ let wishlistItems: WishlistItem[] = [
   { id: 2, title: "Lantern Deep", igdb_id: null, steam_appid: null, platform: null, status: "downloading", game_id: null, notes: null, created_at: now, updated_at: now },
 ];
 let wishSeq = 100;
+let feedback: Record<string, string> = {};
 
 const candidatesFor = (g: GameView): LaunchCandidate[] => {
   const t = g.info.title.replace(/ /g, "");
@@ -329,7 +330,15 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
       if (q.has("discoverfail")) throw "error sending request for url (https://catalog.gog.com/v1/catalog): connection timed out";
       // Steam screenshots are unreachable from the sandbox that renders the docs, so lead the hero with a GOG item.
       const lead = (sec: { id: string; items: DiscoverItem[] }) => { const n = sec.id === "spotlight" ? sec.items.findIndex((i) => i.gog_id != null) : 0; return n > 0 ? [...sec.items.slice(n), ...sec.items.slice(0, n)] : sec.items; };
-      return { ...fx.home, sections: fx.home.sections.map((sec) => ({ ...sec, items: lead(sec).map(annotate) })), generated_at: Math.floor(Date.now() / 1000) - 240 };
+      const sections = fx.home.sections.map((sec) => ({ ...sec, items: lead(sec).map(annotate) }));
+      // "Recommended for you" from the server's taste profile: the mock reuses a shelf with reasons.
+      const base = sections.find((s) => s.id !== "spotlight" && s.items.length >= 6);
+      if (base && !q.has("norecs")) {
+        const because = ["Because you play Nebula Drifter", "Because you play Ember Keep", "More Role-playing games"];
+        sections.splice(1, 0, { id: "recommended", title: "Recommended for you", layout: "shelf", browse: null,
+          items: [...base.items].reverse().map((i, n) => ({ ...i, feedback: (feedback[i.key] ?? null) as DiscoverItem["feedback"], reason: because[n % because.length] })) });
+      }
+      return { ...fx.home, sections, generated_at: Math.floor(Date.now() / 1000) - 240 };
     }
     case "discover_categories": return fx.home.categories;
     case "discover_browse": {
@@ -342,6 +351,8 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
       if (q.has("discoverfail")) throw "discover item lookup failed (HTTP 502)";
       return detailFor(a.key as string);
     }
+    case "discover_feedback_set": feedback[a.key as string] = (a.request as { kind: string }).kind; return { key: a.key, ...(a.request as object), created_at: now };
+    case "discover_feedback_clear": delete feedback[a.key as string]; return null;
     case "discover_wishlist": {
       const it = allItems.find((i) => i.key === a.key);
       if (!it) throw "unknown item";

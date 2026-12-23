@@ -5,6 +5,7 @@ mod dashboard;
 mod devices;
 mod discover;
 mod games;
+mod integrations;
 mod launch;
 mod metadata;
 mod playtime;
@@ -31,6 +32,8 @@ async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
     })
 }
 
+pub(crate) use integrations::reload_webhooks;
+
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/games", get(games::list))
@@ -48,6 +51,7 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/launch/{platform}", delete(launch::unpin))
         .route("/games/{id}/metadata/match", post(metadata::match_game))
         .route("/games/{id}/metadata/refresh", post(metadata::refresh))
+        .route("/games/{id}/compat/refresh", post(games::compat_refresh))
         .route("/metadata/search", get(metadata::search))
         .route("/games/{id}/saves", get(saves::history).put(saves::upload))
         .route("/games/{id}/saves/latest", get(saves::latest))
@@ -71,10 +75,28 @@ pub fn router(state: AppState) -> Router {
         .route("/discover/categories", get(discover::categories))
         .route("/discover/items/{key}", get(discover::item))
         .route("/discover/items/{key}/wishlist", post(discover::wishlist))
+        .route(
+            "/discover/items/{key}/feedback",
+            axum::routing::put(discover::feedback_put).delete(discover::feedback_delete),
+        )
+        .route("/discover/feedback", get(discover::feedback_list))
         .route("/wishlist", get(wishlist::list).post(wishlist::create))
         .route(
             "/wishlist/{id}",
             patch(wishlist::update).delete(wishlist::remove),
+        )
+        .route(
+            "/wishlist/{id}/progress",
+            put(integrations::wishlist_progress_put).delete(integrations::wishlist_progress_delete),
+        )
+        .route(
+            "/games/{id}/progress",
+            put(integrations::game_progress_put).delete(integrations::game_progress_delete),
+        )
+        .route("/webhooks", get(integrations::webhooks_list))
+        .route(
+            "/webhooks/{name}",
+            put(integrations::webhook_put).delete(integrations::webhook_delete),
         )
         .route("/library/scan", post(games::scan))
         .route("/devices", get(devices::list))

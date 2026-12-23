@@ -45,7 +45,8 @@ pub async fn browse(
 ) -> AppResult<Json<BrowsePage>> {
     let mut page = service(&state)?.browse(&q).await.map_err(map_err)?;
     let ann = Annotator::load(state.db()).await?;
-    discover::annotate_page(&ann, &mut page);
+    let searching = q.q.as_deref().is_some_and(|s| !s.trim().is_empty());
+    discover::annotate_page(&ann, &mut page, searching);
     Ok(Json(page))
 }
 
@@ -60,6 +61,9 @@ pub async fn item(
     let mut d = service(&state)?.detail(&key).await.map_err(map_err)?;
     let ann = Annotator::load(state.db()).await?;
     discover::annotate_detail(&ann, &mut d);
+    if let Some(appid) = d.item.steam_appid {
+        d.linux_compat = state.compat_for(appid).await;
+    }
     Ok(Json(d))
 }
 
@@ -112,4 +116,36 @@ pub async fn wishlist(
     let out: WishlistItem = row.into();
     state.webhooks().fire(events::WISHLIST_ADDED, json!(out));
     Ok((StatusCode::CREATED, Json(out)))
+}
+
+// ---- feedback ("Not interested" / "More like this") ----------------------------------------
+
+pub async fn feedback_list(
+    State(state): State<AppState>,
+) -> AppResult<Json<Vec<plume_core::api::DiscoverFeedback>>> {
+    Ok(Json(db::list_discover_feedback(state.db()).await?))
+}
+
+pub async fn feedback_put(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    Json(req): Json<plume_core::api::DiscoverFeedbackRequest>,
+) -> AppResult<Json<plume_core::api::DiscoverFeedback>> {
+    if !(key.starts_with("gog:") || key.starts_with("steam:") || key.starts_with("igdb:")) {
+        return Err(AppError::bad_request(format!(
+            "not a Discover item key: {key}"
+        )));
+    }
+    let now = chrono::Utc::now().timestamp();
+    Ok(Json(
+        db::put_discover_feedback(state.db(), &key, &req, now).await?,
+    ))
+}
+
+pub async fn feedback_delete(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> AppResult<StatusCode> {
+    db::delete_discover_feedback(state.db(), &key).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

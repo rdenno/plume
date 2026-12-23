@@ -180,6 +180,9 @@ export interface GameInfo {
   updated_at: number;
   playtime?: PlaytimeSummary;
   achievements?: AchievementSummary;
+  /** An update on its way, reported by the acquisition tool. */
+  acquisition?: AcquisitionProgress | null;
+  linux_compat?: LinuxCompat | null;
 }
 
 export type PlayPlatform = "windows" | "linux" | "macos" | "proton";
@@ -396,7 +399,29 @@ export interface WishlistItem {
   gog_id?: number | null;
   cover_url?: string | null;
   store_url?: string | null;
+  /** What the acquisition tool (Questarr) is doing for it. */
+  progress?: AcquisitionProgress | null;
   created_at: number;
+  updated_at: number;
+}
+
+export type AcquisitionStage =
+  | "searching"
+  | "needs_attention"
+  | "not_found"
+  | "queued"
+  | "downloading"
+  | "paused"
+  | "importing"
+  | "update_available"
+  | "failed";
+
+export interface AcquisitionProgress {
+  stage: AcquisitionStage;
+  percent?: number | null;
+  eta_secs?: number | null;
+  detail?: string | null;
+  source?: string | null;
   updated_at: number;
 }
 
@@ -434,6 +459,16 @@ export interface StoreLink {
   store: string;
   url: string;
 }
+export type DiscoverFeedbackKind = "not_interested" | "more_like_this";
+
+export interface DiscoverFeedback {
+  key: string;
+  kind: DiscoverFeedbackKind;
+  title: string;
+  genres: string[];
+  created_at: number;
+}
+
 export interface DiscoverItem {
   /** `<provider>:<id>`, e.g. `gog:1207658924`. */
   key: string;
@@ -455,6 +490,10 @@ export interface DiscoverItem {
   gog_id?: number | null;
   owned_game_id?: string | null;
   wishlist_id?: number | null;
+  /** Why it is recommended ("Because you play Undertale"); only in "Recommended for you". */
+  reason?: string | null;
+  /** Your Discover feedback on it. */
+  feedback?: DiscoverFeedbackKind | null;
 }
 export type SectionLayout = "hero" | "shelf" | "capsules";
 export interface BrowseQuery {
@@ -505,6 +544,19 @@ export interface DiscoverDetail {
   screenshots?: string[];
   videos?: VideoLink[];
   similar?: DiscoverItem[];
+  linux_compat?: LinuxCompat | null;
+}
+
+/** ProtonDB tier and Steam Deck review, by Steam app id. */
+export interface LinuxCompat {
+  steam_appid: number;
+  proton_tier?: string | null;
+  proton_trending?: string | null;
+  proton_confidence?: string | null;
+  proton_reports?: number | null;
+  deck_status?: "verified" | "playable" | "unsupported" | "unknown" | null;
+  deck_notes?: string[];
+  checked_at: number;
 }
 
 // ---- Devices --------------------------------------------------------------------------------

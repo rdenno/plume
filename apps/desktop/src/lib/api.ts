@@ -5,8 +5,7 @@ import type {
   MetadataMatchRequest, SavePathReport, SteamStatus, SteamShortcutResult, LaunchArgs,
   AndroidStatus, SaveReach, BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
   CommandAction, Device, DeviceCommand,
-  Playtime, GameAchievements,
-} from "./types";
+  Playtime, GameAchievements, DiscoverFeedback, DiscoverFeedbackKind } from "./types";
 
 export const api = {
   platformInfo: () => invoke<{ android: boolean }>("platform_info"),
@@ -48,6 +47,9 @@ export const api = {
   discoverCategories: () => invoke<DiscoverCategory[]>("discover_categories"),
   discoverItem: (key: string) => invoke<DiscoverDetail>("discover_item", { key }),
   discoverWishlist: (key: string) => invoke<WishlistItem>("discover_wishlist", { key }),
+  discoverFeedbackSet: (key: string, request: { kind: DiscoverFeedbackKind; title: string; genres: string[] }) =>
+    invoke<DiscoverFeedback>("discover_feedback_set", { key, request }),
+  discoverFeedbackClear: (key: string) => invoke<void>("discover_feedback_clear", { key }),
   launchCandidates: (id: string) => invoke<LaunchCandidate[]>("launch_candidates", { id }),
   pinLaunch: (id: string, pin: LaunchPin) => invoke<GameInfo>("pin_launch", { id, pin }),
   unpinLaunch: (id: string, platform: Platform) => invoke<GameInfo>("unpin_launch", { id, platform }),

@@ -1,0 +1,2 @@
+# sqlx checksums migration files byte for byte: keep them LF in every checkout.
+crates/plume-server/migrations/*.sql text eol=lf

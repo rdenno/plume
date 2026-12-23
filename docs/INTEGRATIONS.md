@@ -30,9 +30,39 @@ normalised title (lowercase letters and digits only: `"Hollow Knight: Silksong"`
 `hollowknightsilksong`). To make matching reliable, put `igdb_id`/`steam_appid` in the game's
 `plume.toml` and send them when adding wishlist items.
 
+## Progress
+
+A downloader can tell Plume what it is doing, and clients show it on the wishlist item or the
+game (a bar with percentage and time left, or a short status):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| PUT | `/api/v1/wishlist/{id}/progress` | Report progress for a wishlist item |
+| DELETE | `/api/v1/wishlist/{id}/progress` | Clear it |
+| PUT | `/api/v1/games/{id}/progress` | Report progress for a library game (an update on its way) |
+| DELETE | `/api/v1/games/{id}/progress` | Clear it |
+
+Body: `{stage, percent?, eta_secs?, detail?, source?}`. `stage` is one of `searching`,
+`needs_attention`, `not_found`, `queued`, `downloading`, `paused`, `importing`,
+`update_available`, `failed`; `percent` is 0-100, `detail` a short text (release name, error),
+`source` who reports it (`questarr`). It shows up as `progress` on `WishlistItem` and as
+`acquisition` on `GameInfo`. A report not refreshed for 30 minutes is no longer shown, so send it
+again while it applies (the bridge does every 20 seconds while it changes, at least every 5
+minutes otherwise). Progress of an item is not shown once it is `available`.
+
 ## Webhook events
 
-Configure receivers in the server config ([SELF_HOSTING.md](SELF_HOSTING.md)). Events:
+Configure receivers in the server config ([SELF_HOSTING.md](SELF_HOSTING.md)), or let an
+integration register its own at runtime:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/webhooks` | List receivers (`source` is `config` or `api`; secrets are never returned) |
+| PUT | `/api/v1/webhooks/{name}` | Register or replace `{url, events?, secret?}` under a name (letters, digits, `-`, `_`, `.`) |
+| DELETE | `/api/v1/webhooks/{name}` | Remove a registered receiver |
+
+Registered receivers are kept in the database. When one has the same URL as a `[[webhooks]]`
+entry of the config file, only the registered one gets the event (with its secret). Events:
 
 | Event | Fired when | `data` |
 | --- | --- | --- |

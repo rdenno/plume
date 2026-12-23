@@ -1,7 +1,9 @@
 //! Steam store provider (keyless): `featuredcategories`, `storesearch` and `appdetails`.
 //!
-//! Art comes from the Steam CDN: `library_600x900_2x.jpg` (portrait cover),
-//! `library_hero.jpg` (hero) and the API's own `header_image` (landscape capsule).
+//! Art comes from the Steam CDN: the library capsule (portrait cover), the library hero and the
+//! API's own `header_image` (landscape capsule). Newer apps keep their art under a content hash
+//! (`…/apps/<id>/<hash>/library_capsule_2x.jpg`), so the real paths come from the keyless
+//! `IStoreBrowseService/GetItems` API; the hash-less paths are only a fallback.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -15,6 +17,16 @@ use crate::config::DiscoverConfig;
 
 const DEFAULT_STORE: &str = "https://store.steampowered.com";
 const DEFAULT_CDN: &str = "https://shared.steamstatic.com";
+const DEFAULT_API: &str = "https://api.steampowered.com";
+/// App ids per `GetItems` request.
+const ASSET_BATCH: usize = 50;
+
+/// Resolved art of one app: the URL to use, or `None` to leave it out (clients fall back).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Art {
+    cover: Option<String>,
+    hero: Option<String>,
+}
 
 /// The appid in a store asset URL (`…/steam/apps/<id>/…`).
 fn appid_from_url(url: &str) -> Option<u64> {
@@ -46,9 +58,10 @@ pub struct Steam {
     http: reqwest::Client,
     store: String,
     cdn: String,
+    api: String,
     cc: String,
-    /// appid -> (has `library_600x900_2x.jpg`, has `library_hero.jpg`)
-    art: Arc<Mutex<HashMap<u64, (bool, bool)>>>,
+    /// appid -> resolved cover / hero URLs
+    art: Arc<Mutex<HashMap<u64, Art>>>,
 }
 
 fn s(v: &Value) -> Option<String> {
@@ -96,6 +109,7 @@ impl Steam {
         cfg: &DiscoverConfig,
         store: Option<&str>,
         cdn: Option<&str>,
+        api: Option<&str>,
     ) -> Self {
         Self {
             http,
@@ -104,6 +118,12 @@ impl Steam {
                 .trim_end_matches('/')
                 .to_string(),
             cdn: cdn.unwrap_or(DEFAULT_CDN).trim_end_matches('/').to_string(),
+            // A mirrored / mocked store also serves the API unless told otherwise.
+            api: api
+                .or(store)
+                .unwrap_or(DEFAULT_API)
+                .trim_end_matches('/')
+                .to_string(),
             cc: cfg.country.to_lowercase(),
             art: Arc::default(),
         }
@@ -122,11 +142,11 @@ impl Steam {
         }
     }
 
-    /// Newer Steam apps have no `library_600x900_2x.jpg` / `library_hero.jpg` at the
-    /// hash-less path (their art lives under a content hash). Probe (cached per appid) and
-    /// drop the URLs that 404 so clients fall back to `header_url`.
+    /// Cover and hero URLs that exist, cached per appid. Newer Steam apps have no
+    /// `library_600x900_2x.jpg` / `library_hero.jpg` at the hash-less path: their art lives under
+    /// a content hash that `GetItems` reports. Apps it does not answer for are probed at the
+    /// hash-less paths; URLs that 404 are dropped so clients fall back to `header_url`.
     pub async fn verify_art(&self, items: &mut [DiscoverItem]) {
-        use futures::StreamExt;
         let mut todo: Vec<u64> = items
             .iter()
             .filter(|i| i.gog_id.is_none())
@@ -135,7 +155,92 @@ impl Steam {
             .collect();
         todo.sort_unstable();
         todo.dedup();
-        let probes: Vec<(u64, (bool, bool))> = futures::stream::iter(todo)
+        if !todo.is_empty() {
+            let mut found: HashMap<u64, Art> = HashMap::new();
+            for chunk in todo.chunks(ASSET_BATCH) {
+                match self.store_assets(chunk).await {
+                    Ok(m) => found.extend(m),
+                    Err(e) => tracing::debug!(error = %e, "Steam GetItems failed; probing art"),
+                }
+            }
+            let missing: Vec<u64> = todo
+                .into_iter()
+                .filter(|id| !found.contains_key(id))
+                .collect();
+            let probed = self.probe_art(missing).await;
+            let mut cache = self.art.lock().unwrap();
+            cache.extend(found);
+            cache.extend(probed);
+        }
+        let cache = self.art.lock().unwrap();
+        for i in items.iter_mut().filter(|i| i.gog_id.is_none()) {
+            if let Some(art) = i.steam_appid.and_then(|id| cache.get(&id)) {
+                i.cover_url = art.cover.clone();
+                i.hero_url = art.hero.clone();
+            }
+        }
+    }
+
+    /// `IStoreBrowseService/GetItems` with assets: the real (hashed) art paths. Apps Steam does
+    /// not answer for are absent from the map.
+    async fn store_assets(&self, ids: &[u64]) -> anyhow::Result<HashMap<u64, Art>> {
+        let input = serde_json::json!({
+            "ids": ids.iter().map(|id| serde_json::json!({ "appid": id })).collect::<Vec<_>>(),
+            "context": { "language": "english", "country_code": self.cc.to_uppercase() },
+            "data_request": { "include_assets": true },
+        });
+        let url = format!("{}/IStoreBrowseService/GetItems/v1", self.api);
+        let resp = self
+            .http
+            .get(&url)
+            .query(&[("input_json", input.to_string())])
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .with_context(|| format!("GET {url}"))?;
+        anyhow::ensure!(
+            resp.status().is_success(),
+            "Steam GetItems returned {}",
+            resp.status()
+        );
+        let v: Value = resp.json().await.context("decoding Steam GetItems")?;
+        let mut out = HashMap::new();
+        for it in v["response"]["store_items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let (Some(id), Some(1)) = (it["appid"].as_u64(), it["success"].as_u64()) else {
+                continue;
+            };
+            let a = &it["assets"];
+            let Some(fmt) = s(&a["asset_url_format"]) else {
+                continue;
+            };
+            let file = |keys: &[&str]| {
+                keys.iter().find_map(|k| s(&a[*k])).map(|f| {
+                    format!(
+                        "{}/store_item_assets/{}",
+                        self.cdn,
+                        fmt.replace("${FILENAME}", &f)
+                    )
+                })
+            };
+            out.insert(
+                id,
+                Art {
+                    cover: file(&["library_capsule_2x", "library_capsule"]),
+                    hero: file(&["library_hero_2x", "library_hero"]),
+                },
+            );
+        }
+        Ok(out)
+    }
+
+    /// Fallback: keep the hash-less URLs that exist.
+    async fn probe_art(&self, ids: Vec<u64>) -> Vec<(u64, Art)> {
+        use futures::StreamExt;
+        futures::stream::iter(ids)
             .map(|id| async move {
                 let a = self.app_assets(id);
                 let (cu, hu) = (
@@ -143,23 +248,17 @@ impl Steam {
                     format!("{a}/library_hero.jpg"),
                 );
                 let (c, h) = futures::join!(self.exists(&cu), self.exists(&hu));
-                (id, (c, h))
+                (
+                    id,
+                    Art {
+                        cover: c.then_some(cu),
+                        hero: h.then_some(hu),
+                    },
+                )
             })
             .buffer_unordered(8)
             .collect()
-            .await;
-        let mut cache = self.art.lock().unwrap();
-        cache.extend(probes);
-        for i in items.iter_mut().filter(|i| i.gog_id.is_none()) {
-            if let Some((cover, hero)) = i.steam_appid.and_then(|id| cache.get(&id)) {
-                if !cover {
-                    i.cover_url = None;
-                }
-                if !hero {
-                    i.hero_url = None;
-                }
-            }
-        }
+            .await
     }
 
     fn app_assets(&self, id: u64) -> String {
@@ -194,6 +293,8 @@ impl Steam {
             gog_id: None,
             owned_game_id: None,
             wishlist_id: None,
+            reason: None,
+            feedback: None,
         }
     }
 

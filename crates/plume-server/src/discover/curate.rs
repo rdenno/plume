@@ -203,6 +203,7 @@ impl Picker<'_> {
         !self.claimed.contains(&Self::ident(i))
             && !self.claimed.contains(&i.key)
             && self.ann.owned(i).is_none()
+            && !self.ann.hidden(i)
     }
 
     /// Pick up to `n` unclaimed, unowned items. `spread` is how many rank positions an item
@@ -257,6 +258,18 @@ fn browse(sort: &str, category: Option<String>) -> Option<BrowseQuery> {
 
 /// Build the home page for one request.
 pub fn curate(pools: &HomePools, ann: &Annotator, seed: u64) -> DiscoverHome {
+    curate_with(pools, ann, seed, ann.taste(), &[])
+}
+
+/// [`curate`] with a taste profile (it may hold IGDB themes) and IGDB candidates for
+/// "Recommended for you".
+pub fn curate_with(
+    pools: &HomePools,
+    ann: &Annotator,
+    seed: u64,
+    taste: &super::taste::Profile,
+    extra: &[super::taste::Extra],
+) -> DiscoverHome {
     let mut p = Picker {
         seed,
         ann,
@@ -272,6 +285,38 @@ pub fn curate(pools: &HomePools, ann: &Annotator, seed: u64) -> DiscoverHome {
             .cloned()
             .collect();
         p.pick("spotlight", &heroes, SPOTLIGHT_ITEMS, 8.0, 1)
+    };
+    // Taste-ranked picks from everything fetched; claimed like any shelf so they do not repeat.
+    let recommended = {
+        let pools_iter = pools
+            .trending
+            .iter()
+            .chain(&pools.top_rated)
+            .chain(&pools.new)
+            .chain(&pools.top_sellers)
+            .chain(&pools.spotlight)
+            .chain(pools.shelves.values().flatten());
+        let igdb = extra.iter().map(|e| super::taste::Candidate {
+            item: &e.item,
+            themes: &e.themes,
+            similar_to: &e.similar_to,
+        });
+        let picked = super::taste::recommend(
+            taste,
+            igdb.chain(
+                pools_iter
+                    .filter(|i| !i.coming_soon)
+                    .map(super::taste::Candidate::plain),
+            ),
+            |i| !p.available(i) || p.ann.wishlisted(i).is_some(),
+            SHELF_ITEMS,
+            MIN_SHELF_ITEMS,
+        );
+        for i in &picked {
+            p.claimed.insert(Picker::ident(i));
+            p.claimed.insert(i.key.clone());
+        }
+        picked
     };
     let trending = p.pick(
         "trending",
@@ -353,6 +398,13 @@ pub fn curate(pools: &HomePools, ann: &Annotator, seed: u64) -> DiscoverHome {
         "Featured",
         SectionLayout::Hero,
         spotlight,
+        None,
+    );
+    push(
+        "recommended",
+        "Recommended for you",
+        SectionLayout::Shelf,
+        recommended,
         None,
     );
     push(

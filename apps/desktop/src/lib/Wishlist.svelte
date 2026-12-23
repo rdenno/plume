@@ -5,6 +5,7 @@
   import { ago } from "./format";
   import type { WishlistItem } from "./types";
   import RImg from "./RImg.svelte";
+  import Progress from "./Progress.svelte";
   import { theme } from "./theme.svelte";
   import { ambient } from "./ambient-state.svelte";
 
@@ -14,7 +15,15 @@
   let platform = $state("");
   let adding = $state(false);
 
-  onMount(() => store.loadWishlist());
+  onMount(() => {
+    store.loadWishlist();
+    // Progress comes from the acquisition tool: refresh while anything is still on its way.
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible" && store.wishlist.some((w) => w.status !== "available"))
+        api.wishlist().then((w) => (store.wishlist = w)).catch(() => {});
+    }, 10_000);
+    return () => clearInterval(t);
+  });
   $effect(() => {
     const cover = store.wishlist.find((w) => w.cover_url)?.cover_url;
     if (theme.graphite && cover) ambient.src = cover;
@@ -84,11 +93,12 @@
           <span class="muted sub">
             {#if it.platform}{it.platform}{" · "}{/if}{#if it.igdb_id}IGDB {it.igdb_id}{" · "}{/if}{#if it.steam_appid}Steam {it.steam_appid}{" · "}{/if}added {ago(it.created_at)}
           </span>
+          {#if it.progress}<Progress p={it.progress} />{/if}
           {#if it.store_url}
             <a class="store" href={it.store_url} onclick={(e) => { e.preventDefault(); void openExternal(it.store_url!); }}>Store page ↗</a>
           {/if}
         </div>
-        <span class="chip" class:warn={it.status === "wanted"} class:info={it.status === "downloading"} class:ok={it.status === "available"}>{it.status}</span>
+        {#if !it.progress}<span class="chip" class:warn={it.status === "wanted"} class:info={it.status === "downloading"} class:ok={it.status === "available"}>{it.status}</span>{/if}
         {#if it.status === "available" && it.game_id}<button class="btn" onclick={() => open(it)}>View in library</button>{/if}
         <button class="btn danger" onclick={() => remove(it)} aria-label="Remove {it.title}">Remove</button>
       </li>

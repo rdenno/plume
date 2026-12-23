@@ -27,6 +27,9 @@ pub struct Health {
     pub plume_ok: Option<bool>,
     pub questarr_ok: Option<bool>,
     pub last_reconcile: Option<ReconcileResult>,
+    /// What automatic setup did, step by step.
+    pub setup: Vec<crate::provision::Step>,
+    pub progress: Option<crate::progress::Pass>,
 }
 
 pub fn router(app: App) -> Router {
@@ -55,6 +58,8 @@ async fn healthz(State(app): State<App>) -> Json<Value> {
             "enabled": app.search.is_some(),
             "last": search_last,
         },
+        "setup": h.setup,
+        "progress": h.progress,
     }))
 }
 
@@ -63,9 +68,11 @@ fn header<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
 }
 
 async fn plume_hook(State(app): State<App>, headers: HeaderMap, body: Bytes) -> StatusCode {
-    if let Some(secret) = &app.cfg.plume_webhook_secret {
+    // Always signed: the secret comes from the environment or the bridge made it.
+    {
+        let secret = app.plume_secret();
         let ok =
-            header(&headers, HDR_SIGNATURE).is_some_and(|s| sig::plume_verify(secret, &body, s));
+            header(&headers, HDR_SIGNATURE).is_some_and(|s| sig::plume_verify(&secret, &body, s));
         if !ok {
             tracing::warn!("rejected plume webhook: bad or missing signature");
             return StatusCode::UNAUTHORIZED;
@@ -92,13 +99,14 @@ async fn plume_hook(State(app): State<App>, headers: HeaderMap, body: Bytes) -> 
 }
 
 async fn questarr_hook(State(app): State<App>, headers: HeaderMap, body: Bytes) -> StatusCode {
-    if let Some(secret) = &app.cfg.questarr_webhook_secret {
+    {
+        let secret = app.questarr_secret();
         let now = chrono::Utc::now().timestamp();
         let ok = match (
             header(&headers, "x-questarr-timestamp"),
             header(&headers, "x-questarr-signature"),
         ) {
-            (Some(ts), Some(s)) => sig::questarr_verify(secret, ts, &body, s, now),
+            (Some(ts), Some(s)) => sig::questarr_verify(&secret, ts, &body, s, now),
             _ => false,
         };
         if !ok {
@@ -177,6 +185,11 @@ pub async fn preflight(app: &App) -> bool {
 /// Background loop: preflight (retrying), then reconcile now and periodically.
 pub async fn background(app: App) {
     let mut wait = Duration::from_secs(5);
+    // Automatic setup first (needs the Questarr login); it retries until Questarr answers.
+    crate::provision::run_until_done(&app).await;
+    if app.cfg.progress_interval.is_some() && app.session.is_some() {
+        tokio::spawn(crate::progress::run(app.clone()));
+    }
     while !preflight(&app).await {
         tracing::warn!(retry_in = ?wait, "misconfigured or unreachable; still running");
         tokio::time::sleep(wait).await;

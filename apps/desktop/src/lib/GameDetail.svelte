@@ -10,6 +10,8 @@
   import { prefs } from "./prefs.svelte";
   import { backLayer } from "./back";
   import RemoteInstall from "./RemoteInstall.svelte";
+  import Progress from "./Progress.svelte";
+  import CompatChips from "./CompatChips.svelte";
 
   let { game, onclose }: { game: GameView; onclose: () => void } = $props();
   const info = $derived(game.info);
@@ -106,6 +108,7 @@
           {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
           {#each info.platforms as p}<span class="chip">{platformLabel[p] ?? p}</span>{/each}
           {#if md?.rating != null}<span class="chip info" title="Aggregated rating">★ {Math.round(md.rating)}</span>{/if}
+          {#if info.linux_compat && store.showCompat}<CompatChips c={info.linux_compat} />{/if}
         </div>
       </div>
     </div>
@@ -172,6 +175,10 @@
           {#if info.source?.files?.length}<p class="muted files">{info.source.kind === "installer" ? "Installer" : "Archive"}: {info.source.files.join(", ")}</p>{/if}
         </div>
       </div>
+    {/if}
+
+    {#if info.acquisition}
+      <div class="acqline"><Progress p={info.acquisition} update /></div>
     {/if}
 
     {#if target}
@@ -343,6 +350,7 @@
   .ico { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 2px solid currentColor; display: grid; place-items: center; font-size: 12px; margin-top: 1px; }
   .spin { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 3px solid rgb(var(--accent-rgb) / .2); border-top-color: var(--accent); animation: spin .9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .acqline { max-width: 420px; }
   .launchline { margin: -4px 0 0; font-size: 12.5px; display: flex; gap: 6px; align-items: baseline; min-width: 0; color: var(--text-body); }
   .launchline span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .launchline b { font-weight: 600; color: var(--text); }

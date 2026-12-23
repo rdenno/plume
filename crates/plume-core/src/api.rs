@@ -84,6 +84,12 @@ pub struct GameInfo {
     /// Achievement SDK found in the build and unlock counts.
     #[serde(default)]
     pub achievements: crate::achievements::AchievementSummary,
+    /// An acquisition tool's report for this game, such as an update on its way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acquisition: Option<AcquisitionProgress>,
+    /// ProtonDB and Steam Deck ratings, when the game has a Steam app id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_compat: Option<LinuxCompat>,
     /// Unix seconds of last (re)scan that changed this game.
     pub updated_at: i64,
 }
@@ -375,8 +381,107 @@ pub struct WishlistItem {
     /// Store page URL the item was added from.
     #[serde(default)]
     pub store_url: Option<String>,
+    /// What the acquisition tool is doing for this item right now (searching, 43 %...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<AcquisitionProgress>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// Where an acquisition tool (Questarr through its bridge, for example) is with a game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AcquisitionStage {
+    /// Looking for a release.
+    Searching,
+    /// Releases were found but none could be picked automatically; the tool needs a person.
+    NeedsAttention,
+    /// Nothing found yet; the tool keeps looking on its schedule.
+    NotFound,
+    Queued,
+    Downloading,
+    Paused,
+    /// Download finished, being checked, unpacked or moved into the library.
+    Importing,
+    /// A newer version of a library game exists (the tool only notifies).
+    UpdateAvailable,
+    Failed,
+}
+
+impl AcquisitionStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Searching => "searching",
+            Self::NeedsAttention => "needs_attention",
+            Self::NotFound => "not_found",
+            Self::Queued => "queued",
+            Self::Downloading => "downloading",
+            Self::Paused => "paused",
+            Self::Importing => "importing",
+            Self::UpdateAvailable => "update_available",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "searching" => Self::Searching,
+            "needs_attention" => Self::NeedsAttention,
+            "not_found" => Self::NotFound,
+            "queued" => Self::Queued,
+            "downloading" => Self::Downloading,
+            "paused" => Self::Paused,
+            "importing" => Self::Importing,
+            "update_available" => Self::UpdateAvailable,
+            "failed" => Self::Failed,
+            _ => return None,
+        })
+    }
+}
+
+/// `PUT /api/v1/wishlist/{id}/progress` and `PUT /api/v1/games/{id}/progress` body, and how
+/// clients see it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AcquisitionProgress {
+    pub stage: AcquisitionStage,
+    /// 0-100, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eta_secs: Option<u64>,
+    /// Short human text: the release name, "3 results, pick one in Questarr", an error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Who reported it (`questarr`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Set by the server.
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// `PUT /api/v1/webhooks/{name}`: register (or replace) a receiver at runtime.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebhookRegistration {
+    pub url: String,
+    /// Event names; empty = all events.
+    #[serde(default)]
+    pub events: Vec<String>,
+    /// HMAC-SHA256 secret for `x-plume-signature`.
+    #[serde(default)]
+    pub secret: Option<String>,
+}
+
+/// `GET /api/v1/webhooks` entry. Secrets are never returned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebhookInfo {
+    /// `None` for receivers from `plume.toml`.
+    pub name: Option<String>,
+    pub url: String,
+    pub events: Vec<String>,
+    pub has_secret: bool,
+    /// `config` (plume.toml) or `api`.
+    pub source: String,
 }
 
 /// `POST /api/v1/wishlist`.
@@ -729,6 +834,12 @@ pub struct DiscoverItem {
     /// Wishlist item id if it is on your wishlist.
     #[serde(default)]
     pub wishlist_id: Option<i64>,
+    /// Why it is recommended ("Because you play Undertale"); only in "Recommended for you".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Your feedback on it, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<DiscoverFeedbackKind>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -740,6 +851,53 @@ pub enum SectionLayout {
     Shelf,
     /// Row of landscape capsules (deals, new releases).
     Capsules,
+}
+
+/// Feedback on a Discover item, the taste signal besides the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscoverFeedbackKind {
+    /// Hidden from Discover; its genres count against the taste profile.
+    NotInterested,
+    /// Its genres count towards the taste profile.
+    MoreLikeThis,
+}
+
+impl DiscoverFeedbackKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotInterested => "not_interested",
+            Self::MoreLikeThis => "more_like_this",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "not_interested" => Some(Self::NotInterested),
+            "more_like_this" => Some(Self::MoreLikeThis),
+            _ => None,
+        }
+    }
+}
+
+/// Body of `PUT /api/v1/discover/items/{key}/feedback`. `title` and `genres` describe the
+/// item (as the client shows it), so the signal does not depend on the store cache.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoverFeedbackRequest {
+    pub kind: DiscoverFeedbackKind,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub genres: Vec<String>,
+}
+
+/// One stored feedback (`GET /api/v1/discover/feedback`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoverFeedback {
+    pub key: String,
+    pub kind: DiscoverFeedbackKind,
+    pub title: String,
+    pub genres: Vec<String>,
+    pub created_at: i64,
 }
 
 /// Parameters for `GET /api/v1/discover/browse` (query string).
@@ -823,4 +981,33 @@ pub struct DiscoverDetail {
     pub videos: Vec<VideoLink>,
     #[serde(default)]
     pub similar: Vec<DiscoverItem>,
+    /// ProtonDB and Steam Deck ratings, for Steam items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_compat: Option<LinuxCompat>,
+}
+
+/// How well a game runs on Linux / Steam Deck: ProtonDB's community tier and Valve's Deck
+/// review, looked up by Steam app id.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LinuxCompat {
+    pub steam_appid: u64,
+    /// ProtonDB tier: `native`, `platinum`, `gold`, `silver`, `bronze`, `borked`, or `pending`
+    /// (no reports yet). `None` while not looked up.
+    #[serde(default)]
+    pub proton_tier: Option<String>,
+    /// Tier of recent reports, when it differs in trend.
+    #[serde(default)]
+    pub proton_trending: Option<String>,
+    #[serde(default)]
+    pub proton_confidence: Option<String>,
+    #[serde(default)]
+    pub proton_reports: Option<u32>,
+    /// Steam Deck: `verified`, `playable`, `unsupported` or `unknown`.
+    #[serde(default)]
+    pub deck_status: Option<String>,
+    /// What Valve's review flagged ("Controller glyphs do not match the Deck"...).
+    #[serde(default)]
+    pub deck_notes: Vec<String>,
+    /// Unix seconds of the last lookup.
+    pub checked_at: i64,
 }

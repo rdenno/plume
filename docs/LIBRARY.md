@@ -44,6 +44,29 @@ Supported inputs: `.zip`, `.7z`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`, `.tar.zst`
 (slug rules, external tools, safety, status) are in
 [SELF_HOSTING.md](SELF_HOSTING.md#archives-and-installers).
 
+### Updates and DLC
+
+A game folder may hold add-ons in `update/` and `dlc/` subfolders (also `updates/`, `patch/`,
+`patches/`, `dlcs/`), each item an installer or archive, or a release folder holding them. This is
+how Questarr files a patch or DLC for a game it already has:
+
+```text
+/games
+  Kaizen/
+    Kaizen.v1.0.zip                    the game
+    dlc/Kaizen.Extra.Levels/extra.zip  applied next
+    update/Kaizen.Update.v1.9/u.rar    then the updates, in version order (v1.9 before v1.10)
+    update/Kaizen.Update.v1.10/u.rar
+```
+
+Plume unpacks the game, then the DLC, then the updates over it, later files replacing earlier
+ones, and serves the result. A new update arriving is a changed source: the game is unpacked again
+and clients get only the changed files. This also works over a plain game folder when its add-ons
+are installers or archives (the folder is then copied to the unpacked tree first). A plain
+`DLC/` folder of loose files inside a game folder is part of the game, as many games ship one, and
+is served as it is. GOG patch installers that carry binary diffs cannot be applied this way; use
+the full installer of the new version.
+
 Unpacking happens once, in the background, on the server. The game shows up immediately with a
 status (`pending`, `unpacking`, ...) and becomes installable when it is `ready`.
 

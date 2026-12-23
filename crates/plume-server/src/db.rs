@@ -24,11 +24,62 @@ pub async fn open(config: &Config) -> anyhow::Result<SqlitePool> {
         .connect_with(opts)
         .await
         .with_context(|| format!("opening database {}", config.db_path().display()))?;
-    sqlx::migrate!("./migrations")
-        .run(&pool)
+    let migrator = sqlx::migrate!("./migrations");
+    heal_line_endings(&pool, &migrator)
         .await
-        .context("running migrations")?;
+        .context("checking applied migrations")?;
+    migrator.run(&pool).await.context("running migrations")?;
     Ok(pool)
+}
+
+/// sqlx checks each applied migration against a checksum of the file's bytes, so a server built
+/// from a checkout with the other line endings (Windows `CRLF` vs `LF`) refuses to start with
+/// "migration N was previously applied but has been modified", although nothing changed. An
+/// applied migration whose stored checksum is that of the same file with the other line
+/// endings is updated to the current one.
+async fn heal_line_endings(
+    pool: &SqlitePool,
+    migrator: &sqlx::migrate::Migrator,
+) -> sqlx::Result<()> {
+    use sha2::{Digest, Sha384};
+    let table: Option<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
+    )
+    .fetch_optional(pool)
+    .await?;
+    if table.is_none() {
+        return Ok(());
+    }
+    let applied: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations")
+            .fetch_all(pool)
+            .await?;
+    for m in migrator.iter() {
+        let Some((_, stored)) = applied.iter().find(|(v, _)| *v == m.version) else {
+            continue;
+        };
+        if stored.as_slice() == &*m.checksum {
+            continue;
+        }
+        let sql: &str = &m.sql;
+        let other = if sql.contains("\r\n") {
+            sql.replace("\r\n", "\n")
+        } else {
+            sql.replace('\n', "\r\n")
+        };
+        if Sha384::digest(other.as_bytes()).as_slice() == stored.as_slice() {
+            sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+                .bind(&*m.checksum)
+                .bind(m.version)
+                .execute(pool)
+                .await?;
+            tracing::info!(
+                version = m.version,
+                "migration was applied from a file with other line endings; checksum updated"
+            );
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- games
@@ -253,6 +304,7 @@ impl From<WishlistRow> for WishlistItem {
             gog_id: r.gog_id.map(|v| v as u64),
             cover_url: r.cover_url,
             store_url: r.store_url,
+            progress: None,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
@@ -320,7 +372,166 @@ pub async fn delete_wishlist(pool: &SqlitePool, id: i64) -> sqlx::Result<()> {
         .bind(id)
         .execute(pool)
         .await?;
+    delete_progress(pool, &progress_target_wishlist(id)).await?;
     Ok(())
+}
+
+// ---------------------------------------------------------------- acquisition progress
+
+/// A report not refreshed for this long is no longer shown: the tool stopped reporting.
+pub const PROGRESS_TTL_SECS: i64 = 30 * 60;
+
+pub fn progress_target_wishlist(id: i64) -> String {
+    format!("wishlist:{id}")
+}
+
+pub fn progress_target_game(id: &str) -> String {
+    format!("game:{id}")
+}
+
+type ProgressTuple = (
+    String,
+    String,
+    Option<f64>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    i64,
+);
+
+fn progress_from(t: ProgressTuple) -> Option<(String, plume_core::api::AcquisitionProgress)> {
+    let (target, stage, percent, eta, detail, source, updated_at) = t;
+    Some((
+        target,
+        plume_core::api::AcquisitionProgress {
+            stage: plume_core::api::AcquisitionStage::parse(&stage)?,
+            percent,
+            eta_secs: eta.map(|v| v.max(0) as u64),
+            detail,
+            source,
+            updated_at,
+        },
+    ))
+}
+
+/// Current (not stale) reports by target.
+pub async fn list_progress(
+    pool: &SqlitePool,
+    now: i64,
+) -> sqlx::Result<std::collections::HashMap<String, plume_core::api::AcquisitionProgress>> {
+    let rows: Vec<ProgressTuple> = sqlx::query_as(
+        "SELECT target, stage, percent, eta_secs, detail, source, updated_at \
+         FROM acquisition_progress WHERE updated_at >= ?",
+    )
+    .bind(now - PROGRESS_TTL_SECS)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().filter_map(progress_from).collect())
+}
+
+pub async fn get_progress(
+    pool: &SqlitePool,
+    target: &str,
+    now: i64,
+) -> sqlx::Result<Option<plume_core::api::AcquisitionProgress>> {
+    let row: Option<ProgressTuple> = sqlx::query_as(
+        "SELECT target, stage, percent, eta_secs, detail, source, updated_at \
+         FROM acquisition_progress WHERE target = ? AND updated_at >= ?",
+    )
+    .bind(target)
+    .bind(now - PROGRESS_TTL_SECS)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(progress_from).map(|(_, p)| p))
+}
+
+pub async fn put_progress(
+    pool: &SqlitePool,
+    target: &str,
+    p: &plume_core::api::AcquisitionProgress,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO acquisition_progress (target, stage, percent, eta_secs, detail, source, \
+         updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(target) DO UPDATE SET \
+         stage = excluded.stage, percent = excluded.percent, eta_secs = excluded.eta_secs, \
+         detail = excluded.detail, source = excluded.source, updated_at = excluded.updated_at",
+    )
+    .bind(target)
+    .bind(p.stage.as_str())
+    .bind(p.percent)
+    .bind(p.eta_secs.map(|v| v.min(i64::MAX as u64) as i64))
+    .bind(&p.detail)
+    .bind(&p.source)
+    .bind(p.updated_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_progress(pool: &SqlitePool, target: &str) -> sqlx::Result<bool> {
+    let r = sqlx::query("DELETE FROM acquisition_progress WHERE target = ?")
+        .bind(target)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+// ---------------------------------------------------------------- runtime webhooks
+
+#[derive(Debug, Clone, FromRow)]
+pub struct WebhookRow {
+    pub name: String,
+    pub url: String,
+    pub events_json: String,
+    pub secret: Option<String>,
+}
+
+impl WebhookRow {
+    pub fn to_config(&self) -> crate::config::WebhookConfig {
+        crate::config::WebhookConfig {
+            url: self.url.clone(),
+            events: serde_json::from_str(&self.events_json).unwrap_or_default(),
+            secret: self.secret.clone(),
+        }
+    }
+}
+
+pub async fn list_webhooks(pool: &SqlitePool) -> sqlx::Result<Vec<WebhookRow>> {
+    sqlx::query_as("SELECT name, url, events_json, secret FROM webhooks ORDER BY name")
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn put_webhook(
+    pool: &SqlitePool,
+    name: &str,
+    reg: &plume_core::api::WebhookRegistration,
+    now: i64,
+) -> sqlx::Result<()> {
+    let events = serde_json::to_string(&reg.events).unwrap_or_else(|_| "[]".into());
+    sqlx::query(
+        "INSERT INTO webhooks (name, url, events_json, secret, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET url = excluded.url, \
+         events_json = excluded.events_json, secret = excluded.secret, \
+         updated_at = excluded.updated_at",
+    )
+    .bind(name)
+    .bind(&reg.url)
+    .bind(&events)
+    .bind(&reg.secret)
+    .bind(now)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_webhook(pool: &SqlitePool, name: &str) -> sqlx::Result<bool> {
+    let r = sqlx::query("DELETE FROM webhooks WHERE name = ?")
+        .bind(name)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() > 0)
 }
 
 // ---------------------------------------------------------------- metadata / art
@@ -710,4 +921,66 @@ pub async fn update_command(pool: &SqlitePool, row: &CommandRow) -> sqlx::Result
     .execute(pool)
     .await?;
     Ok(())
+}
+
+// ---- Discover feedback -------------------------------------------------------------------
+
+pub async fn list_discover_feedback(
+    pool: &SqlitePool,
+) -> sqlx::Result<Vec<plume_core::api::DiscoverFeedback>> {
+    let rows: Vec<(String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT key, kind, title, genres_json, created_at FROM discover_feedback \
+         ORDER BY created_at DESC, key",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(key, kind, title, genres, created_at)| {
+            Some(plume_core::api::DiscoverFeedback {
+                key,
+                kind: plume_core::api::DiscoverFeedbackKind::parse(&kind)?,
+                title,
+                genres: serde_json::from_str(&genres).unwrap_or_default(),
+                created_at,
+            })
+        })
+        .collect())
+}
+
+pub async fn put_discover_feedback(
+    pool: &SqlitePool,
+    key: &str,
+    req: &plume_core::api::DiscoverFeedbackRequest,
+    now: i64,
+) -> sqlx::Result<plume_core::api::DiscoverFeedback> {
+    let genres = serde_json::to_string(&req.genres).unwrap_or_else(|_| "[]".into());
+    sqlx::query(
+        "INSERT INTO discover_feedback (key, kind, title, genres_json, created_at) \
+         VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET kind = excluded.kind, \
+         title = excluded.title, genres_json = excluded.genres_json, created_at = excluded.created_at",
+    )
+    .bind(key)
+    .bind(req.kind.as_str())
+    .bind(&req.title)
+    .bind(&genres)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(plume_core::api::DiscoverFeedback {
+        key: key.to_string(),
+        kind: req.kind,
+        title: req.title.clone(),
+        genres: req.genres.clone(),
+        created_at: now,
+    })
+}
+
+/// `true` when something was removed.
+pub async fn delete_discover_feedback(pool: &SqlitePool, key: &str) -> sqlx::Result<bool> {
+    let r = sqlx::query("DELETE FROM discover_feedback WHERE key = ?")
+        .bind(key)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() > 0)
 }

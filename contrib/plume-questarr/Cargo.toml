@@ -29,6 +29,7 @@ tracing-subscriber.workspace = true
 clap.workspace = true
 axum.workspace = true
 reqwest.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

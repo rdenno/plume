@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use common::{spawn_router, write_game, TestServer};
 use plume_core::api::*;
@@ -38,10 +38,14 @@ struct Mock {
     delay_ms: AtomicU64,
     /// Appended to the first catalog product title of the trending fixture.
     title_suffix: Mutex<String>,
+    /// Also turns that first trending product into a `pack`.
+    first_is_pack: AtomicBool,
     /// Replaces the Steam storesearch response when set.
     steam_search_override: Mutex<Option<Value>>,
     /// Steam appids without hash-less library art on the CDN.
     no_library_art: Mutex<Vec<u64>>,
+    /// Apps that GetItems answers for with hashed art paths.
+    hashed_art: Mutex<Vec<u64>>,
     /// Query strings of Steam store-search (top sellers) calls.
     steam_search_queries: Mutex<Vec<HashMap<String, String>>>,
     /// Catalog product ids tagged `nsfw` in every response.
@@ -108,6 +112,9 @@ async fn catalog(State(m): M, Query(q): Query<HashMap<String, String>>) -> Respo
         if !suffix.is_empty() {
             let t = v["products"][0]["title"].as_str().unwrap().to_string();
             v["products"][0]["title"] = json!(format!("{t}{suffix}"));
+        }
+        if m.first_is_pack.load(Ordering::SeqCst) {
+            v["products"][0]["productType"] = json!("pack");
         }
     }
     Json(v).into_response()
@@ -229,6 +236,26 @@ async fn cdn(State(m): M, Path((id, file)): Path<(u64, String)>) -> Response {
     StatusCode::OK.into_response()
 }
 
+async fn get_items(State(m): M, Query(q): Query<HashMap<String, String>>) -> Response {
+    let input: Value = serde_json::from_str(&q["input_json"]).unwrap();
+    let hashed = m.hashed_art.lock().unwrap().clone();
+    let items: Vec<Value> = input["ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["appid"].as_u64())
+        .filter(|id| hashed.contains(id))
+        .map(|id| {
+            json!({"appid": id, "success": 1, "assets": {
+                "asset_url_format": format!("steam/apps/{id}/abc123/${{FILENAME}}?t=1"),
+                "library_capsule_2x": "library_capsule_2x.jpg",
+                "library_hero": "library_hero.jpg",
+            }})
+        })
+        .collect();
+    Json(json!({"response": {"store_items": items}})).into_response()
+}
+
 async fn mock() -> (Arc<Mock>, String) {
     let m = Arc::new(Mock::default());
     let app = Router::new()
@@ -240,6 +267,7 @@ async fn mock() -> (Arc<Mock>, String) {
         .route("/api/appdetails", get(appdetails))
         .route("/search/results/", get(steam_search))
         .route("/store_item_assets/steam/apps/{id}/{file}", get(cdn))
+        .route("/IStoreBrowseService/GetItems/v1", get(get_items))
         .with_state(m.clone());
     (m, spawn_router(app).await)
 }
@@ -471,6 +499,55 @@ async fn steam_art_missing_on_cdn_is_dropped() {
     assert_eq!(it.cover_url, None);
     assert_eq!(it.hero_url, None);
     assert!(it.header_url.is_some(), "landscape header stays");
+}
+
+#[tokio::test]
+async fn steam_art_under_a_content_hash_comes_from_get_items() {
+    let (s, m, base) = start(|_| {}).await;
+    // Defilade has no art at the hash-less paths, only under a content hash.
+    *m.no_library_art.lock().unwrap() = vec![5246700];
+    *m.hashed_art.lock().unwrap() = vec![5246700];
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    let (_, it) = find_home(&h, "Defilade");
+    assert_eq!(
+        it.cover_url.as_deref(),
+        Some(
+            format!(
+                "{base}/store_item_assets/steam/apps/5246700/abc123/library_capsule_2x.jpg?t=1"
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(
+        it.hero_url.as_deref(),
+        Some(
+            format!("{base}/store_item_assets/steam/apps/5246700/abc123/library_hero.jpg?t=1")
+                .as_str()
+        )
+    );
+}
+
+#[tokio::test]
+async fn gog_bundles_are_hidden_but_single_game_packs_stay() {
+    let (s, m, _) = start(|_| {}).await;
+    // Turns the first trending product (a game) into a multi-game pack.
+    *m.title_suffix.lock().unwrap() = " + Sequel Bundle".into();
+    m.first_is_pack.store(true, Ordering::SeqCst);
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    let titles: Vec<&str> = h
+        .sections
+        .iter()
+        .flat_map(|sec| sec.items.iter().map(|i| i.title.as_str()))
+        .collect();
+    assert!(
+        titles.iter().all(|t| !t.ends_with(" + Sequel Bundle")),
+        "{titles:?}"
+    );
+    // Cyberpunk 2077: Ultimate Edition is a pack too, but one game.
+    assert!(
+        titles.contains(&"Cyberpunk 2077: Ultimate Edition"),
+        "{titles:?}"
+    );
 }
 
 #[tokio::test]
@@ -1024,4 +1101,188 @@ async fn cache_entries_are_persisted_with_ttl() {
         "categories TTL is 24h"
     );
     assert_eq!(m.catalog_count(), calls);
+}
+
+// ---- "Recommended for you" and feedback --------------------------------------------------
+
+#[tokio::test]
+async fn recommended_for_you_follows_the_library_and_feedback() {
+    let (s, _m, _) = start(|lib| {
+        common::write_game(lib, "hollow-knight", &[("hk.exe", b"MZ")], None);
+    })
+    .await;
+    // The genres an online metadata match would have stored for the library game.
+    let md = json!({"source": "steam", "title": "Hollow Knight", "genres": ["Role-playing (RPG)"], "fetched_at": 0});
+    sqlx::query("INSERT INTO game_metadata (game_id, metadata_json) VALUES (?, ?)")
+        .bind("hollow-knight")
+        .bind(md.to_string())
+        .execute(s.state.db())
+        .await
+        .unwrap();
+
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    let ids: Vec<&str> = h.sections.iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(
+        ids.iter().position(|i| *i == "recommended"),
+        Some(1),
+        "{ids:?}"
+    );
+    let rec = &h.sections[1];
+    assert_eq!(rec.title, "Recommended for you");
+    assert!(rec
+        .items
+        .iter()
+        .all(|i| i.reason.as_deref() == Some("Because you play Hollow Knight")));
+    // Only this row carries reasons.
+    assert!(h
+        .sections
+        .iter()
+        .filter(|x| x.id != "recommended")
+        .all(|x| x.items.iter().all(|i| i.reason.is_none())));
+
+    // "Not interested" hides the item from every list and is listed.
+    let first = rec.items[0].clone();
+    let http = reqwest::Client::new();
+    let r = http
+        .put(s.url(&format!("/discover/items/{}/feedback", first.key)))
+        .json(&json!({"kind": "not_interested", "title": first.title, "genres": first.genres}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "{:?}", r.text().await);
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    assert!(
+        h.sections
+            .iter()
+            .all(|x| x.items.iter().all(|i| i.key != first.key)),
+        "hidden item still shown"
+    );
+    let list: Vec<DiscoverFeedback> = get_json(&s, "/discover/feedback").await;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].kind, DiscoverFeedbackKind::NotInterested);
+
+    // Undo brings it back; an unknown key format is rejected.
+    let r = http
+        .delete(s.url(&format!("/discover/items/{}/feedback", first.key)))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    let list: Vec<DiscoverFeedback> = get_json(&s, "/discover/feedback").await;
+    assert!(list.is_empty());
+    let r = http
+        .put(s.url("/discover/items/not-a-key/feedback"))
+        .json(&json!({"kind": "more_like_this"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+}
+
+#[tokio::test]
+async fn no_recommendations_without_a_taste() {
+    let (s, _m, _) = start(|_| {}).await;
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    assert!(h.sections.iter().all(|x| x.id != "recommended"));
+}
+
+#[tokio::test]
+async fn igdb_similar_games_lead_the_recommendations() {
+    // Fake Twitch token + IGDB: the library game (IGDB 100) lists two similar games, one sold on
+    // GOG and Steam, one on Steam only, and one with no store page (left out).
+    async fn token() -> Json<Value> {
+        Json(json!({"access_token": "t", "expires_in": 3600}))
+    }
+    async fn games(body: String) -> Json<Value> {
+        if body.contains("similar_games.") {
+            return Json(
+                json!([{ "id": 100, "themes": [{"name": "Business"}], "similar_games": [
+                    {"id": 201, "name": "Shapez 2: Factory", "genres": [{"name": "Puzzle"}, {"name": "Simulator"}],
+                     "themes": [{"name": "Business"}], "total_rating": 88.0, "total_rating_count": 9,
+                     "cover": {"image_id": "abc"}, "game_type": 0,
+                     "external_games": [{"category": 1, "uid": "2162800"}, {"category": 5, "uid": "1200000001"}]},
+                    {"id": 202, "name": "Rise of Industry", "genres": [{"name": "Strategy"}],
+                     "total_rating": 65.0, "game_type": 0,
+                     "external_games": [{"external_game_source": 1, "uid": "671440"}]},
+                    {"id": 204, "name": "Molek-Syntez", "genres": [{"name": "Puzzle"}], "game_type": 0,
+                     "external_games": [{"category": 1, "uid": "1168880"}]},
+                    {"id": 205, "name": "7 Billion Humans", "genres": [{"name": "Puzzle"}], "game_type": 0,
+                     "external_games": [{"category": 1, "uid": "792100"}]},
+                    {"id": 206, "name": "Some DLC", "genres": [{"name": "Puzzle"}], "game_type": 1,
+                     "external_games": [{"category": 1, "uid": "1"}]},
+                    {"id": 203, "name": "Dragon City", "genres": [{"name": "Simulator"}], "game_type": 0}
+                ]}]),
+            );
+        }
+        Json(json!([]))
+    }
+    let igdb = spawn_router(
+        Router::new()
+            .route("/oauth2/token", post(token))
+            .route("/v4/games", post(games)),
+    )
+    .await;
+    let (m, base) = mock().await;
+    let (b, i) = (base.clone(), igdb.clone());
+    let s = TestServer::start_prepared(
+        |lib| common::write_game(lib, "kaizen", &[("k.exe", b"MZ")], None),
+        move |c| {
+            c.discover.enabled = true;
+            c.discover.gog_catalog_base_url = Some(b.clone());
+            c.discover.gog_api_base_url = Some(b.clone());
+            c.metadata.steam_store_base_url = Some(b.clone());
+            c.metadata.steam_cdn_base_url = Some(b.clone());
+            // No enrichment: it would replace the metadata the test writes below.
+            c.metadata.enabled = false;
+            c.metadata.igdb_client_id = Some("id".into());
+            c.metadata.igdb_client_secret = Some("secret".into());
+            c.metadata.twitch_token_url = Some(format!("{i}/oauth2/token"));
+            c.metadata.igdb_base_url = Some(format!("{i}/v4"));
+            c.metadata.igdb_image_base_url = Some(format!("{i}/img"));
+        },
+    )
+    .await;
+    let _ = m;
+    let md = json!({"source": "igdb", "title": "Kaizen", "igdb_id": 100,
+                    "genres": ["Puzzle", "Simulator", "Strategy"], "fetched_at": 0});
+    sqlx::query("INSERT INTO game_metadata (game_id, metadata_json) VALUES (?, ?)")
+        .bind("kaizen")
+        .bind(md.to_string())
+        .execute(s.state.db())
+        .await
+        .unwrap();
+
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    let rec = h
+        .sections
+        .iter()
+        .find(|x| x.id == "recommended")
+        .expect("row");
+    // Similar games lead, each with the library game that lists it.
+    assert_eq!(rec.items[0].key, "gog:1200000001");
+    for key in [
+        "gog:1200000001",
+        "steam:671440",
+        "steam:1168880",
+        "steam:792100",
+    ] {
+        let it = rec
+            .items
+            .iter()
+            .position(|i| i.key == key)
+            .unwrap_or_else(|| panic!("{key} missing"));
+        assert!(it < 4, "{key} is not among the first four");
+        assert_eq!(rec.items[it].reason.as_deref(), Some("Similar to Kaizen"));
+    }
+    let shapez = &rec.items[0];
+    assert_eq!(shapez.title, "Shapez 2: Factory");
+    assert_eq!(shapez.steam_appid, Some(2162800));
+    assert_eq!(
+        shapez.cover_url.as_deref(),
+        Some(format!("{igdb}/img/t_cover_big_2x/abc.jpg").as_str())
+    );
+    assert!(
+        rec.items.iter().all(|i| i.title != "Dragon City"),
+        "no store page, left out"
+    );
 }

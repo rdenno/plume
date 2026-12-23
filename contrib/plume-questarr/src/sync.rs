@@ -134,6 +134,9 @@ pub async fn sync_items(app: &App, items: Vec<WishlistItem>) -> SyncReport {
             {
                 let mut st = app.state.lock().await;
                 st.record(item.id, &item.title, outcome, now);
+                if let Some(qid) = &entry.game_id {
+                    st.set_questarr_id(item.id, qid.clone());
+                }
             }
             if app.cfg.annotate_notes && note_writable(&item.notes) {
                 let n = note(text);
@@ -243,6 +246,7 @@ mod tests {
             gog_id: gog,
             cover_url: None,
             store_url: None,
+            progress: None,
             created_at: 0,
             updated_at: 0,
         }

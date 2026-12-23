@@ -255,10 +255,35 @@ in Discover.
 Discover is a store-like page of games you do **not** own, built from keyless public endpoints:
 the GOG catalogue (`catalog.gog.com`, `api.gog.com`) and the Steam store
 (`store.steampowered.com` and its CDN). Home sections (sparse ones are skipped): `spotlight`,
-`trending`, `new`, `top_rated`, `upcoming`, `top_sellers` (Steam) and four genre shelves. Items
+`recommended` (below), `trending`, `new`, `top_rated`, `upcoming`, `top_sellers` (Steam) and four genre shelves. Items
 from both stores are merged by normalised title (GOG data wins). Each item is annotated per
 request as owned (`owned_game_id`) or wishlisted (`wishlist_id`), and can be added to the
 wishlist in one click. Item keys are `gog:<id>` or `steam:<id>`.
+
+**Recommended for you** ranks candidate games against a taste profile built on the server; it
+needs no other app. Candidates are the games Discover already fetched and, **when IGDB is
+configured**, the games IGDB lists as similar to your library games (up to 10, strongest first)
+plus well-rated games (rating 75+, 20+ ratings) in your top genres and themes, each linked to its
+GOG or Steam page (IGDB games sold on neither are left out). IGDB results are cached for 6 hours.
+Signals:
+
+- every library game's genres (from its metadata), weighted by play time: an unplayed game counts
+  0.6, ten hours or more 1.0;
+- Discover feedback from the "..." menu on a game: **More like this** adds its genres, **Not
+  interested** counts them against the profile and hides that game from Discover (searches still
+  show it, so it can be undone).
+
+Genre names from IGDB, Steam and GOG are put on one scale (`Role-playing (RPG)`, `RPG` and
+`Role-playing` match); with IGDB, library games' themes count too. A candidate scores its genre
+match (x3) and theme match (x2), a large bonus when IGDB lists it as similar to a library game
+(x3, by that game's weight), and a bonus when critics rate it 80 or more. Owned, wishlisted and
+hidden games are left out; the row takes picks in turns from each library game, and each pick
+says why it is there ("Similar to Kaizen", "Because you play Undertale").
+
+IGDB only helps once library games have IGDB metadata: games matched before IGDB was configured
+keep their Steam metadata until it is refreshed (`[metadata] refresh_days`, or **Refresh
+metadata** on the game). With no library metadata and no feedback the row
+is not shown. Feedback is stored in `discover_feedback` (`GET /api/v1/discover/feedback`).
 
 The home page is curated per request from cached, ranked provider pools (48 deep): a game
 appears in at most one section (spotlight picks first), the selection rotates daily (each
@@ -320,6 +345,26 @@ whose achievement keys are not otherwise known, the Steam list also serves as a 
 guess (marked as such); to give exact definitions, put a Goldberg-format
 `achievements.json` (and optionally `stats.json`) into `<game>/.plume/`. Icons referenced
 there are relative to `.plume/`.
+
+## Linux compatibility ratings
+
+Game pages and Discover pages of Steam games show the game's
+[ProtonDB](https://www.protondb.com) tier (players' reports of how it runs with Proton) and its
+Steam Deck review by Valve (Verified, Playable, Unsupported, with what the review flagged). The
+server looks them up by Steam app id, with no key: library games in the background (a few each
+hour), a Discover item when it is opened. Ratings are kept and looked up again after
+`refresh_days`; `POST /api/v1/games/{id}/compat/refresh` does it now.
+The desktop app shows them by default only on Linux (Steam Deck included); turn them on or off
+on any device under Settings → Linux.
+
+```toml
+[compat]
+enabled = true      # look up ProtonDB and Steam Deck ratings
+refresh_days = 14
+```
+
+Neither ProtonDB nor the Deck report has a documented API (they are what those sites' own pages
+use), so a change on their side can stop the lookups; a source that fails keeps its last answer.
 
 ## Library layout
 
