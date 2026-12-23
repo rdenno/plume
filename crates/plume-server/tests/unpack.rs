@@ -1173,3 +1173,44 @@ async fn a_games_own_dlc_folder_of_plain_files_is_left_alone() {
         vec!["DLC/pack1/content.pak", "rpg.exe"]
     );
 }
+
+#[tokio::test]
+async fn deleting_an_unpacked_game_removes_its_archive_folder_and_unpacked_copy() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(
+                lib,
+                "Undertale/Undertale.zip",
+                &zip_bytes(&[("UNDERTALE.exe", b"MZ")]),
+            );
+            lib_write(lib, "loose.zip", &zip_bytes(&[("loose.exe", b"MZ")]));
+        },
+        |c| c.manage_library = true,
+    )
+    .await;
+    idle(&s).await;
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    let ids: Vec<&str> = games.iter().map(|g| g.id.as_str()).collect();
+    assert!(
+        ids.contains(&"undertale") && ids.contains(&"loose"),
+        "{ids:?}"
+    );
+    assert!(s.data.join("unpacked/undertale").is_dir());
+
+    for id in ["undertale", "loose"] {
+        let r = s
+            .client
+            .delete(s.url(&format!("/games/{id}")))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200, "{id}");
+    }
+    // Nothing left: not the archives, not the folder around one, not the unpacked copies.
+    assert!(!s.library.join("Undertale").exists());
+    assert!(!s.library.join("loose.zip").exists());
+    assert!(!s.data.join("unpacked/undertale").exists());
+    assert!(!s.data.join("unpacked/loose").exists());
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    assert!(games.is_empty());
+}

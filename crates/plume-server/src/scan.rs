@@ -248,6 +248,7 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
 
         // A plain folder (not the output of an unpacked archive or installer).
         let from_dir = dirs.root.as_ref() == Some(&dirs.meta_dir);
+        let plain_dir = dirs.meta_dir.clone();
         let meta_dir_name = dirs
             .meta_dir
             .file_name()
@@ -267,6 +268,28 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         if from_dir && !has_game_files(&inspected.manifest) {
             // Not a game (any more): listed games that became one are removed below.
             present.remove(&slug);
+            if state.config().manage_library {
+                let library = state.config().library_dir.clone();
+                let dir = plain_dir.clone();
+                let gone = tokio::task::spawn_blocking(move || {
+                    crate::library_admin::remove_leftover(
+                        &library,
+                        &dir,
+                        std::time::SystemTime::now(),
+                    )
+                })
+                .await?;
+                match gone {
+                    Ok(true) => {
+                        tracing::info!(game = %slug, dir = %plain_dir.display(), "removed a leftover folder with no game files");
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!(game = %slug, error = %e, "could not remove a leftover folder")
+                    }
+                }
+            }
             tracing::info!(game = %slug, "no game files in the folder; not listed");
             report.errors.push(format!(
                 "{slug}: no game files (only release info or images); not listed"
@@ -360,6 +383,12 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
     }
     if let Err(e) = state.refresh_override_schemas().await {
         tracing::warn!(error = %format!("{e:#}"), "achievement overrides failed");
+    }
+
+    // A wishlist item a game fulfilled goes with the game: it must not stay "available".
+    for item in prune_wishlist(pool).await? {
+        tracing::info!(item = item.id, title = %item.title, "wishlist item removed with its game");
+        events_out.push((events::WISHLIST_REMOVED, json!(item)));
     }
 
     let fulfilled = fulfil_wishlist(pool).await?;
@@ -459,6 +488,27 @@ struct MatchGame {
     title: String,
     igdb_id: Option<i64>,
     steam_appid: Option<i64>,
+}
+
+/// Removes `available` wishlist items whose game is no longer in the library (deleted, or a
+/// folder that turned out to hold no game). Returns them.
+async fn prune_wishlist(pool: &SqlitePool) -> anyhow::Result<Vec<WishlistItem>> {
+    let games: HashSet<String> = sqlx::query_as::<_, (String,)>("SELECT id FROM games")
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|(id,)| id)
+        .collect();
+    let mut out = Vec::new();
+    for row in db::list_wishlist(pool).await? {
+        let stale = row.status == WishlistStatus::Available.as_str()
+            && row.game_id.as_ref().is_some_and(|g| !games.contains(g));
+        if stale {
+            db::delete_wishlist(pool, row.id).await?;
+            out.push(row.into());
+        }
+    }
+    Ok(out)
 }
 
 /// Flip `wanted`/`downloading` wishlist items to `available` when a library game matches by

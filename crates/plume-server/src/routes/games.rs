@@ -155,6 +155,15 @@ pub async fn scan(State(state): State<AppState>) -> AppResult<Json<ScanReport>> 
     Ok(Json(state.scan().await?))
 }
 
+/// `DELETE /games/{id}`: delete the game from the library (needs `manage_library`); answers
+/// with the rescan that followed.
+pub async fn delete(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<ScanReport>> {
+    Ok(Json(crate::library_admin::delete_game(&state, &id).await?))
+}
+
 /// `POST /games/{id}/compat/refresh`: look the game's ProtonDB / Steam Deck rating up now.
 pub async fn compat_refresh(
     State(state): State<AppState>,

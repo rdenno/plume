@@ -48,6 +48,7 @@ Non-2xx responses carry an `ApiError` body:
 | GET | `/info` | `ServerInfo` (no auth) |
 | GET | `/games` | `GameInfo[]` sorted by title |
 | GET | `/games/{id}` | `GameInfo` |
+| DELETE | `/games/{id}` | `ScanReport` (deletes the game's folder, its archive/installer files and its unpacked copy, then rescans; `409` unless `manage_library` is on) |
 | GET | `/games/{id}/manifest` | `GameManifest` |
 | GET | `/games/{id}/files/{path}` | raw file; `Range`/`If-Range` supported |
 | GET | `/games/{id}/cover` | image (alias of `art/cover`), or 404 |

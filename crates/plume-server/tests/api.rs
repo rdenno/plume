@@ -1071,3 +1071,104 @@ async fn acquisition_progress_shows_on_wishlist_items_and_games() {
         .unwrap();
     assert_eq!(r.status(), 404);
 }
+
+#[tokio::test]
+async fn deleting_a_game_needs_manage_library() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    let r = s
+        .client
+        .delete(s.url("/games/hollow-knight"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 409);
+    assert!(s.library.join("hollow-knight/hk.exe").exists());
+}
+
+#[tokio::test]
+async fn a_deleted_game_leaves_no_folder_and_takes_its_wishlist_item_along() {
+    let s = TestServer::start_prepared(hk, |c| c.manage_library = true).await;
+    let r = s
+        .client
+        .post(s.url("/wishlist"))
+        .json(&json!({ "title": "Hollow Knight" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    s.state.scan().await.unwrap();
+    let wish: Vec<WishlistItem> = s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(wish[0].status, WishlistStatus::Available);
+
+    let r = s
+        .client
+        .delete(s.url("/games/hollow-knight"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let report: ScanReport = r.json().await.unwrap();
+    assert_eq!(report.removed, vec!["hollow-knight"]);
+    assert!(!s.library.join("hollow-knight").exists());
+    assert!(s.library.exists());
+    assert_eq!(
+        s.get("/games/hollow-knight").send().await.unwrap().status(),
+        404
+    );
+    let wish: Vec<WishlistItem> = s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(wish.is_empty(), "{wish:?}");
+    assert_eq!(
+        s.client
+            .delete(s.url("/games/hollow-knight"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+}
+
+#[tokio::test]
+async fn a_game_that_leaves_the_library_takes_its_fulfilled_wishlist_item_along() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    for title in ["Hollow Knight", "Silksong"] {
+        s.client
+            .post(s.url("/wishlist"))
+            .json(&json!({ "title": title }))
+            .send()
+            .await
+            .unwrap();
+    }
+    s.state.scan().await.unwrap();
+    // Deleted some other way (Questarr, by hand): the next scan notices.
+    std::fs::remove_dir_all(s.library.join("hollow-knight")).unwrap();
+    s.state.scan().await.unwrap();
+    let wish: Vec<WishlistItem> = s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        wish.iter()
+            .map(|w| (w.title.as_str(), w.status))
+            .collect::<Vec<_>>(),
+        vec![("Silksong", WishlistStatus::Wanted)]
+    );
+}

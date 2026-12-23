@@ -35,6 +35,9 @@ pub struct Config {
     pub tokens: Vec<String>,
     /// Seconds between background rescans; 0 disables them.
     pub scan_interval_secs: u64,
+    /// Let Plume change the library: delete a game from the dashboard, and remove a folder an
+    /// import or a delete left with no game files in it. The library must be mounted writable.
+    pub manage_library: bool,
     /// Maximum uncompressed save content per upload (also the compressed body limit).
     pub max_save_bytes: u64,
     /// Revisions kept per game (the head is always kept).
@@ -219,6 +222,7 @@ impl Default for Config {
             data_dir: PathBuf::from("./data"),
             tokens: Vec::new(),
             scan_interval_secs: 300,
+            manage_library: false,
             max_save_bytes: 512 * 1024 * 1024,
             save_retention: 50,
             webhooks: Vec::new(),

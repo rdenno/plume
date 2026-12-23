@@ -13,6 +13,7 @@ pub mod enrich;
 pub mod error;
 pub mod gameinfo;
 pub mod launch;
+pub mod library_admin;
 pub mod ludusavi;
 pub mod metadata;
 pub mod playtime;

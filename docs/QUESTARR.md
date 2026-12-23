@@ -198,4 +198,5 @@ cannot place it keeps notifying instead of guessing.
 | Plume: `.rar` game `failed`, `7z ... Unsupported Method` | server image without `unrar` ([SELF_HOSTING.md](SELF_HOSTING.md#archives-and-installers)) |
 | Plume: game `ready` but only a `setup_*.exe` inside, no launch target | server version that does not unpack installers wrapped in an archive |
 | Wishlist item marked `Questarr: no IGDB match` | Questarr matches by title through IGDB; rename the item to the IGDB title and wishlist it again |
-| Removing a wishlist item in Plume leaves the game in Questarr | by design: the bridge never deletes in Questarr |
+| Removing a wishlist item in Plume leaves the game in Questarr | the bridge removes it only while Questarr has not downloaded it yet (`REMOVE_UNWISHED`); a game you have stays |
+| Deleting a game leaves an empty folder or `codex.nfo` behind | turn on `manage_library` and mount the library writable ([SELF_HOSTING.md](SELF_HOSTING.md#deleting-games)) |
