@@ -12,6 +12,7 @@
   const info = $derived(game?.info);
   const act = $derived(store.activity[id]);
   const ready = $derived(game ? isReady(game) : true);
+  const gone = $derived(!!game?.removed_from_server);
   const st = $derived(info?.source?.status ?? "ready");
   const target = $derived(info ? launchTargetFor(info) : null);
   const busy = $derived(!!act || (!!game && !game.install && !ready));
@@ -33,6 +34,7 @@
   const label = $derived.by(() => {
     if (!game) return "";
     if (!act && !game.install && !ready) return statusLabel(st);
+    if (!act && gone) return "Uninstall…";
     if (!act) return game.install ? "Play" : "Install";
     if (act.kind === "installing") return act.progress?.phase === "finalizing" ? "Finalizing…" : act.verify ? "Verifying…" : "Installing…";
     if (act.kind === "syncing") return act.message || "Syncing…";
@@ -41,7 +43,8 @@
 
   function primary() {
     if (!game) return;
-    if (game.install) void store.play(id);
+    if (gone) onoptions(id);
+    else if (game.install) void store.play(id);
     else void store.install(id);
   }
 
@@ -68,6 +71,7 @@
         <div class="logo"><Art {info} kind="logo" alt={info.title}><h1>{info.title}</h1></Art></div>
         <div class="chips">
           {#if game.install}<span class="chip ok">Installed</span>{:else}<span class="chip">Not installed</span>{/if}
+          {#if gone}<span class="chip warn">Removed from server</span>{/if}
           {#if game.update_available}<span class="chip warn">Update available</span>{/if}
           {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
           {#if md?.rating != null}<span class="chip info">★ {Math.round(md.rating)}</span>{/if}
@@ -91,7 +95,7 @@
           {#if game.install && game.update_available && !busy}
             <button class="btn big" onclick={() => store.install(id)}>Update</button>
           {/if}
-          {#if game.install}
+          {#if game.install && !gone}
             <button class="btn big" disabled={busy} onclick={() => store.syncOnly(id)}>Sync saves</button>
           {/if}
           <button class="btn big" onclick={() => onoptions(id)}>Options</button>

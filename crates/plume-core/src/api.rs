@@ -529,6 +529,10 @@ pub struct ScanReport {
     /// Per-game errors (`slug: message`), e.g. invalid `plume.toml`.
     pub errors: Vec<String>,
     pub duration_ms: u64,
+    /// Games whose folder is still changing (an import copying into it) or just went missing:
+    /// left as they were, and looked at again once they settle.
+    #[serde(default)]
+    pub settling: Vec<String>,
 }
 
 /// Body POSTed to webhook URLs.

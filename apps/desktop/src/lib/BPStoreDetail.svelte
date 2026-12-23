@@ -25,7 +25,8 @@
   $effect(() => { void itemKey; void discover.loadItem(itemKey); });
 
   function onKey(a: string): boolean {
-    if (a === "x" && item) { void discover.toggleWishlist(item); return true; }
+    // A game you have is not wished for (removing an old wishlist entry still works).
+    if (a === "x" && item && (!item.owned_game_id || wid != null)) { void discover.toggleWishlist(item); return true; }
     return false;
   }
   function revealSim(e: FocusEvent) {
@@ -68,9 +69,11 @@
           {#if item.owned_game_id}
             <button class="btn primary big" data-autofocus onclick={() => onlibrary(item.owned_game_id!)}>View in library</button>
           {/if}
-          <button class="btn big" class:primary={!item.owned_game_id} data-autofocus={item.owned_game_id ? undefined : true} onclick={() => discover.toggleWishlist(item)}>
-            {wid != null ? "✓ On wishlist" : "♥ Add to wishlist"}
-          </button>
+          {#if !item.owned_game_id || wid != null}
+            <button class="btn big" class:primary={!item.owned_game_id} data-autofocus={item.owned_game_id ? undefined : true} onclick={() => discover.toggleWishlist(item)}>
+              {wid != null ? "✓ On wishlist" : "♥ Add to wishlist"}
+            </button>
+          {/if}
         </div>
       </div>
     </div>

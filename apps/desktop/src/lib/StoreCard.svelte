@@ -30,10 +30,12 @@
   {#if owned}
     <button class="own" title="In your library — open" onclick={() => discover.openOwned(owned)}>✓ In library</button>
   {/if}
+  {#if !owned || wid != null}
   <button class="heart" class:on={wid != null} title={wid != null ? "On your wishlist — remove" : "Add to wishlist"} aria-label={wid != null ? "Remove from wishlist" : "Add to wishlist"} aria-pressed={wid != null}
     onclick={() => discover.toggleWishlist(item)}>
     <svg viewBox="0 0 24 24" width="15" height="15" fill={wid != null ? "currentColor" : "none"} stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6a5.4 5.4 0 0 1 9.3 6c-2.3 4.4-9.3 9-9.3 9z" /></svg>
   </button>
+  {/if}
   {/if}
 </div>
 

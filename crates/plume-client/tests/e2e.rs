@@ -555,6 +555,14 @@ async fn full_scenario() {
     assert_eq!(view.info.playtime.sessions, 11);
 
     // --- uninstall -------------------------------------------------------------------
+    // B still has the save it kept out of the cancelled conflict: not uninstalled until the
+    // conflict is settled.
+    let err = b.plume.uninstall(GAME, true).await.unwrap_err();
+    assert!(err.to_string().contains("not in the cloud yet"), "{err}");
+    assert!(b.install_dir().join("data/big.bin").exists());
+    let ui = ScriptedUi::new();
+    ui.answer_conflict(ConflictChoice::UseCloud);
+    b.plume.sync_saves(GAME, ui).await.unwrap();
     b.plume.uninstall(GAME, true).await.unwrap();
     assert!(b.plume.installed().is_empty());
     assert!(!b.install_dir().exists());
@@ -585,6 +593,59 @@ async fn busy_guard_prevents_concurrent_operations() {
     let ok = [&r1, &r2].iter().filter(|r| r.is_ok()).count();
     // Either they truly overlapped (one Busy) or the first finished before the second began.
     assert!(ok >= 1 && busy + ok == 2, "{r1:?} {r2:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn local_uninstall_uploads_saves_and_deleted_games_stay_until_uninstalled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let library = make_library(root);
+    // A second game, so deleting the first does not empty the library.
+    write(&library.join("other/game.bin"), "other");
+    let data = root.join("sd");
+    let mut server = TestServer::start(&library, &data, 0);
+    let port = server.port;
+    let a = Device::new(root, "a", &server.url());
+    a.plume.install(GAME, NullProgress::arc()).await.unwrap();
+    a.script_next_save("played");
+    a.play(Arc::new(NoDialogs), false).await;
+    assert_eq!(a.plume.save_history(GAME).await.unwrap().len(), 1);
+
+    // Saves changed since the last sync: offline, the uninstall is refused and nothing goes.
+    write(&a.save_file(), "changed offline");
+    server.stop();
+    let err = a.plume.uninstall(GAME, false).await.unwrap_err();
+    assert!(err.to_string().contains("not uninstalled"), "{err}");
+    assert!(a.install_dir().join("data/big.bin").exists());
+    assert_eq!(a.plume.installed().len(), 1);
+
+    // Online again: they are uploaded first, then the game is removed.
+    let server = TestServer::start(&library, &data, port);
+    a.plume.uninstall(GAME, false).await.unwrap();
+    assert!(!a.install_dir().exists());
+    assert_eq!(a.plume.save_history(GAME).await.unwrap().len(), 2);
+
+    // Deleted from the server while installed: still listed, and it can be uninstalled.
+    a.plume.install(GAME, NullProgress::arc()).await.unwrap();
+    std::fs::remove_dir_all(library.join(GAME)).unwrap();
+    a.plume.scan_library().await.unwrap();
+    let games = a.plume.list_games().await.unwrap();
+    let g = games
+        .iter()
+        .find(|g| g.info.id == GAME)
+        .expect("still listed");
+    assert!(g.removed_from_server && g.install.is_some() && !g.update_available);
+    assert_eq!(g.info.title, "Test Game");
+    assert!(games
+        .iter()
+        .any(|g| g.info.id == "other" && !g.removed_from_server));
+    assert!(a.plume.game(GAME).await.unwrap().removed_from_server);
+    a.plume.uninstall(GAME, false).await.unwrap();
+    assert!(!a.install_dir().exists());
+    let games = a.plume.list_games().await.unwrap();
+    assert!(games.iter().all(|g| g.info.id != GAME));
+    assert!(matches!(a.plume.game(GAME).await, Err(Error::NotFound(_))));
+    drop(server);
 }
 
 // ---------------------------------------------------------------------------------------

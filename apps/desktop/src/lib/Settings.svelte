@@ -17,6 +17,8 @@
   let saving = $state(false);
   let result = $state<{ ok: boolean; text: string } | null>(null);
   const installedIds = $derived(store.games.filter((g) => g.install).map((g) => g.info.id));
+  // Games the server deleted have no artwork to add with; they can still be taken out of Steam.
+  const addableIds = $derived(store.games.filter((g) => g.install && !g.removed_from_server).map((g) => g.info.id));
 
   $effect(() => {
     if (!store.needsSetup() && !store.android) void store.loadSteam();
@@ -238,7 +240,7 @@
         <div class="row">
           <p class="muted small">Adds each installed game as a Steam shortcut with artwork. It launches through Plume (<code>--play</code>), so cloud saves sync even from Gaming Mode.</p>
           <div class="btns">
-            <button type="button" class="btn" disabled={!store.steam?.steam_root || !installedIds.length} onclick={() => store.addToSteam(installedIds)}>Add all installed games ({installedIds.length})</button>
+            <button type="button" class="btn" disabled={!store.steam?.steam_root || !addableIds.length} onclick={() => store.addToSteam(addableIds)}>Add all installed games ({addableIds.length})</button>
             <button type="button" class="btn ghost" disabled={!store.steam?.steam_root || !installedIds.length} onclick={() => store.removeFromSteam(installedIds)}>Remove</button>
           </div>
         </div>

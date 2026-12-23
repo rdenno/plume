@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { discover, SORTS, sortLabel } from "./discover-state.svelte";
   import StoreCard from "./StoreCard.svelte";
+  import Select from "./Select.svelte";
 
   let { scroller }: { scroller?: HTMLElement } = $props();
   const q = $derived(discover.browseQuery);
@@ -28,9 +29,11 @@
 <div class="browse">
   <aside aria-label="Filters">
     <label class="field"><span>Sort by</span>
-      <select value={q.sort ?? "trending"} onchange={(e) => discover.updateBrowse({ sort: e.currentTarget.value })}>
-        {#each SORTS as s}<option value={s.id}>{s.label}</option>{/each}
-      </select>
+      <Select
+        value={q.sort ?? "trending"}
+        onchange={(v) => discover.updateBrowse({ sort: v })}
+        options={SORTS.map((s) => ({ value: s.id, label: s.label }))}
+      />
     </label>
     <div class="toggles">
       <label class="tog"><input type="checkbox" checked={!!q.drm_free_only} onchange={(e) => discover.updateBrowse({ drm_free_only: e.currentTarget.checked || null })} /> DRM-free only</label>

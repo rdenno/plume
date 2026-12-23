@@ -37,7 +37,7 @@ async fn err_of(resp: reqwest::Response) -> (StatusCode, ApiError) {
 #[tokio::test]
 async fn scan_lists_games_and_manifest() {
     let s = TestServer::start_prepared(hk, |_| {}).await;
-    write_game(&s.library, "plain-game", &[("a.txt", b"hi")], None);
+    write_game(&s.library, "plain-game", &[("a.bin", b"hi")], None);
     // directories that yield no slug at all are skipped
     write_game(&s.library, "(+)", &[("a.txt", b"hi")], None);
 
@@ -173,6 +173,64 @@ async fn rescan_detects_changes_and_removals() {
         s.get("/games/hollow-knight").send().await.unwrap().status(),
         404
     );
+}
+
+#[tokio::test]
+async fn folders_without_game_files_are_not_games_and_do_not_fulfil_the_wishlist() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    for title in ["BioShock Remastered", "Undertale", "Hollow Knight"] {
+        let r = s
+            .client
+            .post(s.url("/wishlist"))
+            .json(&json!({ "title": title }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 201);
+    }
+    // What a failed import leaves behind, and a folder whose files were deleted.
+    write_game(
+        &s.library,
+        "BioShock Remastered",
+        &[("codex.nfo", b"release info"), ("cover.jpg", b"jpg")],
+        None,
+    );
+    std::fs::create_dir_all(s.library.join("Undertale")).unwrap();
+    let r = s.state.scan().await.unwrap();
+    assert!(r.added.is_empty(), "{r:?}");
+    assert_eq!(
+        r.errors
+            .iter()
+            .filter(|e| e.contains("no game files"))
+            .count(),
+        2,
+        "{r:?}"
+    );
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    assert_eq!(
+        games.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(),
+        vec!["hollow-knight"]
+    );
+    let wish: Vec<WishlistItem> = s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let status = |t: &str| wish.iter().find(|w| w.title == t).unwrap().status;
+    assert_eq!(status("BioShock Remastered"), WishlistStatus::Wanted);
+    assert_eq!(status("Undertale"), WishlistStatus::Wanted);
+    // In the library: fulfilled, so off the wishlist.
+    assert!(wish.iter().all(|w| w.title != "Hollow Knight"), "{wish:?}");
+
+    // A listed game whose files are deleted, leaving its release info, is removed.
+    std::fs::remove_file(s.library.join("hollow-knight/hk.exe")).unwrap();
+    std::fs::remove_dir_all(s.library.join("hollow-knight/data")).unwrap();
+    std::fs::write(s.library.join("hollow-knight/readme.txt"), b"hi").unwrap();
+    let r = s.state.scan().await.unwrap();
+    assert_eq!(r.removed, vec!["hollow-knight"], "{r:?}");
 }
 
 #[tokio::test]
@@ -650,11 +708,10 @@ async fn wishlist_crud_and_fulfilment() {
         .json()
         .await
         .unwrap();
-    assert_eq!(items.len(), 3);
-    let t = items.iter().find(|i| i.id == by_title.id).unwrap();
+    // Fulfilled items leave the wishlist; Celeste is still wanted.
     assert_eq!(
-        (t.status, t.game_id.as_deref()),
-        (WishlistStatus::Available, Some("hollow-knight"))
+        items.iter().map(|i| i.id).collect::<Vec<_>>(),
+        vec![celeste.id]
     );
 
     // Celeste appears in the library -> matched by steam appid even with a different title
@@ -666,7 +723,16 @@ async fn wishlist_crud_and_fulfilment() {
     );
     let report = s.state.scan().await.unwrap();
     assert_eq!(report.wishlist_fulfilled, vec![celeste.id]);
-    // already available items are not re-fulfilled
+    assert!(s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json::<Vec<WishlistItem>>()
+        .await
+        .unwrap()
+        .is_empty());
+    // fulfilled items are gone, so nothing is fulfilled twice
     assert!(s.state.scan().await.unwrap().wishlist_fulfilled.is_empty());
 }
 
@@ -708,9 +774,14 @@ async fn webhooks_are_delivered_with_signature() {
     let s = TestServer::start_with(|c| {
         c.webhooks = vec![plume_server::WebhookConfig {
             url: hook_url,
-            events: vec!["wishlist.added".into(), "library.game_added".into()],
+            events: vec![
+                "wishlist.added".into(),
+                "library.game_added".into(),
+                "library.game_removed".into(),
+            ],
             secret: Some("hunter2".into()),
         }];
+        c.manage_library = true;
     })
     .await;
 
@@ -743,6 +814,40 @@ async fn webhooks_are_delivered_with_signature() {
     assert_eq!(headers[HDR_EVENT], "library.game_added");
     let payload: WebhookPayload = serde_json::from_slice(&body).unwrap();
     assert_eq!(payload.data["game_id"], "new-game");
+
+    // Gone from the folder, or deleted on purpose: only the second says `deleted`.
+    async fn removed(rx: &mut mpsc::UnboundedReceiver<Msg>) -> serde_json::Value {
+        let (headers, body) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(headers[HDR_EVENT], "library.game_removed");
+        serde_json::from_slice::<WebhookPayload>(&body)
+            .unwrap()
+            .data
+    }
+    std::fs::remove_dir_all(s.library.join("new-game")).unwrap();
+    s.state.scan().await.unwrap();
+    let data = removed(&mut rx).await;
+    assert_eq!(
+        (data["game_id"].as_str(), data["deleted"].as_bool()),
+        (Some("new-game"), Some(false))
+    );
+    write_game(&s.library, "other-game", &[("a", b"1")], None);
+    s.state.scan().await.unwrap();
+    let _added = rx.recv().await;
+    let r = s
+        .client
+        .delete(s.url("/games/other-game"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let data = removed(&mut rx).await;
+    assert_eq!(
+        (data["game_id"].as_str(), data["deleted"].as_bool()),
+        (Some("other-game"), Some(true))
+    );
 
     // removal is not subscribed -> nothing arrives
     s.client.delete(s.url("/wishlist/1")).send().await.unwrap();
@@ -1013,4 +1118,197 @@ async fn acquisition_progress_shows_on_wishlist_items_and_games() {
         .await
         .unwrap();
     assert_eq!(r.status(), 404);
+}
+
+#[tokio::test]
+async fn deleting_a_game_needs_manage_library() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    let r = s
+        .client
+        .delete(s.url("/games/hollow-knight"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 409);
+    assert!(s.library.join("hollow-knight/hk.exe").exists());
+}
+
+#[tokio::test]
+async fn a_deleted_game_leaves_no_folder_and_takes_its_wishlist_item_along() {
+    let s = TestServer::start_prepared(hk, |c| c.manage_library = true).await;
+    let r = s
+        .client
+        .post(s.url("/wishlist"))
+        .json(&json!({ "title": "Hollow Knight" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    s.state.scan().await.unwrap();
+    let wish: Vec<WishlistItem> = s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    // Fulfilled by the game in the library: off the wishlist already.
+    assert!(wish.is_empty(), "{wish:?}");
+
+    let r = s
+        .client
+        .delete(s.url("/games/hollow-knight"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let report: ScanReport = r.json().await.unwrap();
+    assert_eq!(report.removed, vec!["hollow-knight"]);
+    assert!(!s.library.join("hollow-knight").exists());
+    assert!(s.library.exists());
+    assert_eq!(
+        s.get("/games/hollow-knight").send().await.unwrap().status(),
+        404
+    );
+    let wish: Vec<WishlistItem> = s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(wish.is_empty(), "{wish:?}");
+    assert_eq!(
+        s.client
+            .delete(s.url("/games/hollow-knight"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+}
+
+#[tokio::test]
+async fn a_game_that_leaves_the_library_takes_its_fulfilled_wishlist_item_along() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    for title in ["Hollow Knight", "Silksong"] {
+        s.client
+            .post(s.url("/wishlist"))
+            .json(&json!({ "title": title }))
+            .send()
+            .await
+            .unwrap();
+    }
+    s.state.scan().await.unwrap();
+    // Deleted some other way (Questarr, by hand): the next scan notices.
+    std::fs::remove_dir_all(s.library.join("hollow-knight")).unwrap();
+    s.state.scan().await.unwrap();
+    let wish: Vec<WishlistItem> = s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        wish.iter()
+            .map(|w| (w.title.as_str(), w.status))
+            .collect::<Vec<_>>(),
+        vec![("Silksong", WishlistStatus::Wanted)]
+    );
+}
+
+async fn listed(s: &TestServer) -> Vec<String> {
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    games.into_iter().map(|g| g.id).collect()
+}
+
+#[tokio::test]
+async fn a_folder_still_being_copied_is_listed_once_it_settles() {
+    let s = TestServer::start_prepared(|_| {}, |c| c.settle_secs = 2).await;
+    write_game(&s.library, "fresh", &[("game.bin", b"half")], None);
+    let report = s.state.scan().await.unwrap();
+    assert_eq!(report.settling, vec!["fresh"]);
+    assert!(report.added.is_empty());
+    assert!(listed(&s).await.is_empty());
+    // The rescan queued for it lists it, without anyone asking.
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    assert_eq!(listed(&s).await, vec!["fresh"]);
+    let before: GameInfo = s
+        .get("/games/fresh")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    // A new build being copied over it: devices keep getting the old one until it is quiet.
+    std::fs::write(s.library.join("fresh/game.bin"), b"newer build").unwrap();
+    let report = s.state.scan().await.unwrap();
+    assert_eq!(report.settling, vec!["fresh"]);
+    let during: GameInfo = s
+        .get("/games/fresh")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(during.manifest_hash, before.manifest_hash);
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    let report = s.state.scan().await.unwrap();
+    assert_eq!(report.updated, vec!["fresh"]);
+}
+
+#[tokio::test]
+async fn a_game_briefly_missing_keeps_its_place() {
+    let s = TestServer::start_prepared(hk, |c| c.settle_secs = 2).await;
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    s.state.scan().await.unwrap();
+    assert_eq!(listed(&s).await, vec!["hollow-knight"]);
+    // Questarr moves the old copy aside before copying a new one in.
+    let aside = s.library.join(".questarr-replaced");
+    std::fs::create_dir_all(&aside).unwrap();
+    std::fs::rename(s.library.join("hollow-knight"), aside.join("hollow-knight")).unwrap();
+    let report = s.state.scan().await.unwrap();
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert_eq!(report.settling, vec!["hollow-knight"]);
+    assert_eq!(listed(&s).await, vec!["hollow-knight"]);
+    // It does not come back: removed once it stayed away.
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    let report = s.state.scan().await.unwrap();
+    assert_eq!(report.removed, vec!["hollow-knight"]);
+}
+
+#[tokio::test]
+async fn an_empty_library_keeps_every_game() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            hk(lib);
+            write_game(lib, "celeste", &[("celeste.bin", b"c")], None);
+        },
+        |_| {},
+    )
+    .await;
+    assert_eq!(listed(&s).await.len(), 2);
+    for d in ["hollow-knight", "celeste"] {
+        std::fs::remove_dir_all(s.library.join(d)).unwrap();
+    }
+    let report = s.state.scan().await.unwrap();
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert!(
+        report.errors.iter().any(|e| e.contains("missing or empty")),
+        "{:?}",
+        report.errors
+    );
+    assert_eq!(listed(&s).await.len(), 2);
+    // One game coming back is enough to trust the folder again.
+    write_game(&s.library, "celeste", &[("celeste.bin", b"c")], None);
+    let report = s.state.scan().await.unwrap();
+    assert_eq!(report.removed, vec!["hollow-knight"]);
 }

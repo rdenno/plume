@@ -213,6 +213,8 @@ class Store {
   }
 
   private updating = false;
+  /** Automatic updates that failed: not retried before `until`; `delay` doubles per failure. */
+  private updateFailures: Record<string, { until: number; delay: number }> = {};
 
   async quietRefresh() {
     try {
@@ -224,24 +226,44 @@ class Store {
     await this.runAutoUpdates();
   }
 
-  /** Install new builds of installed games, one at a time, never while one is in use. */
+  /**
+   * Install new builds of installed games, one at a time, never while one is in use. A game
+   * that is busy (running from a Steam shortcut, say) is skipped until the next round; one that
+   * fails is retried after 1 minute, doubling up to 1 hour, and its error shows only once.
+   */
   async runAutoUpdates() {
     if (!this.autoUpdate || this.updating) return;
     this.updating = true;
+    const tried = new Set<string>();
     try {
       for (;;) {
+        const now = Date.now();
         const g = this.games.find(
-          (x) => x.install && x.update_available && !this.activity[x.info.id] && (x.info.source?.status ?? "ready") === "ready",
+          (x) =>
+            x.install &&
+            x.update_available &&
+            !x.removed_from_server &&
+            !this.activity[x.info.id] &&
+            (x.info.source?.status ?? "ready") === "ready" &&
+            !tried.has(x.info.id) &&
+            (this.updateFailures[x.info.id]?.until ?? 0) <= now,
         );
         if (!g) break;
         const id = g.info.id;
+        tried.add(id);
         this.activity[id] = { kind: "installing", progress: null, verify: false };
         try {
           await api.install(id);
+          delete this.updateFailures[id];
           this.toast("success", `Updated ${g.info.title}`);
         } catch (e) {
-          this.fail(e);
-          break;
+          const msg = errMsg(e);
+          if (!/is busy/.test(msg)) {
+            const prev = this.updateFailures[id];
+            const delay = prev ? Math.min(prev.delay * 2, 3_600_000) : 60_000;
+            this.updateFailures[id] = { until: Date.now() + delay, delay };
+            if (!prev) this.toast("error", `Couldn't update ${g.info.title}: ${msg}. Plume will keep trying in the background.`);
+          }
         } finally {
           delete this.activity[id];
           await this.reloadGame(id);
@@ -395,6 +417,7 @@ class Store {
     this.activity[id] = { kind: "installing", progress: null, verify };
     try {
       await (verify ? api.verify(id) : api.install(id));
+      delete this.updateFailures[id];
       this.toast("success", verify ? "Verification complete" : "Install complete");
     } catch (e) {
       this.fail(e);
@@ -405,13 +428,23 @@ class Store {
   }
 
   async uninstall(id: string, removePrefix: boolean) {
+    const gone = !!this.games.find((g) => g.info.id === id)?.removed_from_server;
     try {
       await api.uninstall(id, removePrefix);
       this.toast("success", "Uninstalled");
     } catch (e) {
       this.fail(e);
+      await this.reloadGame(id);
+      return;
     }
-    await this.reloadGame(id);
+    delete this.updateFailures[id];
+    if (gone) {
+      // Nothing left of it anywhere: drop it from the list.
+      this.games = this.games.filter((g) => g.info.id !== id);
+      if (this.selectedId === id) this.selectedId = null;
+    } else {
+      await this.reloadGame(id);
+    }
   }
 
   async play(id: string) {

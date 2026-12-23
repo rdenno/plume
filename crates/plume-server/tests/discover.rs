@@ -958,19 +958,24 @@ async fn wishlist_from_item_is_idempotent() {
 }
 
 #[tokio::test]
-async fn wishlisting_an_owned_game_marks_it_available() {
+async fn an_owned_game_cannot_be_wishlisted() {
     let (s, _m, _) = start(|lib| write_game(lib, "baldurs-gate-3", &[("a.bin", b"x")], None)).await;
-    let w: WishlistItem = s
+    let r = s
         .client
         .post(s.url("/discover/items/gog:1456460669/wishlist"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 409);
+    let w: Vec<WishlistItem> = s
+        .get("/wishlist")
         .send()
         .await
         .unwrap()
         .json()
         .await
         .unwrap();
-    assert_eq!(w.status, WishlistStatus::Available);
-    assert_eq!(w.game_id.as_deref(), Some("baldurs-gate-3"));
+    assert!(w.is_empty());
 }
 
 async fn db_count(s: &TestServer, table: &str) -> i64 {

@@ -77,9 +77,12 @@ Save upload (`PUT .../saves`) headers: `x-plume-parent-rev` (absent/empty = none
    Fire `save.uploaded`.
 
 Scan: new dir → `library.game_added`; changed manifest → `library.game_updated`; dir gone →
-`library.game_removed`. Wishlist items in `wanted`/`downloading` are flipped to `available`
-(with `game_id`) when a game matches by `igdb_id`, `steam_appid`, slug, or
-`plume_core::meta::normalize_title(title)`.
+`library.game_removed` (`{game_id, deleted}`, plus `title` and `library_paths` when `deleted`).
+Plain folders are published only after `settle_secs` without changes, and a vanished one is removed
+only after `settle_secs` away; an empty or missing library never removes two or more games.
+Wishlist items in `wanted`/`downloading` are fulfilled and removed (`wishlist.removed`, the item
+as `available` with `game_id`) when a ready game matches through `library_match` (ids first; title
+with edition words stripped when no id contradicts it).
 
 Webhooks: POST JSON `WebhookPayload`, headers `x-plume-event`, optional `x-plume-signature`,
 fire-and-forget with 3 retries/backoff, 10 s timeout.
@@ -119,11 +122,11 @@ impl Plume {
     pub fn config(&self) -> Config;
     pub fn set_config(&self, config: Config) -> Result<()>;   // also persists if loaded from disk
     pub async fn server_info(&self) -> Result<ServerInfo>;
-    pub async fn list_games(&self) -> Result<Vec<GameView>>;
-    pub async fn game(&self, id: &str) -> Result<GameView>;
+    pub async fn list_games(&self) -> Result<Vec<GameView>>;  // + installed games the server deleted
+    pub async fn game(&self, id: &str) -> Result<GameView>;   // 404 + installed: removed_from_server
     pub async fn install(&self, id: &str, progress: Arc<dyn ProgressSink>) -> Result<InstallReport>;
     pub async fn verify(&self, id: &str, progress: Arc<dyn ProgressSink>) -> Result<InstallReport>;
-    pub async fn uninstall(&self, id: &str, remove_prefix: bool) -> Result<()>;
+    pub async fn uninstall(&self, id: &str, remove_prefix: bool) -> Result<()>; // uploads changed saves first, or fails
     pub async fn sync_saves(&self, id: &str, ui: Arc<dyn SyncUi>) -> Result<SyncOutcome>;
     pub async fn play(&self, id: &str, ui: Arc<dyn SyncUi>, opts: PlayOptions) -> Result<PlayReport>;
     pub async fn save_history(&self, id: &str) -> Result<Vec<SaveRevision>>;
@@ -136,7 +139,8 @@ impl Plume {
 }
 
 pub struct GameView { pub info: GameInfo, pub install: Option<InstallRecord>,
-                      pub update_available: bool, pub pending_upload: bool }
+                      pub update_available: bool, pub pending_upload: bool,
+                      pub removed_from_server: bool } // installed here, gone from the server
 pub struct InstallRecord { pub game_id: String, pub title: String, pub install_dir: PathBuf,
     pub version: Option<String>, pub manifest_hash: String, pub installed_at: i64,
     pub size_bytes: u64, pub last_synced_rev: Option<String>, pub last_synced_at: Option<i64>,

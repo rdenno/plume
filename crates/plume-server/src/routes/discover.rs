@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use plume_core::api::{
     events, BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome,
-    NewWishlistItem, WishlistItem, WishlistStatus,
+    NewWishlistItem, WishlistItem,
 };
 use serde_json::json;
 
@@ -34,7 +34,7 @@ fn map_err(e: anyhow::Error) -> AppError {
 }
 
 pub async fn home(State(state): State<AppState>) -> AppResult<Json<DiscoverHome>> {
-    let ann = Annotator::load(state.db()).await?;
+    let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
     let home = service(&state)?.home(&ann).await.map_err(map_err)?;
     Ok(Json(home))
 }
@@ -44,7 +44,7 @@ pub async fn browse(
     Query(q): Query<BrowseQuery>,
 ) -> AppResult<Json<BrowsePage>> {
     let mut page = service(&state)?.browse(&q).await.map_err(map_err)?;
-    let ann = Annotator::load(state.db()).await?;
+    let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
     let searching = q.q.as_deref().is_some_and(|s| !s.trim().is_empty());
     discover::annotate_page(&ann, &mut page, searching);
     Ok(Json(page))
@@ -59,7 +59,7 @@ pub async fn item(
     Path(key): Path<String>,
 ) -> AppResult<Json<DiscoverDetail>> {
     let mut d = service(&state)?.detail(&key).await.map_err(map_err)?;
-    let ann = Annotator::load(state.db()).await?;
+    let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
     discover::annotate_detail(&ann, &mut d);
     if let Some(appid) = d.item.steam_appid {
         d.linux_compat = state.compat_for(appid).await;
@@ -79,11 +79,18 @@ pub async fn wishlist(
     let detail = service(&state)?.detail(&key).await.map_err(map_err)?;
     let item = detail.item;
     let _guard = WISHLIST_LOCK.lock().await;
-    let ann = Annotator::load(state.db()).await?;
+    let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
     if let Some(id) = ann.wishlisted(&item) {
         if let Some(row) = db::get_wishlist(state.db(), id).await? {
             return Ok((StatusCode::OK, Json(row.into())));
         }
+    }
+    if ann.owned(&item).is_some() {
+        // A game you have is not wished for: it would leave the wishlist on the next scan.
+        return Err(AppError::InvalidState(format!(
+            "{} is already in your library",
+            item.title
+        )));
     }
     let provider = key.split(':').next().unwrap_or_default();
     let store_url = item
@@ -104,15 +111,9 @@ pub async fn wishlist(
     };
     let now = chrono::Utc::now().timestamp();
     let id = db::insert_wishlist(state.db(), &new, now).await?;
-    let mut row = db::get_wishlist(state.db(), id)
+    let row = db::get_wishlist(state.db(), id)
         .await?
         .ok_or_else(|| AppError::Internal(anyhow::anyhow!("inserted wishlist row vanished")))?;
-    if let Some(game) = ann.owned(&item) {
-        // Already in the library: the item is immediately available.
-        row.status = WishlistStatus::Available.as_str().to_string();
-        row.game_id = Some(game);
-        db::update_wishlist(state.db(), &row).await?;
-    }
     let out: WishlistItem = row.into();
     state.webhooks().fire(events::WISHLIST_ADDED, json!(out));
     Ok((StatusCode::CREATED, Json(out)))

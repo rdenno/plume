@@ -43,6 +43,7 @@
           {#if act?.kind === "installing"}<span class="st">{pct(g.info.id)}%</span>
           {:else if act?.kind === "running"}<span class="st run">▶</span>
           {:else if !isReady(g)}<span class="st" class:bad={g.info.source?.status === "failed"} class:warn={g.info.source?.status === "unsupported"} title={g.info.source?.status}>{g.info.source?.status === "failed" ? "✕" : g.info.source?.status === "unsupported" ? "!" : "…"}</span>
+          {:else if g.removed_from_server}<span class="st warn" title="Removed from server">!</span>
           {:else if g.update_available}<span class="st warn" title="Update available">●</span>
           {:else if g.pending_upload}<span class="st" title="Saves pending upload">↑</span>{/if}
         </button>

@@ -223,7 +223,7 @@ async fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 impl AppState {
-    fn enrichment_active(&self) -> bool {
+    pub(crate) fn enrichment_active(&self) -> bool {
         let m = &self.config().metadata;
         m.enabled && (m.steam || m.igdb_configured())
     }
@@ -281,6 +281,9 @@ impl AppState {
                         }
                     }
                     q.done(&id);
+                    if let Err(e) = crate::scan::fulfil_now(&st).await {
+                        tracing::warn!(error = %format!("{e:#}"), "wishlist fulfilment failed");
+                    }
                     let delay = st.config().metadata.request_delay_ms;
                     if delay > 0 {
                         tokio::time::sleep(Duration::from_millis(delay)).await;
