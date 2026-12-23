@@ -1705,3 +1705,87 @@ exec sleep 60"#,
         g.source.message
     );
 }
+
+/// Fake Wine for a FitGirl-style install: unpacks a game with its checksum list, then starts
+/// QuickSFV and the DirectX web installer, which (like the real ones) wait for a click.
+#[cfg(target_os = "linux")]
+fn fake_wine_with_helpers(dir: &Path, damaged: bool) -> (String, String) {
+    let wine = dir.join("wine");
+    let sum = if damaged {
+        "00000000000000000000000000000000"
+    } else {
+        "$(md5sum \"$g/Game.exe\" | cut -d' ' -f1)"
+    };
+    std::fs::write(
+        &wine,
+        format!(
+            r#"#!/bin/bash
+d="$WINEPREFIX/dosdevices"
+if [ "$1" = wineboot ]; then mkdir -p "$d"; exit 0; fi
+g="$d/e:/game"; mkdir -p "$g/_Redist"; echo game > "$g/Game.exe"
+printf '%s *..\\Game.exe\r\n' "{sum}" > "$g/_Redist/fitgirl.md5"
+(exec -a 'E:\game\_Redist\QuickSFV.exe' sleep 300) & wait $!
+(exec -a 'C:\users\plume\Temp\dx\dxwebsetup.exe' sleep 300) & wait $!
+exit 0
+"#
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&wine, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let xvfb = dir.join("xvfb-run");
+    script(&xvfb, "[ \"$1\" = -a ] && shift\nexec \"$@\"");
+    (
+        wine.to_string_lossy().into_owned(),
+        xvfb.to_string_lossy().into_owned(),
+    )
+}
+
+#[cfg(target_os = "linux")]
+async fn install_with_helpers(damaged: bool) -> (GameInfo, Vec<String>, Duration) {
+    let tools = tempfile::tempdir().unwrap();
+    let (wine, xvfb) = fake_wine_with_helpers(tools.path(), damaged);
+    let started = std::time::Instant::now();
+    let s = TestServer::start_full(
+        |lib| write_repack(lib, "Helpers [FitGirl Repack]"),
+        |_| {},
+        |c| {
+            c.unpack.run_installers = true;
+            c.unpack.wine = wine.clone();
+            c.unpack.xvfb_run = xvfb.clone();
+        },
+    )
+    .await;
+    idle(&s).await;
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    let g = games.into_iter().next().unwrap();
+    let paths = if g.source.status == UnpackStatus::Ready {
+        manifest_paths(&s, &g.id).await
+    } else {
+        Vec::new()
+    };
+    (g, paths, started.elapsed())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_repacks_checks_and_redistributables_do_not_hold_up_the_install() {
+    let (g, paths, took) = install_with_helpers(false).await;
+    assert_eq!(
+        g.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        g.source.message
+    );
+    assert!(paths.contains(&"Game.exe".to_string()), "{paths:?}");
+    assert!(took < Duration::from_secs(25), "{took:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_damaged_repack_install_fails_its_checksums() {
+    let (g, _, _) = install_with_helpers(true).await;
+    assert_eq!(g.source.status, UnpackStatus::Failed);
+    let m = g.source.message.unwrap_or_default();
+    assert!(m.contains("do not match") && m.contains("Game.exe"), "{m}");
+}

@@ -710,7 +710,7 @@ fn run_installer(file: &Path, out: &Path, cfg: &UnpackConfig) -> Res<()> {
         if let Some(dir) = file.parent() {
             cmd.current_dir(dir);
         }
-        wait_with_timeout(cmd, timeout, &name, None, stall_watch(out, cfg))?
+        wait_with_timeout(cmd, timeout, &name, None, stall_watch(out, cfg), None)?
     } else {
         wine_install(file, out, cfg, timeout, &name)?
     };
@@ -818,6 +818,7 @@ fn wine_install(
             "wineboot",
             None,
             None,
+            None,
         )?;
         // Only the installer's folder and the staging directory are visible as drives.
         let dosdevices = prefix.join("dosdevices");
@@ -833,7 +834,18 @@ fn wine_install(
             .arg(format!("/DIR=E:\\{INSTALL_SUBDIR}"))
             .current_dir(src);
         let log = prefix.join("installer.log");
-        wait_with_timeout(cmd, timeout, name, Some(&log), stall_watch(out, cfg))
+        let helpers = Helpers {
+            prefix: &prefix,
+            drives: [('d', src), ('e', out)],
+        };
+        wait_with_timeout(
+            cmd,
+            timeout,
+            name,
+            Some(&log),
+            stall_watch(out, cfg),
+            Some(&helpers),
+        )
     })();
     // Installers leave helpers running (wineserver, services): stop them, then drop the prefix.
     let mut kill = Command::new(&wine);
@@ -861,6 +873,212 @@ fn link_dir(_target: &Path, _link: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other("Wine drives need symlinks"))
 }
 
+// ---- a repack's post-install helpers --------------------------------------------------------
+
+/// How often the processes of an installer's Wine prefix are looked at.
+const HELPERS_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Redistributable installers (DirectX, Visual C++, .NET, ...) a repack runs after it unpacked
+/// the game. They would only install into the throwaway prefix, and they wait for clicks.
+const REDIST_NAMES: &[&str] = &[
+    "dxwebsetup",
+    "dxwsetup",
+    "dxsetup",
+    "directx",
+    "vcredist",
+    "vc_redist",
+    "vc-redist",
+    "dotnetfx",
+    "ndp4",
+    "netfx",
+    "windowsdesktop-runtime",
+    "dotnet-runtime",
+    "oalinst",
+    "physx",
+    "xnafx",
+];
+
+/// What a process of the installer's prefix is, by its Windows path.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Helper {
+    /// QuickSFV checking the installed files against the repack's `.md5` list: done, it shows
+    /// its result in a window that waits for a click.
+    Verifier,
+    Redist,
+}
+
+pub(crate) fn classify_helper(argv0: &str) -> Option<Helper> {
+    let lower = argv0.to_ascii_lowercase().replace('/', "\\");
+    let base = lower.rsplit('\\').next().unwrap_or(&lower);
+    if !base.ends_with(".exe") {
+        return None;
+    }
+    if base == "quicksfv.exe" {
+        return Some(Helper::Verifier);
+    }
+    let in_redist = [
+        "\\_redist\\",
+        "\\__redist\\",
+        "\\redist\\",
+        "\\_commonredist\\",
+    ]
+    .iter()
+    .any(|d| lower.contains(d));
+    (in_redist || REDIST_NAMES.iter().any(|n| base.starts_with(n))).then_some(Helper::Redist)
+}
+
+/// The installer's Wine prefix and its drives, to find and judge the helpers it starts.
+struct Helpers<'a> {
+    prefix: &'a Path,
+    drives: [(char, &'a Path); 2],
+}
+
+impl Helpers<'_> {
+    /// A Windows path (`E:\game\_Redist`) as a path on the server, for the mapped drives.
+    fn unix_path(&self, win: &str) -> Option<PathBuf> {
+        let mut chars = win.chars();
+        let letter = chars.next()?.to_ascii_lowercase();
+        if chars.next() != Some(':') {
+            return None;
+        }
+        let (_, root) = self.drives.iter().find(|(l, _)| *l == letter)?;
+        let rest = &win[2..];
+        let mut p = root.to_path_buf();
+        for part in rest.split(['\\', '/']).filter(|s| !s.is_empty()) {
+            if part == ".." {
+                return None;
+            }
+            p.push(part);
+        }
+        Some(p)
+    }
+
+    /// End the helpers running now. `Ok(true)` when one was handled; `Err` when the repack's
+    /// checksums show a damaged install.
+    fn handle(&self, handled: &mut std::collections::HashSet<u32>) -> Res<bool> {
+        let mut any = false;
+        for (pid, argv0) in prefix_processes(self.prefix) {
+            if handled.contains(&pid) {
+                continue;
+            }
+            let Some(kind) = classify_helper(&argv0) else {
+                continue;
+            };
+            handled.insert(pid);
+            any = true;
+            if kind == Helper::Verifier {
+                let dir = argv0
+                    .rsplit_once(['\\', '/'])
+                    .and_then(|(d, _)| self.unix_path(d));
+                match dir.map(|d| verify_md5_lists(&d, self.drives[1].1)) {
+                    Some(Ok(0)) | None => {
+                        tracing::warn!("repack checksum list not found; its check is skipped")
+                    }
+                    Some(Ok(n)) => tracing::info!(files = n, "repack checksums verified"),
+                    Some(Err(e)) => return Err(e),
+                }
+            } else {
+                tracing::info!(helper = %argv0, "skipping a repack's redistributable installer");
+            }
+            end_process(pid);
+        }
+        Ok(any)
+    }
+}
+
+/// Processes running in `prefix` (by their `WINEPREFIX`), with their first argument: the
+/// Windows path of the program under Wine.
+#[cfg(target_os = "linux")]
+fn prefix_processes(prefix: &Path) -> Vec<(u32, String)> {
+    let want = format!("WINEPREFIX={}", prefix.display()).into_bytes();
+    let Ok(rd) = fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    rd.flatten()
+        .filter_map(|e| {
+            let pid: u32 = e.file_name().to_str()?.parse().ok()?;
+            let env = fs::read(e.path().join("environ")).ok()?;
+            if !env.split(|b| *b == 0).any(|v| v == want.as_slice()) {
+                return None;
+            }
+            let cmd = fs::read(e.path().join("cmdline")).ok()?;
+            let argv0 = cmd.split(|b| *b == 0).next()?;
+            Some((pid, String::from_utf8_lossy(argv0).into_owned()))
+        })
+        .collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn prefix_processes(_prefix: &Path) -> Vec<(u32, String)> {
+    Vec::new()
+}
+
+#[cfg(unix)]
+fn end_process(pid: u32) {
+    if let Ok(pid) = i32::try_from(pid) {
+        // SAFETY: kill(2) only sends a signal; the pid belongs to this installer's prefix.
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn end_process(_pid: u32) {}
+
+/// Check the files listed in every `.md5` file of `dir` (QuickSFV's lists: `<md5> *<path>`,
+/// paths relative to the list, Windows separators). Files must lie inside `root`. Returns how
+/// many were checked.
+pub(crate) fn verify_md5_lists(dir: &Path, root: &Path) -> Res<usize> {
+    use md5::{Digest, Md5};
+    let root = root.canonicalize()?;
+    let mut checked = 0;
+    let mut bad: Vec<String> = Vec::new();
+    let lists = fs::read_dir(dir)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("md5")));
+    for list in lists {
+        let text = String::from_utf8_lossy(&fs::read(&list)?).into_owned();
+        for line in text.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+                continue;
+            }
+            let Some((want, name)) = line.split_once(char::is_whitespace) else {
+                continue;
+            };
+            let name = name.trim_start().trim_start_matches('*').replace('\\', "/");
+            let path = dir.join(&name);
+            let ok = path
+                .canonicalize()
+                .ok()
+                .filter(|p| p.starts_with(&root))
+                .and_then(|p| {
+                    let mut f = File::open(p).ok()?;
+                    let mut h = Md5::new();
+                    std::io::copy(&mut f, &mut h).ok()?;
+                    Some(hex::encode(h.finalize()))
+                })
+                .is_some_and(|got| got.eq_ignore_ascii_case(want));
+            checked += 1;
+            if !ok {
+                bad.push(name);
+            }
+        }
+    }
+    if bad.is_empty() {
+        return Ok(checked);
+    }
+    let shown: Vec<&str> = bad.iter().take(3).map(String::as_str).collect();
+    Err(UnpackError::failed(format!(
+        "{} of {checked} installed files do not match the repack's checksums ({}{}): the \
+         download is damaged",
+        bad.len(),
+        shown.join(", "),
+        if bad.len() > 3 { ", ..." } else { "" }
+    )))
+}
+
 /// A directory an installer should keep writing to, and how long it may stay unchanged.
 struct Stall<'a> {
     dir: &'a Path,
@@ -883,6 +1101,7 @@ fn wait_with_timeout(
     what: &str,
     log: Option<&Path>,
     stall: Option<Stall<'_>>,
+    helpers: Option<&Helpers<'_>>,
 ) -> Res<Option<i32>> {
     use std::process::Stdio;
     match log {
@@ -905,9 +1124,26 @@ fn wait_with_timeout(
         .map(|s| (s.after / 4).min(std::time::Duration::from_secs(30)));
     let mut seen = (stall.as_ref().map_or(0, |s| tree_size(s.dir)), start);
     let mut checked = start;
+    let mut handled = std::collections::HashSet::new();
+    let mut helpers_checked = start;
     loop {
         if let Some(st) = child.try_wait()? {
             return Ok((!st.success()).then(|| st.code().unwrap_or(-1)));
+        }
+        if let Some(h) = helpers {
+            if helpers_checked.elapsed() >= HELPERS_EVERY {
+                match h.handle(&mut handled) {
+                    // Checking checksums writes nothing: that is not a stall.
+                    Ok(true) => seen.1 = std::time::Instant::now(),
+                    Ok(false) => {}
+                    Err(e) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(e);
+                    }
+                }
+                helpers_checked = std::time::Instant::now();
+            }
         }
         if let (Some(s), Some(every)) = (&stall, check_every) {
             if checked.elapsed() >= every {
@@ -1585,5 +1821,78 @@ mod total_tests {
             fs::write(tmp.path().join(n), vec![0u8; len]).unwrap();
         }
         assert_eq!(repack_len(&tmp.path().join("setup.exe")), 210);
+    }
+}
+
+#[cfg(test)]
+mod helper_tests {
+    use super::*;
+
+    #[test]
+    fn post_install_helpers_are_recognised() {
+        assert_eq!(
+            classify_helper(r"E:\game\_Redist\QuickSFV.exe"),
+            Some(Helper::Verifier)
+        );
+        assert_eq!(
+            classify_helper(r"E:\game\_Redist\dxwebsetup.exe"),
+            Some(Helper::Redist)
+        );
+        assert_eq!(
+            classify_helper(r"C:\users\plume\Temp\IXP000.TMP\dxwsetup.exe"),
+            Some(Helper::Redist)
+        );
+        assert_eq!(
+            classify_helper(r"C:\ProgramData\Package Cache\x\VC_redist.x64.exe"),
+            Some(Helper::Redist)
+        );
+        // The installer itself, its decompressors and Wine's own programs are left alone.
+        for keep in [
+            r"D:\setup.exe",
+            r"C:\users\plume\Temp\is-L40D6.tmp\CLS-srep_x64.exe",
+            r"C:\windows\system32\services.exe",
+            "/usr/lib/wine/wineserver64",
+        ] {
+            assert_eq!(classify_helper(keep), None, "{keep}");
+        }
+    }
+
+    #[test]
+    fn repack_checksums() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("game");
+        fs::create_dir_all(root.join("_Redist")).unwrap();
+        fs::create_dir_all(root.join("Data")).unwrap();
+        fs::write(root.join("Game.exe"), b"game").unwrap();
+        fs::write(root.join("Data/a.pak"), b"pak").unwrap();
+        let list = |entries: &str| fs::write(root.join("_Redist/fitgirl.md5"), entries).unwrap();
+        let good = |s: &str| {
+            use md5::{Digest, Md5};
+            hex::encode(Md5::digest(s.as_bytes()))
+        };
+        // CRLF and a comment, as QuickSFV writes them.
+        list(&format!(
+            "; made by QuickSFV\r\n{} *..\\Game.exe\r\n{} *..\\Data\\a.pak\r\n",
+            good("game"),
+            good("pak")
+        ));
+        assert_eq!(
+            verify_md5_lists(&root.join("_Redist"), tmp.path()).unwrap(),
+            2
+        );
+        // A damaged file, and one outside the game, fail.
+        list(&format!(
+            "{} *..\\Game.exe\r\n{} *..\\Data\\a.pak\r\n",
+            good("game"),
+            good("other")
+        ));
+        let e = verify_md5_lists(&root.join("_Redist"), tmp.path()).unwrap_err();
+        assert!(
+            matches!(&e, UnpackError::Failed(m) if m.contains("Data/a.pak")),
+            "{e:?}"
+        );
+        fs::write(tmp.path().join("outside.txt"), b"x").unwrap();
+        list(&format!("{} *..\\..\\..\\outside.txt\r\n", good("x")));
+        assert!(verify_md5_lists(&root.join("_Redist"), &root).is_err());
     }
 }
