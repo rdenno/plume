@@ -70,25 +70,20 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$toolchain/aarch64-linux-android24-clang"
           cargo clippy --target aarch64-linux-android -- -D warnings
 
-      # A stable signature lets a newer APK update the installed one. With the repository
-      # secrets set, the release key is used; otherwise a cached debug key.
-      - name: Keep the debug signing key between runs
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: plume-android-debug-keystore
+      # Only an APK signed with the same key can update an installed one, so every release is
+      # signed with the release key from the repository secrets. Without them (a fork, say)
+      # builds get a throwaway debug key, and a release refuses to.
       - name: Prepare signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          RELEASE: ${{ github.ref == 'refs/heads/main' }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
             echo "PLUME_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
-          elif [ ! -f "$HOME/.android/debug.keystore" ]; then
-            mkdir -p "$HOME/.android"
-            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" \
-              -storepass android -keypass android -alias androiddebugkey \
-              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          elif [ "$RELEASE" = true ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not set: a release APK signed with another key cannot update the installed app"
+            exit 1
           fi
 
       - name: Build APK
