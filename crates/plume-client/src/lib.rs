@@ -524,17 +524,37 @@ impl Plume {
         self.inner.api().info().await
     }
 
-    /// All library games, merged with local install state.
+    /// All library games, merged with local install state. Games installed here that the
+    /// server no longer has come last, marked [`GameView::removed_from_server`].
     pub async fn list_games(&self) -> Result<Vec<GameView>> {
         self.flush_pending().await;
         let infos = self.inner.api().games().await?;
-        Ok(infos.into_iter().map(|i| self.view(i)).collect())
+        let on_server: HashSet<String> = infos.iter().map(|i| i.id.clone()).collect();
+        let mut views: Vec<GameView> = infos.into_iter().map(|i| self.view(i)).collect();
+        let mut gone: Vec<InstallRecord> = self.inner.read_state(|s| {
+            s.games
+                .values()
+                .filter(|r| !on_server.contains(&r.game_id))
+                .cloned()
+                .collect()
+        });
+        gone.sort_by(|a, b| a.title.cmp(&b.title));
+        views.extend(gone.into_iter().map(|r| self.removed_view(r)));
+        Ok(views)
     }
 
-    /// One library game.
+    /// One library game, or one installed here that the server no longer has.
     pub async fn game(&self, id: &str) -> Result<GameView> {
-        let info = self.inner.api().game(id).await?;
-        Ok(self.view(info))
+        match self.inner.api().game(id).await {
+            Ok(info) => Ok(self.view(info)),
+            Err(Error::NotFound(msg)) => {
+                match self.inner.read_state(|s| s.games.get(id).cloned()) {
+                    Some(rec) => Ok(self.removed_view(rec)),
+                    None => Err(Error::NotFound(msg)),
+                }
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Recover play sessions interrupted by a crash and upload queued ones. Never fails:
@@ -630,6 +650,50 @@ impl Plume {
             install,
             update_available,
             pending_upload,
+            removed_from_server: false,
+        }
+    }
+
+    /// A game installed here that the server deleted: what this device still knows of it.
+    fn removed_view(&self, rec: InstallRecord) -> GameView {
+        let (meta, save_paths) = self.inner.read_state(|s| {
+            (
+                s.meta.get(&rec.game_id).cloned().unwrap_or_default(),
+                s.save_paths.get(&rec.game_id).cloned().unwrap_or_default(),
+            )
+        });
+        let info = GameInfo {
+            id: rec.game_id.clone(),
+            title: rec.title.clone(),
+            version: rec.version.clone(),
+            total_size: rec.size_bytes,
+            file_count: 0,
+            manifest_hash: rec.manifest_hash.clone(),
+            has_cover: false,
+            platforms: Vec::new(),
+            meta,
+            latest_save: None,
+            art: Default::default(),
+            metadata: None,
+            save_paths,
+            launch_sources: Default::default(),
+            source: Default::default(),
+            playtime: plume_core::playtime::PlaytimeSummary {
+                total_secs: rec.playtime_secs,
+                last_played_at: rec.last_played_at,
+                ..Default::default()
+            },
+            achievements: Default::default(),
+            acquisition: None,
+            linux_compat: None,
+            updated_at: rec.installed_at,
+        };
+        GameView {
+            info,
+            pending_upload: rec.pending_upload,
+            install: Some(rec),
+            update_available: false,
+            removed_from_server: true,
         }
     }
 
@@ -729,9 +793,34 @@ impl Plume {
     }
 
     /// Remove the game files (and optionally its Wine prefix). Save backups are kept.
+    ///
+    /// Saves changed since the last sync are uploaded first; if that fails (offline,
+    /// conflict, server error) nothing is removed. A game the server no longer has cannot
+    /// take uploads, so it is removed as it is.
     pub async fn uninstall(&self, id: &str, remove_prefix: bool) -> Result<()> {
         let _guard = BusyGuard::acquire(&self.inner, id)?;
         let rec = self.inner.record(id)?;
+        match self.has_unsynced_saves(id).await {
+            Ok(false) | Err(Error::NotFound(_)) => {}
+            Ok(true) => {
+                let outcome = self.upload_saves(id, &rec.title, &rec.install_dir).await;
+                let failed = match outcome {
+                    Err(e) => Some(e.to_string()),
+                    Ok(Some(SyncOutcome::PendingUpload | SyncOutcome::Offline)) => {
+                        Some("conflict, or the server could not be reached".into())
+                    }
+                    Ok(_) => None,
+                };
+                if let Some(why) = failed {
+                    return Err(Error::Other(format!(
+                        "not uninstalled: {} has saves that are not in the cloud yet ({why}); \
+                         use Sync saves (or `plume sync {id}`) and try again",
+                        rec.title
+                    )));
+                }
+            }
+            Err(e) => return Err(e),
+        }
         let cfg = self.inner.cfg();
         let dir = rec.install_dir.clone();
         let prefix = cfg.prefixes_dir.join(id);

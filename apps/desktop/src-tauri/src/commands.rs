@@ -18,7 +18,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::android;
 use crate::state::{AppState, PromptAnswer};
-use crate::sync_ui::TauriSyncUi;
+use crate::sync_ui::{self, TauriSyncUi};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -85,7 +85,7 @@ pub async fn install(app: AppHandle, state: State<'_, AppState>, id: String) -> 
     let plume = state.plume()?;
     if ANDROID {
         android::require_storage(&app).await?;
-        android::upload_pending_saves(&app, &plume, &id).await?;
+        sync_ui::upload_pending_saves(&app, &plume, &id).await?;
     }
     let sink = Arc::new(EmitProgress(app.clone()));
     plume.install(&id, sink).await.map_err(err)?;
@@ -100,7 +100,7 @@ pub async fn verify(app: AppHandle, state: State<'_, AppState>, id: String) -> C
     let plume = state.plume()?;
     if ANDROID {
         android::require_storage(&app).await?;
-        android::upload_pending_saves(&app, &plume, &id).await?;
+        sync_ui::upload_pending_saves(&app, &plume, &id).await?;
     }
     let sink = Arc::new(EmitProgress(app));
     plume.verify(&id, sink).await.map_err(err)?;
@@ -119,7 +119,10 @@ pub async fn uninstall(
     let mut install_dir = None;
     if ANDROID {
         android::require_storage(&app).await?;
-        android::upload_pending_saves(&app, &plume, &id).await?;
+    }
+    // Every platform: saves not in the cloud yet are uploaded (conflicts asked about) first.
+    sync_ui::upload_pending_saves(&app, &plume, &id).await?;
+    if ANDROID {
         install_dir = plume
             .installed()
             .into_iter()
