@@ -21,6 +21,8 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 sha2.workspace = true
+# FitGirl repacks list MD5s of the installed files.
+md-5 = "0.10"
 hmac.workspace = true
 hex.workspace = true
 chrono.workspace = true
@@ -47,3 +49,6 @@ lzma-rs = "0.3"
 [dev-dependencies]
 tempfile.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# Ending a repack's post-install helpers (kill(2)).
+libc = "0.2"

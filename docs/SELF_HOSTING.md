@@ -189,7 +189,15 @@ default choices (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /SP- /DIR=.
 uninstaller. A non-zero exit code or an empty install marks the game `failed`, and so does an installer
 that writes nothing for `installer_stall_secs`: a repack's own error box (a damaged download, a
 full disk) waits for a click that never comes. Wine runs with a UTF-8 locale, so files with
-non-ASCII names can be created. On Linux this runs
+non-ASCII names can be created.
+
+After unpacking, a repack often starts helpers that wait for a click: QuickSFV, which checks the
+installed files against the repack's `.md5` list, and redistributable installers (DirectX, Visual
+C++, .NET). Plume watches the processes of the installer's own Wine prefix: when QuickSFV starts it
+checks the `.md5` list itself and ends QuickSFV (a file that does not match fails the game with its
+name), and it ends redistributable installers, which would only install into the throwaway
+prefix. The installer then finishes and the game is added. (Linux only; a Windows server runs the
+installer directly.) On Linux this runs
 under Wine in a virtual display (`xvfb-run`): build the image with
 `docker build --build-arg WINE=true` (about 2 GB more: 32-bit Wine, which Inno Setup installers
 need, and Xvfb). Each install gets a new Wine prefix, deleted afterwards. On a Windows server the
