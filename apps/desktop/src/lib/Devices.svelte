@@ -18,6 +18,17 @@
   let confirming = $state<string | null>(null);
 
   const thisDevice = $derived(store.config?.device_id);
+  /** Android without file access: games already on the phone cannot be seen. */
+  let blind = $state(false);
+
+  async function checkAccess() {
+    if (!store.android) return;
+    try {
+      blind = !(await api.androidStatus()).storage_access;
+    } catch {
+      blind = false;
+    }
+  }
 
   async function load() {
     try {
@@ -30,8 +41,15 @@
 
   onMount(() => {
     void load();
+    void checkAccess();
     const timer = setInterval(load, REFRESH_MS);
-    return () => clearInterval(timer);
+    // File access is granted on a system screen: look again when the app comes back.
+    const onVisible = () => { if (!document.hidden) void checkAccess(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   });
 
   async function act(run: () => Promise<unknown>) {
@@ -196,6 +214,12 @@
           </ul>
         {:else}
           <p class="muted small">No games installed.</p>
+          {#if blind && d.id === thisDevice}
+            <p class="note muted small">
+              Plume can't see games already on this phone without file access.
+              <button class="btn" onclick={() => act(api.androidRequestStorage)}>Allow</button>
+            </p>
+          {/if}
         {/if}
 
         {#if d.accepts_commands}

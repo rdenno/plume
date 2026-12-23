@@ -38,7 +38,7 @@
   <legend>This Android device</legend>
   {#if status}
     <div class="row">
-      <span>File access <span class="hint">Needed to install games into {status.library_dir}</span></span>
+      <span>File access <span class="hint">Needed to install games into {status.library_dir} and to find the ones already there</span></span>
       {#if status.storage_access}<span class="chip ok">Allowed</span>
       {:else}<button type="button" class="btn" onclick={() => grant(api.androidRequestStorage)}>Allow</button>{/if}
     </div>

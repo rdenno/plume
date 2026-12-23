@@ -73,6 +73,8 @@ pub struct DeviceInfo {
     pub can_install_packages: bool,
     pub downloads_dir: PathBuf,
     pub device_name: String,
+    #[serde(default)]
+    pub android_id: Option<String>,
 }
 
 pub async fn device_info(app: &AppHandle) -> Result<DeviceInfo, String> {
