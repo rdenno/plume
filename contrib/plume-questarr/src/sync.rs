@@ -153,7 +153,10 @@ pub async fn sync_items(app: &App, items: Vec<WishlistItem>) -> SyncReport {
         }
     }
     if report.added > 0 {
-        if let Some(search) = &app.search {
+        // The picker grabs for wishlist games itself; Questarr's own search would race it.
+        if let Some(picker) = &app.picker {
+            picker.kick(app.cfg.search_delay);
+        } else if let Some(search) = &app.search {
             search.trigger();
         }
     }

@@ -67,13 +67,16 @@ fn p(stage: AcquisitionStage, detail: impl Into<String>) -> AcquisitionProgress 
     }
 }
 
-fn find_live<'a>(d: &QGameDownload, live: &'a [QLiveDownload]) -> Option<&'a QLiveDownload> {
+pub(crate) fn find_live<'a>(
+    d: &QGameDownload,
+    live: &'a [QLiveDownload],
+) -> Option<&'a QLiveDownload> {
     live.iter()
         .find(|l| l.downloader_id == d.downloader_id && l.id.eq_ignore_ascii_case(&d.download_hash))
 }
 
 /// Newest download first (`addedAt` is a number of milliseconds or a date string).
-fn newest(downloads: &[QGameDownload]) -> Option<&QGameDownload> {
+pub(crate) fn newest(downloads: &[QGameDownload]) -> Option<&QGameDownload> {
     downloads.iter().max_by(|a, b| {
         let key = |v: &serde_json::Value| match v {
             serde_json::Value::Number(n) => n.as_f64().unwrap_or(0.0).to_string(),
@@ -197,7 +200,7 @@ pub fn update_stage(
 }
 
 /// The Questarr game for a Plume wishlist title, by IGDB id or title.
-fn match_wish<'a>(
+pub(crate) fn match_wish<'a>(
     games: &'a [QGame],
     igdb: Option<u64>,
     title: &str,

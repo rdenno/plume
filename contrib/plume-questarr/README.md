@@ -72,6 +72,37 @@ least one game, it:
   this. A failure is logged and Questarr's own schedule still applies.
 * The password is stored in the bridge's environment, so keep that file private.
 
+### Picking releases for debrid downloads
+
+When Questarr downloads through a debrid service (TorBox, Real-Debrid, AllDebrid), the bridge picks
+releases for wishlist games itself, so nothing waits on you in Questarr. Questarr ranks releases by
+its score and only breaks ties on seeders, and it cannot tell a torrent TorBox already has from one
+TorBox must first fetch from peers. A dead torrent then sits at 0 % for good.
+
+Every `PICK_MINUTES` (default 5), and `SEARCH_AFTER_IMPORT_DELAY` after an import (in place of
+[search after import](#search-right-after-an-import-optional)), the bridge looks at the wishlist
+games Questarr has:
+
+* **A wanted game with nothing downloading:** it searches through Questarr (results scored for the
+  game, its blacklist applied) and grabs, in this order:
+  1. releases TorBox has cached (best score first): they arrive at once;
+  2. uncached releases with at least your **Minimum seeders** (Questarr's Download rules), most
+     seeders first;
+  3. any other uncached release with seeders.
+
+  Only releases Questarr's own auto-download could take are considered: accepted torrents of the
+  full game that match its title. A search that finds nothing is retried after 15 minutes,
+  doubling up to 4 hours.
+* **A download the service is still fetching from peers:** after two minutes, if a cached release
+  exists it replaces the download; and if it makes no progress for `STALL_MINUTES` (default 20),
+  the next release replaces it. A replaced release is blacklisted for the game, so Questarr never
+  takes it again.
+
+Checking TorBox's cache needs `TORBOX_API_KEY` (Questarr keeps its own key encrypted). Without it
+the bridge still ranks by seeders and replaces stuck downloads. Only downloads Questarr tracks for
+wishlist games are touched, never anything else in the download client. It needs the Questarr
+login; `DEBRID_PICK=false` turns it off. `/healthz` lists its last actions under `release_picker`.
+
 ### Progress in Plume
 
 With the Questarr login the bridge also reports, every `PROGRESS_SECONDS` (default 20), what
@@ -210,11 +241,15 @@ names below). Precedence: flag, environment, file, default.
 | `QUESTARR_LIBRARY_ROOT` | none | Questarr's library root (Plume's library as Questarr mounts it, e.g. `/games`) |
 | `UPDATES` | none | `off`, `notify` or `auto`: Questarr's policy for newer versions of games you have |
 | `PROGRESS_SECONDS` | `20` | Progress reports to Plume; `0` disables them |
+| `DEBRID_PICK` | `true` | With a debrid download client, [pick releases](#picking-releases-for-debrid-downloads) for wishlist games and replace stuck downloads (needs the login) |
+| `TORBOX_API_KEY` | none | Lets the picker prefer releases TorBox has cached |
+| `STALL_MINUTES` | `20` | Minutes without progress before a download the debrid service is fetching is replaced |
+| `PICK_MINUTES` | `5` | Minutes between picker passes |
 | `PROWLARR_URL`, `PROWLARR_API_KEY` | none | Import Prowlarr's indexers into Questarr |
 | `FLARESOLVERR_URL` | none | FlareSolverr as Prowlarr reaches it; added to Prowlarr as a proxy |
 
 Routes: `POST /plume`, `POST /questarr`, `GET /healthz` (last reconcile result, synced counts,
-reachability, pending scan schedules, setup steps, last progress pass). Webhook handlers answer `202` immediately and work in the
+reachability, pending scan schedules, setup steps, last progress pass, release picker actions). Webhook handlers answer `202` immediately and work in the
 background. On startup the bridge pings Questarr and Plume, logs clearly if either is
 misconfigured, and keeps retrying while it keeps serving. Secrets are never logged.
 
