@@ -793,12 +793,31 @@ async fn a_disc_whose_installer_cannot_be_unpacked_is_unsupported() {
         "echo MZ > SETUP.exe; echo scrambled > SETUP.bin; echo x > autorun.inf; \
          mkdir -p Extras && echo x > Extras/readme.dll",
     );
+    // A downloader learns of it, to fetch another release.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+    let hook = axum::Router::new().route(
+        "/hook",
+        axum::routing::post(move |axum::Json(b): axum::Json<serde_json::Value>| {
+            let tx = tx.clone();
+            async move {
+                let _ = tx.send(b);
+            }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hook_url = format!("http://{}/hook", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, hook).await.unwrap() });
     let s = TestServer::start_full(
         |lib| lib_write(lib, "Snufkin/snufkin.iso", b"CD001"),
         |_| {},
         |c| {
             c.unpack.innoextract = nonexistent(&c.data_dir);
             c.unpack.sevenzip = sevenzip.clone();
+            c.webhooks = vec![plume_server::WebhookConfig {
+                url: hook_url.clone(),
+                events: vec!["library.unpack_failed".into()],
+                secret: None,
+            }];
         },
     )
     .await;
@@ -810,6 +829,16 @@ async fn a_disc_whose_installer_cannot_be_unpacked_is_unsupported() {
         why.contains("SETUP.exe is an installer Plume cannot unpack"),
         "{why}"
     );
+    let sent = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sent["event"], "library.unpack_failed");
+    let d = &sent["data"];
+    assert_eq!(d["game_id"], "snufkin");
+    assert_eq!(d["status"], "unsupported");
+    assert_eq!(d["library_paths"], serde_json::json!(["Snufkin"]));
+    assert!(d["message"].as_str().unwrap().contains("SETUP.exe"));
 }
 
 #[tokio::test]

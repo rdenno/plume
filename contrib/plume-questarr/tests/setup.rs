@@ -25,6 +25,10 @@ struct Q {
     downloads: Vec<Value>,
     live: Vec<Value>,
     deleted: Vec<String>,
+    /// `(game id, release title)`.
+    blacklist: Vec<(String, String)>,
+    /// `(game id, new status)`.
+    statuses: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -33,6 +37,7 @@ struct P {
     progress: Vec<(String, Option<Value>)>,
     wishlist: Vec<Value>,
     games: Vec<Value>,
+    deleted: Vec<String>,
 }
 
 type QS = Arc<Mutex<Q>>;
@@ -178,6 +183,40 @@ async fn questarr(q: QS) -> String {
             }),
         )
         .route(
+            "/api/games/{id}/blacklist",
+            get(|State(s): State<QS>, Path(id): Path<String>| async move {
+                let g = s.lock().unwrap();
+                Json(
+                    g.blacklist
+                        .iter()
+                        .filter(|(gid, _)| *gid == id)
+                        .map(|(_, t)| json!({ "releaseTitle": t }))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .post(
+                |State(s): State<QS>, Path(id): Path<String>, Json(b): Json<Value>| async move {
+                    let t = b["releaseTitle"].as_str().unwrap().to_string();
+                    s.lock().unwrap().blacklist.push((id, t.clone()));
+                    (StatusCode::CREATED, Json(json!({ "releaseTitle": t })))
+                },
+            ),
+        )
+        .route(
+            "/api/games/{id}/status",
+            axum::routing::patch(
+                |State(s): State<QS>, Path(id): Path<String>, Json(b): Json<Value>| async move {
+                    let st = b["status"].as_str().unwrap().to_string();
+                    s.lock().unwrap().statuses.push((id, st));
+                    Json(json!({}))
+                },
+            ),
+        )
+        .route(
+            "/api/system/tasks/{name}/run",
+            post(|| async { StatusCode::ACCEPTED }),
+        )
+        .route(
             "/api/downloaders/{d}/downloads/{h}",
             axum::routing::delete(
                 |State(s): State<QS>, Path((_d, h)): Path<(String, String)>| async move {
@@ -233,6 +272,13 @@ async fn plume(p: PS) -> String {
             get(|State(s): State<PS>| async move { Json(s.lock().unwrap().games.clone()) }),
         )
         .route(
+            "/api/v1/games/{id}",
+            axum::routing::delete(|State(s): State<PS>, Path(id): Path<String>| async move {
+                s.lock().unwrap().deleted.push(id);
+                Json(json!({}))
+            }),
+        )
+        .route(
             "/api/v1/{kind}/{id}/progress",
             put(
                 |State(s): State<PS>,
@@ -276,6 +322,7 @@ fn config(purl: String, qurl: String, dir: &std::path::Path) -> Config {
         questarr_igdb: Some(("cid".into(), "csecret".into())),
         configure: true,
         remove_unwished: true,
+        replace_unplayable: true,
         library_root: Some("/games".into()),
         updates: Some(Updates::Auto),
         progress_interval: Some(Duration::from_millis(50)),
@@ -334,7 +381,12 @@ async fn fresh_questarr_is_set_up_from_a_login_and_the_setup_is_idempotent() {
         assert_eq!(body["url"], "http://bridge:7879/plume");
         assert_eq!(
             body["events"],
-            json!(["wishlist.added", "wishlist.removed", "library.game_removed"])
+            json!([
+                "wishlist.added",
+                "wishlist.removed",
+                "library.game_removed",
+                "library.unpack_failed"
+            ])
         );
         assert_eq!(body["secret"], app.plume_secret().as_str());
     }
@@ -560,4 +612,102 @@ async fn a_game_deleted_on_the_plume_dashboard_leaves_questarr() {
     .unwrap();
     assert_eq!(n, 1);
     assert_eq!(q.lock().unwrap().deleted, vec!["game:g-kaizen"]);
+}
+
+#[tokio::test]
+async fn a_download_plume_cannot_unpack_is_blacklisted_deleted_and_searched_again() {
+    let q: QS = Arc::new(Mutex::new(Q {
+        users: vec![("me".into(), "pw".into())],
+        games: vec![
+            json!({ "id": "g-snufkin", "title": "Snufkin: Melody of Moominvalley", "status": "owned",
+                    "libraryPath": "/games/Snufkin_ Melody of Moominvalley" }),
+            json!({ "id": "g-hades", "title": "Hades", "status": "owned",
+                    "libraryPath": "/games/hades" }),
+            json!({ "id": "g-other", "title": "Someone's own game", "status": "owned",
+                    "libraryPath": "/games/Mine" }),
+        ],
+        downloads: vec![
+            json!({ "gameId": "g-snufkin", "downloadTitle": "Snufkin Melody of Moominvalley-TENOKE",
+                    "status": "imported", "downloaderId": "d", "downloadHash": "h1" }),
+            json!({ "gameId": "g-snufkin", "downloadTitle": "Snufkin.Old.Attempt",
+                    "status": "failed", "downloaderId": "d", "downloadHash": "h0" }),
+        ],
+        settings: json!({}),
+        ..Default::default()
+    }));
+    let p: PS = Arc::new(Mutex::new(P::default()));
+    let (qurl, purl) = (questarr(q.clone()).await, plume(p.clone()).await);
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(config(purl, qurl, dir.path())).unwrap();
+    let paths = ["Snufkin_ Melody of Moominvalley".to_string()];
+    let n = plume_questarr::replace::replace_unplayable(
+        &app,
+        "snufkin-melody-of-moominvalley",
+        "Snufkin_ Melody of Moominvalley",
+        &paths,
+        "SETUP.exe is an installer Plume cannot unpack",
+    )
+    .await
+    .unwrap();
+    assert_eq!(n, 1);
+    {
+        let g = q.lock().unwrap();
+        assert_eq!(
+            g.blacklist,
+            [(
+                "g-snufkin".to_string(),
+                "Snufkin Melody of Moominvalley-TENOKE".to_string()
+            )]
+        );
+        assert_eq!(
+            g.statuses,
+            [("g-snufkin".to_string(), "wanted".to_string())]
+        );
+        assert!(g.deleted.is_empty(), "stays in Questarr: {:?}", g.deleted);
+    }
+    assert_eq!(
+        p.lock().unwrap().deleted,
+        ["snufkin-melody-of-moominvalley"]
+    );
+    // The removal it causes is the bridge's own: Questarr keeps the game.
+    assert!(app
+        .replacing
+        .lock()
+        .unwrap()
+        .contains("snufkin-melody-of-moominvalley"));
+    // Again (a second event): the release is not blacklisted twice.
+    plume_questarr::replace::replace_unplayable(
+        &app,
+        "snufkin-melody-of-moominvalley",
+        "x",
+        &paths,
+        "again",
+    )
+    .await
+    .unwrap();
+    assert_eq!(q.lock().unwrap().blacklist.len(), 1);
+
+    // Not from Questarr: left alone.
+    let n = plume_questarr::replace::replace_unplayable(
+        &app,
+        "artbook",
+        "Artbook",
+        &["Artbook".to_string()],
+        "no installer",
+    )
+    .await
+    .unwrap();
+    assert_eq!(n, 0);
+    // From Questarr, but no release on record: nothing to blacklist, so nothing deleted.
+    let n = plume_questarr::replace::replace_unplayable(
+        &app,
+        "mine",
+        "Mine",
+        &["Mine".to_string()],
+        "x",
+    )
+    .await
+    .unwrap();
+    assert_eq!(n, 0);
+    assert_eq!(p.lock().unwrap().deleted.len(), 2);
 }

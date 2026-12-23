@@ -105,22 +105,48 @@ async fn plume_hook(State(app): State<App>, headers: HeaderMap, body: Bytes) -> 
         });
         return StatusCode::ACCEPTED;
     }
+    let s = |k: &str| payload.data[k].as_str().unwrap_or_default().to_string();
+    let paths: Vec<String> = payload.data["library_paths"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if event == events::LIBRARY_UNPACK_FAILED {
+        // Only what no retry can fix; a failure may be the disk or a transient error.
+        if s("status") != "unsupported" {
+            return StatusCode::ACCEPTED;
+        }
+        let (game_id, title, why) = (s("game_id"), s("title"), s("message"));
+        tracing::info!(game_id, title, why, "plume library.unpack_failed");
+        tokio::spawn(async move {
+            match crate::replace::replace_unplayable(&app, &game_id, &title, &paths, &why).await {
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::warn!(error = %format!("{e:#}"), game_id, "could not replace a download Plume cannot unpack")
+                }
+            }
+        });
+        return StatusCode::ACCEPTED;
+    }
     if event == events::LIBRARY_GAME_REMOVED {
         // Only a game deleted on purpose; one that merely left the folder (Questarr replacing
         // it, say) is none of the bridge's business.
         if payload.data["deleted"].as_bool() != Some(true) {
             return StatusCode::ACCEPTED;
         }
-        let s = |k: &str| payload.data[k].as_str().unwrap_or_default().to_string();
         let (game_id, title) = (s("game_id"), s("title"));
-        let paths: Vec<String> = payload.data["library_paths"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
+        // Deleted by the bridge itself, to be downloaded again: it stays in Questarr.
+        let replacing = app
+            .replacing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&game_id);
+        if replacing {
+            return StatusCode::ACCEPTED;
+        }
         tracing::info!(game_id, title, "plume library.game_removed (deleted)");
         tokio::spawn(async move {
             if let Err(e) = crate::unwish::forget_deleted(&app, &game_id, &title, &paths).await {

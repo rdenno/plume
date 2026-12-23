@@ -7,6 +7,7 @@ pub mod plume;
 pub mod progress;
 pub mod provision;
 pub mod questarr;
+pub mod replace;
 pub mod scans;
 pub mod search;
 pub mod secrets;
@@ -41,6 +42,8 @@ pub struct App {
     pub secrets: Arc<std::sync::RwLock<secrets::Secrets>>,
     /// Logged-in Questarr session, when the login is configured.
     pub session: Option<session::Session>,
+    /// Plume games being deleted to be downloaded again ([`replace::replace_unplayable`]).
+    pub replacing: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
 }
 
 impl App {
@@ -99,6 +102,7 @@ impl App {
             health: Arc::new(Mutex::new(server::Health::default())),
             secrets: Arc::new(std::sync::RwLock::new(secrets)),
             session,
+            replacing: Arc::default(),
         })
     }
 }

@@ -28,6 +28,14 @@ with `deleted`) is removed from Questarr too, found by the library folder Questa
 else by title, so Questarr's update searches do not download it again. Its files are already gone;
 Questarr is not asked to delete any. Needs the Questarr login.
 
+**Unplayable download -> another release.** When Plume cannot unpack a download at all
+(`library.unpack_failed` with `unsupported`, such as a disc image whose installer no tool can open),
+the bridge blacklists that release in Questarr, has Plume delete its files, sets the game back to
+`wanted` and starts a search. Questarr then picks another release, now and on its hourly searches.
+A game Questarr did not download, or one whose release Questarr does not name, is left alone. A
+`failed` unpack (a damaged archive, a full disk) is not acted on. `REPLACE_UNPLAYABLE=false` turns
+this off. Needs the Questarr login and `manage_library` on the Plume token.
+
 **Questarr -> Plume.** Questarr's outbound webhooks drive Plume:
 
 | Questarr event | Action in Plume |
@@ -198,6 +206,7 @@ names below). Precedence: flag, environment, file, default.
 | `QUESTARR_IGDB_CLIENT_ID`, `QUESTARR_IGDB_CLIENT_SECRET` | none | IGDB credentials given to a fresh Questarr |
 | `QUESTARR_CONFIGURE` | `true` | Turn on post-processing, set the library root and `UPDATES` |
 | `REMOVE_UNWISHED` | `true` | Take a game the bridge sent out of Questarr when it leaves the Plume wishlist (needs the login) |
+| `REPLACE_UNPLAYABLE` | `true` | Blacklist, delete and search again for a download Plume cannot unpack (needs the login) |
 | `QUESTARR_LIBRARY_ROOT` | none | Questarr's library root (Plume's library as Questarr mounts it, e.g. `/games`) |
 | `UPDATES` | none | `off`, `notify` or `auto`: Questarr's policy for newer versions of games you have |
 | `PROGRESS_SECONDS` | `20` | Progress reports to Plume; `0` disables them |

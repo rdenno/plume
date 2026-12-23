@@ -234,6 +234,7 @@ async fn env_with(items: Vec<Value>, delays: &[u64], login: Option<(&str, &str)>
         questarr_igdb: None,
         configure: false,
         remove_unwished: true,
+        replace_unplayable: true,
         library_root: None,
         updates: None,
         progress_interval: None,
