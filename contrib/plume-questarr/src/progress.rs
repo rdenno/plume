@@ -123,6 +123,10 @@ pub fn download_stage(d: &QGameDownload, live: Option<&QLiveDownload>) -> Acquis
     }
 }
 
+fn is_delivered(d: &QGameDownload) -> bool {
+    matches!(d.status.as_str(), "completed" | "imported")
+}
+
 fn is_active(d: &QGameDownload) -> bool {
     !matches!(
         d.status.as_str(),
@@ -137,13 +141,26 @@ pub fn wishlist_stage(
     live: &[QLiveDownload],
 ) -> AcquisitionProgress {
     use AcquisitionStage as S;
-    if let Some(d) = newest(downloads) {
+    // A game back at `wanted` gave up its delivered release (blacklisted as unplayable, or its
+    // files deleted): that download is history, not an import still to come.
+    let wanted = game.status == "wanted";
+    let current: Vec<QGameDownload> = downloads
+        .iter()
+        .filter(|d| !(wanted && is_delivered(d)))
+        .cloned()
+        .collect();
+    let replaced = current.len() < downloads.len();
+    if let Some(d) = newest(&current) {
         return download_stage(d, find_live(d, live));
     }
     match game.status.as_str() {
         "wanted" if game.search_results_available => p(
             S::NeedsAttention,
             "Releases were found but none could be picked automatically; choose one in Questarr",
+        ),
+        "wanted" if replaced => p(
+            S::Searching,
+            "The last release could not be used; waiting for Questarr to find another",
         ),
         "wanted" => p(S::Searching, "Waiting for Questarr's next search"),
         // Its download was removed (in Questarr or in the client) and nothing replaced it.
@@ -421,6 +438,10 @@ mod tests {
             wishlist_stage(&game("owned"), &[dl("completed", 3)], &[]).stage,
             S::Importing
         );
+        // Replaced as unplayable: back at wanted, its imported release is not an import to come.
+        let s = wishlist_stage(&game("wanted"), &[dl("imported", 3)], &[]);
+        assert_eq!(s.stage, S::Searching);
+        assert!(s.detail.as_deref().unwrap().contains("could not be used"));
         let mut f = dl("failed", 4);
         f.error_message = Some("no seeders".into());
         let s = wishlist_stage(&game("wanted"), &[f], &[]);
