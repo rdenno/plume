@@ -35,6 +35,9 @@ file, built-in defaults.
 | `[unpack] delete_source_after` | n/a | n/a | `false` | Delete the archive/installer files after a successful unpack |
 | `[unpack] max_unpack_bytes` | n/a | n/a | `549755813888` (512 GiB) | Cap on the extracted size of one game (alias `max_bytes`) |
 | `[unpack] innoextract` / `sevenzip` / `unrar` | n/a | n/a | `innoextract` / `7z` / `unrar` | External tools: name on `PATH` or absolute path |
+| `[unpack] run_installers` | n/a | n/a | `false` | Install [repacks](#repacks) by running their installer (under Wine on Linux) |
+| `[unpack] wine` / `xvfb_run` | n/a | n/a | `wine` / `xvfb-run` | Wine, and the virtual display it runs installers in (not used when `DISPLAY` is set) |
+| `[unpack] installer_timeout_secs` | n/a | n/a | `14400` (4 h) | How long one installer may run |
 
 A commented example is in [`examples/server/plume-server.toml`](../examples/server/plume-server.toml).
 Generate a token with `openssl rand -hex 24`. The `[metadata]`, `[ludusavi]` and `[discover]`
@@ -168,6 +171,31 @@ bare-metal install, install the tools you need: `apt install innoextract p7zip-f
 extract it: every file fails with `Unsupported Method`; `unrar-free` does not read RAR5).
 Override locations with `[unpack] innoextract`, `sevenzip`, `unrar`. A bare `game.exe` is a game, not an installer: loose `.exe` files only count when their
 name contains `setup`/`install` or they have `-N.bin` parts.
+
+### Repacks
+
+A repack (FitGirl, DODI, ElAmigos, ...) is a `setup.exe` that rebuilds the game from its own
+compressed `.bin` archives, which only that installer can open; innoextract would only get the
+installer's own files. Plume recognises a folder holding a `setup*.exe`, `.bin` files that are not
+the installer's own parts, and a repack marker (`fitgirl-*.bin`, `fg-*.bin`, `dodi*.bin`,
+`elamigos*.bin`, a "Verify BIN files" script or an `MD5/` folder). The folder is one game; every file
+in it belongs to the source.
+
+With `[unpack] run_installers = true` the unpack worker runs the installer unattended with its
+default choices (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /SP- /DIR=...`), waits for it
+(at most `installer_timeout_secs`), and the installed folder becomes the game, minus the
+uninstaller. A non-zero exit code or an empty install marks the game `failed`. On Linux this runs
+under Wine in a virtual display (`xvfb-run`): build the image with
+`docker build --build-arg WINE=true` (about 2 GB more: 32-bit Wine, which Inno Setup installers
+need, and Xvfb). Each install gets a new Wine prefix, deleted afterwards. On a Windows server the
+installer runs directly.
+
+**This runs a program you downloaded on your server.** The Wine prefix only shows the installer
+its own folder (`D:`) and the staging directory (`E:`) as drives, instead of the whole filesystem
+(Wine's default `Z:`), which keeps an ordinary installer in its lane. It is not a sandbox: Wine
+does not isolate programs, so a malicious installer can still reach whatever the server's user
+can (the library, `data_dir`) and the network. Only turn this on for sources you trust as much as
+software you would run yourself, and keep backups of `data_dir`.
 
 Where things go: files are unpacked to `<data_dir>/unpacked/<slug>/` (or `[unpack] dir`) via a
 staging directory and an atomic rename; an archive that wraps everything in one top-level folder

@@ -23,6 +23,16 @@ RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.li
     && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin plume \
     && mkdir -p /games /data \
     && chown plume /games /data
+# Optional: Wine (with its 32-bit half, which Inno Setup installers need) and a virtual display,
+# so `[unpack] run_installers` can install repacks (FitGirl, DODI, ...). About 2 GB more.
+#   docker build --build-arg WINE=true -t plume-server .
+ARG WINE=false
+RUN if [ "$WINE" = "true" ]; then \
+        dpkg --add-architecture i386 \
+        && apt-get update \
+        && apt-get install -y --no-install-recommends wine wine32:i386 wine64 xvfb xauth \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
 COPY --from=builder /plume-server /usr/local/bin/plume-server
 ENV PLUME_BIND=0.0.0.0:7878 \
     PLUME_LIBRARY=/games \

@@ -91,6 +91,25 @@ pub struct Args {
     /// FlareSolverr, as Prowlarr reaches it, to add it to Prowlarr as a proxy.
     #[arg(long, env = "FLARESOLVERR_URL")]
     pub flaresolverr_url: Option<String>,
+    /// With a debrid download client (TorBox, Real-Debrid): the bridge picks releases for
+    /// wishlist games, cached ones first, then by seeders, and replaces stuck downloads
+    /// (default true; needs the Questarr login).
+    #[arg(long, env = "DEBRID_PICK")]
+    pub debrid_pick: Option<bool>,
+    /// TorBox API key, so the picker can prefer releases TorBox has cached.
+    #[arg(long, env = "TORBOX_API_KEY", hide_env_values = true)]
+    pub torbox_api_key: Option<String>,
+    /// Minutes without progress before a download the debrid service is fetching is replaced
+    /// (default 20).
+    #[arg(long, env = "STALL_MINUTES")]
+    pub stall_minutes: Option<u64>,
+    /// Minutes between release picker passes (default 5).
+    #[arg(long, env = "PICK_MINUTES")]
+    pub pick_minutes: Option<u64>,
+    /// Let the picker take repacks (FitGirl, DODI, ...): only when Plume can install them
+    /// (default false).
+    #[arg(long, env = "ALLOW_REPACKS")]
+    pub allow_repacks: Option<bool>,
 }
 
 /// What the bridge sets as Questarr's policy for newer versions of games you have.
@@ -150,6 +169,11 @@ pub struct FileConfig {
     pub prowlarr_url: Option<String>,
     pub prowlarr_api_key: Option<String>,
     pub flaresolverr_url: Option<String>,
+    pub debrid_pick: Option<bool>,
+    pub torbox_api_key: Option<String>,
+    pub stall_minutes: Option<u64>,
+    pub pick_minutes: Option<u64>,
+    pub allow_repacks: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -181,6 +205,11 @@ pub struct Config {
     /// Prowlarr URL and API key.
     pub prowlarr: Option<(String, String)>,
     pub flaresolverr_url: Option<String>,
+    pub debrid_pick: bool,
+    pub torbox_api_key: Option<String>,
+    pub stall: Duration,
+    pub pick_interval: Duration,
+    pub allow_repacks: bool,
 }
 
 // Secrets must never reach logs, even through `{:?}`.
@@ -205,6 +234,11 @@ impl std::fmt::Debug for Config {
             .field("progress_interval", &self.progress_interval)
             .field("prowlarr", &self.prowlarr.as_ref().map(|(u, _)| u))
             .field("flaresolverr_url", &self.flaresolverr_url)
+            .field("debrid_pick", &self.debrid_pick)
+            .field("torbox_cache_check", &self.torbox_api_key.is_some())
+            .field("stall", &self.stall)
+            .field("pick_interval", &self.pick_interval)
+            .field("allow_repacks", &self.allow_repacks)
             .finish_non_exhaustive()
     }
 }
@@ -362,6 +396,19 @@ impl Config {
             progress_interval: (progress_secs > 0).then(|| Duration::from_secs(progress_secs)),
             prowlarr: prowlarr.map(|(u, k)| (u.trim_end_matches('/').to_string(), k)),
             flaresolverr_url: non_empty(args.flaresolverr_url.or(file.flaresolverr_url)),
+            debrid_pick: args.debrid_pick.or(file.debrid_pick).unwrap_or(true),
+            torbox_api_key: non_empty(args.torbox_api_key.or(file.torbox_api_key)),
+            stall: Duration::from_secs(
+                args.stall_minutes
+                    .or(file.stall_minutes)
+                    .unwrap_or(20)
+                    .max(1)
+                    * 60,
+            ),
+            pick_interval: Duration::from_secs(
+                args.pick_minutes.or(file.pick_minutes).unwrap_or(5).max(1) * 60,
+            ),
+            allow_repacks: args.allow_repacks.or(file.allow_repacks).unwrap_or(false),
         })
     }
 }

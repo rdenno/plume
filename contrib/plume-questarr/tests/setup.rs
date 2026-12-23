@@ -328,6 +328,11 @@ fn config(purl: String, qurl: String, dir: &std::path::Path) -> Config {
         progress_interval: Some(Duration::from_millis(50)),
         prowlarr: None,
         flaresolverr_url: None,
+        debrid_pick: false,
+        torbox_api_key: None,
+        stall: Duration::from_secs(1200),
+        pick_interval: Duration::from_secs(300),
+        allow_repacks: false,
     }
 }
 

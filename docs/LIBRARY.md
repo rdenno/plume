@@ -37,6 +37,10 @@ The server watches `library_dir` (`/games` in Docker). Everything below can be m
   warning in the scan report.
 - A **folder containing only installers/archives** (plus optional `plume.toml`, `.plume/`) is one
   game named after the folder.
+- A **repack folder** (FitGirl, DODI, ElAmigos, ...: `setup.exe` with its own `.bin` archives such
+  as `fitgirl-01.bin`, usually an `MD5/` folder) is one game named after the folder. Only running
+  its installer rebuilds the game, so Plume installs it when `[unpack] run_installers` is on
+  ([SELF_HOSTING.md](SELF_HOSTING.md#repacks)), and marks it `unsupported` otherwise.
 
 Supported inputs: `.zip`, `.7z`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`, `.tar.zst`, `.tar.bz2`,
 `.rar`, GOG/Inno Setup `setup_*.exe` (including multi-part `.exe` + `-1.bin`, `-2.bin`), NSIS
