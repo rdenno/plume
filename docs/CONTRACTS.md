@@ -119,11 +119,11 @@ impl Plume {
     pub fn config(&self) -> Config;
     pub fn set_config(&self, config: Config) -> Result<()>;   // also persists if loaded from disk
     pub async fn server_info(&self) -> Result<ServerInfo>;
-    pub async fn list_games(&self) -> Result<Vec<GameView>>;
-    pub async fn game(&self, id: &str) -> Result<GameView>;
+    pub async fn list_games(&self) -> Result<Vec<GameView>>;  // + installed games the server deleted
+    pub async fn game(&self, id: &str) -> Result<GameView>;   // 404 + installed: removed_from_server
     pub async fn install(&self, id: &str, progress: Arc<dyn ProgressSink>) -> Result<InstallReport>;
     pub async fn verify(&self, id: &str, progress: Arc<dyn ProgressSink>) -> Result<InstallReport>;
-    pub async fn uninstall(&self, id: &str, remove_prefix: bool) -> Result<()>;
+    pub async fn uninstall(&self, id: &str, remove_prefix: bool) -> Result<()>; // uploads changed saves first, or fails
     pub async fn sync_saves(&self, id: &str, ui: Arc<dyn SyncUi>) -> Result<SyncOutcome>;
     pub async fn play(&self, id: &str, ui: Arc<dyn SyncUi>, opts: PlayOptions) -> Result<PlayReport>;
     pub async fn save_history(&self, id: &str) -> Result<Vec<SaveRevision>>;
@@ -136,7 +136,8 @@ impl Plume {
 }
 
 pub struct GameView { pub info: GameInfo, pub install: Option<InstallRecord>,
-                      pub update_available: bool, pub pending_upload: bool }
+                      pub update_available: bool, pub pending_upload: bool,
+                      pub removed_from_server: bool } // installed here, gone from the server
 pub struct InstallRecord { pub game_id: String, pub title: String, pub install_dir: PathBuf,
     pub version: Option<String>, pub manifest_hash: String, pub installed_at: i64,
     pub size_bytes: u64, pub last_synced_rev: Option<String>, pub last_synced_at: Option<i64>,

@@ -403,7 +403,7 @@ Two ways, both leaving nothing behind:
 - **The dashboard** (`http://<server>:7878/`): **Delete from server…** on the game's card, after a
   confirmation. The game's folder goes, and so do any archive or installer files it was unpacked
   from and its unpacked copy; every device's library drops it on its next refresh. Copies already
-  installed on devices stay until they are uninstalled there. Same as `DELETE /api/v1/games/{id}`.
+  installed on devices stay, marked **Removed from server**, until they are uninstalled there. Same as `DELETE /api/v1/games/{id}`.
 - **Questarr** (remove the game with **Delete files**). Questarr removes what it imported, which for
   a single-file download is only that file, leaving its folder. Plume removes such a folder by
   itself: one with no game files in which nothing changed for an hour (so a folder an import is

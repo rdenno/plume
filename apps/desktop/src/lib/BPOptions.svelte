@@ -8,6 +8,7 @@
   const game = $derived(store.games.find((g) => g.info.id === id));
   const ready = $derived(game ? isReady(game) : true);
   const busy = $derived(!!store.activity[id]);
+  const gone = $derived(!!game?.removed_from_server);
   let confirming = $state(false);
 
   // Closing clears the parent's id, which this component reads live, so take it first.
@@ -27,10 +28,18 @@
     <div class="modal" role="dialog" aria-modal="true" aria-label="Game options" use:trapScope={{ onBack: back }}>
       <h2>{game.info.title}</h2>
       {#if confirming}
-        <p>Remove this game from this device? Cloud saves are not affected.</p>
+        {#if gone}
+          <p>Remove this game from this device? It is no longer on your server, so saves kept inside its folder are deleted with it.</p>
+        {:else}
+          <p>Remove this game from this device? Saves not in the cloud yet are uploaded first; cloud saves are not affected.</p>
+        {/if}
         <button class="item danger" data-autofocus onclick={() => run((g) => store.uninstall(g, false))}>Uninstall</button>
         <button class="item danger" onclick={() => run((g) => store.uninstall(g, true))}>Uninstall and delete Wine prefix</button>
         <button class="item" onclick={() => (confirming = false)}>Keep</button>
+      {:else if gone}
+        <p>Removed from your Plume server. It stays on this device until you uninstall it.</p>
+        <button class="item danger" data-autofocus disabled={busy} onclick={() => (confirming = true)}>Uninstall…</button>
+        <button class="item" onclick={() => run((g) => store.removeFromSteam([g]))}>Remove from Steam</button>
       {:else}
         {#if game.install}
           <button class="item" data-autofocus disabled={busy} onclick={() => run((g) => store.play(g))}>Play</button>

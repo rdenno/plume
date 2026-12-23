@@ -49,10 +49,10 @@
   const openFor = (d: Device, game: string) => d.commands.find((c) => c.game_id === game && isOpen(c));
   const outdated = (game: string, hash: string) => {
     const g = store.games.find((x) => x.info.id === game);
-    return !!g && isReady(g) && g.info.manifest_hash !== hash;
+    return !!g && !g.removed_from_server && isReady(g) && g.info.manifest_hash !== hash;
   };
   const installable = (d: Device) =>
-    store.games.filter((g) => isReady(g) && !d.installed.some((i) => i.game_id === g.info.id) && !openFor(d, g.info.id));
+    store.games.filter((g) => !g.removed_from_server && isReady(g) && !d.installed.some((i) => i.game_id === g.info.id) && !openFor(d, g.info.id));
   /** Open commands first, then the latest finished ones. */
   const shown = (d: Device) => {
     const newest = [...d.commands].reverse();

@@ -17,6 +17,8 @@
   const info = $derived(game.info);
   const act = $derived(store.activity[info.id]);
   const ready = $derived(isReady(game));
+  /** Deleted from the server but still installed here: only Uninstall works. */
+  const gone = $derived(!!game.removed_from_server);
   const st = $derived(info.source?.status ?? "ready");
   const target = $derived(launchTargetFor(info));
   const busy = $derived(!!act || (!game.install && !ready));
@@ -63,15 +65,17 @@
     menuOpen = false;
     savePaths = null;
     reach = null;
-    if (store.android) api.saveReach(id).then((r) => { if (id === info.id) reach = r; }).catch(() => {});
-    api.savePaths(id).then((r) => { if (id === info.id) savePaths = r; }).catch(() => {});
     history = [];
     historyErr = null;
+    if (game.removed_from_server) return;
+    if (store.android) api.saveReach(id).then((r) => { if (id === info.id) reach = r; }).catch(() => {});
+    api.savePaths(id).then((r) => { if (id === info.id) savePaths = r; }).catch(() => {});
     api.saveHistory(id).then((h) => { if (id === info.id) history = h; }).catch((e) => { historyErr = String(e); });
   });
 
   const playLabel = $derived.by(() => {
     if (!act && !game.install && !ready) return statusLabel(st);
+    if (!act && gone) return "Uninstall…";
     if (!act) return game.install ? "Play" : store.android ? "Install on this device" : "Install";
     if (act.kind === "installing") return act.progress?.phase === "finalizing" ? "Finalizing…" : act.verify ? "Verifying…" : "Installing…";
     if (act.kind === "syncing") return act.message || "Syncing…";
@@ -79,7 +83,8 @@
   });
 
   function primary() {
-    if (game.install) store.play(info.id);
+    if (gone) confirmUninstall = true;
+    else if (game.install) store.play(info.id);
     else store.install(info.id);
   }
   async function doUninstall() {
@@ -104,6 +109,7 @@
         </div>
         <div class="chips">
           {#if game.install}<span class="chip ok">Installed</span>{/if}
+          {#if gone}<span class="chip warn">Removed from server</span>{/if}
           {#if game.update_available}<span class="chip warn">Update available</span>{/if}
           {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
           {#each info.platforms as p}<span class="chip">{platformLabel[p] ?? p}</span>{/each}
@@ -128,19 +134,23 @@
         {#if menuOpen}
           <div class="menu" role="menu">
             {#if game.install}
-              <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.install(info.id, true); }}>Verify files</button>
-              <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.syncOnly(info.id); }}>Sync saves</button>
+              {#if !gone}
+                <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.install(info.id, true); }}>Verify files</button>
+                <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.syncOnly(info.id); }}>Sync saves</button>
+              {/if}
               {#if !store.android}
                 <button role="menuitem" onclick={() => { menuOpen = false; store.addToSteam([info.id]); }}>Add to Steam</button>
                 <button role="menuitem" onclick={() => { menuOpen = false; store.removeFromSteam([info.id]); }}>Remove from Steam</button>
               {/if}
               <hr />
             {/if}
-            <button role="menuitem" disabled={!ready} onclick={() => { menuOpen = false; store.launchFor = info.id; }} title={target ? `${target.exe} · ${launchSourceLabel(target.source)}` : undefined}>Choose executable…{#if target}<span class="cur">{target.exe.split("/").pop()}</span>{/if}</button>
-            <button role="menuitem" onclick={() => { menuOpen = false; store.refreshMetadata(info.id); }}>Refresh metadata</button>
-            <button role="menuitem" onclick={() => { menuOpen = false; store.matchFor = info.id; }}>Fix metadata match…</button>
+            {#if !gone}
+              <button role="menuitem" disabled={!ready} onclick={() => { menuOpen = false; store.launchFor = info.id; }} title={target ? `${target.exe} · ${launchSourceLabel(target.source)}` : undefined}>Choose executable…{#if target}<span class="cur">{target.exe.split("/").pop()}</span>{/if}</button>
+              <button role="menuitem" onclick={() => { menuOpen = false; store.refreshMetadata(info.id); }}>Refresh metadata</button>
+              <button role="menuitem" onclick={() => { menuOpen = false; store.matchFor = info.id; }}>Fix metadata match…</button>
+            {/if}
             {#if game.install}
-              <hr />
+              {#if !gone}<hr />{/if}
               <button role="menuitem" class="danger" disabled={busy} onclick={() => { menuOpen = false; confirmUninstall = true; }}>Uninstall…</button>
             {/if}
           </div>
@@ -160,10 +170,20 @@
       {/if}
     </div>
 
-    {#if store.android && !remoteFirst}<RemoteInstall {game} primary={false} />{/if}
+    {#if store.android && !remoteFirst && !gone}<RemoteInstall {game} primary={false} />{/if}
 
     {#if store.android && info.platforms.length && !info.platforms.includes("windows")}
       <p class="muted nowin">No Windows build: this runs on Android only if its files include an Android app (.apk).</p>
+    {/if}
+
+    {#if gone}
+      <div class="notice unsupported" role="status">
+        <span class="ico" aria-hidden="true">!</span>
+        <div>
+          <strong>Removed from your Plume server</strong>
+          <p>It stays on this device until you uninstall it. It can't be updated, verified or synced any more.</p>
+        </div>
+      </div>
     {/if}
 
     {#if !ready}
@@ -196,7 +216,11 @@
     {#if game.install}
       {#if confirmUninstall}
         <div class="confirm">
-          <p>Remove <strong>{info.title}</strong> from this device? Cloud saves are not affected.</p>
+          {#if gone}
+            <p>Remove <strong>{info.title}</strong> from this device? It is no longer on your server, so its saves can't be uploaded: saves kept inside its folder are deleted with it. Local save backups are kept.</p>
+          {:else}
+            <p>Remove <strong>{info.title}</strong> from this device? Saves that are not in the cloud yet are uploaded first; cloud saves are not affected.</p>
+          {/if}
           {#if !store.android}
             <label class="check"><input type="checkbox" bind:checked={removePrefix} /> Also delete the Wine/Proton prefix</label>
           {/if}
