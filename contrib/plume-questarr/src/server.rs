@@ -85,6 +85,18 @@ async fn plume_hook(State(app): State<App>, headers: HeaderMap, body: Bytes) -> 
         .unwrap_or(&payload.event)
         .to_string();
     if event == events::WISHLIST_REMOVED {
+        // Fulfilled (the game is in Plume's library): nothing to undo in Questarr, only forget it.
+        if let Ok(item) = serde_json::from_value::<WishlistItem>(payload.data.clone()) {
+            if item.status == plume_core::api::WishlistStatus::Available {
+                tracing::info!(item = item.id, title = %item.title, "plume wishlist item fulfilled");
+                let mut st = app.state.lock().await;
+                st.forget(item.id);
+                if let Err(e) = st.save() {
+                    tracing::warn!(error = %e, "saving state");
+                }
+                return StatusCode::ACCEPTED;
+            }
+        }
         tracing::info!("plume wishlist.removed");
         tokio::spawn(async move {
             if let Err(e) = sync::reconcile(&app).await {

@@ -492,12 +492,16 @@ async fn a_game_removed_from_the_wishlist_leaves_questarr_with_its_download() {
             json!({ "id": "g-stardew", "title": "Stardew Valley", "status": "downloading" }),
             json!({ "id": "g-hades", "title": "Hades", "status": "owned" }),
             json!({ "id": "g-tunic", "title": "Tunic", "status": "wanted" }),
+            // Done downloading, being imported: Questarr says downloading, no library path yet.
+            json!({ "id": "g-celeste", "title": "Celeste", "status": "downloading" }),
         ],
         downloads: vec![
             json!({ "gameId": "g-stardew", "downloaderId": "tb", "downloadHash": "h1",
                     "downloadTitle": "Stardew Valley v1 5", "status": "downloading" }),
             json!({ "gameId": "g-stardew", "downloaderId": "tb", "downloadHash": "h0",
                     "downloadTitle": "Stardew Valley old", "status": "failed" }),
+            json!({ "gameId": "g-celeste", "downloaderId": "tb", "downloadHash": "h2",
+                    "downloadTitle": "Celeste", "status": "completed_pending_import" }),
         ],
         ..Default::default()
     }));
@@ -514,6 +518,8 @@ async fn a_game_removed_from_the_wishlist_leaves_questarr_with_its_download() {
         st.record(5, "Stardew Valley", Outcome::Added, 0);
         st.set_questarr_id(5, "g-stardew".into());
         st.record(1, "Hades", Outcome::Added, 0);
+        st.record(8, "Celeste", Outcome::Added, 0);
+        st.set_questarr_id(8, "g-celeste".into());
         st.record(3, "Tunic", Outcome::Added, 0);
         st.set_questarr_id(3, "g-tunic".into());
     }
@@ -524,6 +530,6 @@ async fn a_game_removed_from_the_wishlist_leaves_questarr_with_its_download() {
         vec!["download:h1", "game:g-stardew"]
     );
     let st = app.state.lock().await;
-    assert!(st.get(5).is_none() && st.get(1).is_none());
+    assert!(st.get(5).is_none() && st.get(1).is_none() && st.get(8).is_none());
     assert!(st.get(3).is_some());
 }

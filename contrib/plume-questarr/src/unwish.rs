@@ -89,6 +89,22 @@ fn unfinished(d: &QGameDownload) -> bool {
     )
 }
 
+/// Downloads that got past downloading: done in the client, being unpacked or imported, waiting
+/// for review, or imported. Questarr sends `download.completed` before its import finishes and
+/// marks the game owned only after, so a game with one of these is being delivered: never removed.
+pub fn delivered(d: &QGameDownload) -> bool {
+    matches!(
+        d.status.as_str(),
+        "completed"
+            | "seeding"
+            | "repairing"
+            | "unpacking"
+            | "completed_pending_import"
+            | "manual_review_required"
+            | "imported"
+    )
+}
+
 /// Applies [`plan`] for the current wishlist. Returns how many games were taken out of Questarr.
 pub async fn run(app: &App, wishlist: &[WishlistItem]) -> anyhow::Result<usize> {
     let Some(session) = app.session.clone() else {
@@ -123,6 +139,15 @@ pub async fn run(app: &App, wishlist: &[WishlistItem]) -> anyhow::Result<usize> 
                 })
                 .await?
         };
+        if downloads.iter().any(delivered) {
+            tracing::info!(
+                item,
+                title,
+                "left the wishlist while Questarr delivers it; kept in Questarr"
+            );
+            app.state.lock().await.forget(*item);
+            continue;
+        }
         // Questarr's own "remove" does this too: the client's copy first, then the game.
         for d in downloads.iter().filter(|d| unfinished(d)) {
             let path = format!(
