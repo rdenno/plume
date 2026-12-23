@@ -14,6 +14,15 @@ with status `wanted` that has not been sent yet goes to Questarr's
 `POST /api/integration/wishlist/import` (batches of at most 25). Questarr then treats it as a
 `wanted` game and runs its own search and download pipeline.
 
+**Removed from the wishlist -> out of Questarr.** When an item leaves the Plume wishlist
+(`wishlist.removed` webhook, and checked again on every reconcile, so a missed webhook does not
+matter), the bridge takes the game it sent out of Questarr, so Questarr stops searching for it and
+does not download it later: unfinished downloads are removed from the download client, then the
+game from Questarr. Only games the bridge added and Questarr still has as `wanted` or
+`downloading` are removed; a game you own, one that was already in Questarr, or one another
+wishlist item still wants is left alone, and no library files are deleted. `REMOVE_UNWISHED=false`
+turns this off.
+
 **Questarr -> Plume.** Questarr's outbound webhooks drive Plume:
 
 | Questarr event | Action in Plume |
@@ -183,6 +192,7 @@ names below). Precedence: flag, environment, file, default.
 | `QUESTARR_BOOTSTRAP` | `true` | Create the Questarr account on a Questarr that has none |
 | `QUESTARR_IGDB_CLIENT_ID`, `QUESTARR_IGDB_CLIENT_SECRET` | none | IGDB credentials given to a fresh Questarr |
 | `QUESTARR_CONFIGURE` | `true` | Turn on post-processing, set the library root and `UPDATES` |
+| `REMOVE_UNWISHED` | `true` | Take a game the bridge sent out of Questarr when it leaves the Plume wishlist (needs the login) |
 | `QUESTARR_LIBRARY_ROOT` | none | Questarr's library root (Plume's library as Questarr mounts it, e.g. `/games`) |
 | `UPDATES` | none | `off`, `notify` or `auto`: Questarr's policy for newer versions of games you have |
 | `PROGRESS_SECONDS` | `20` | Progress reports to Plume; `0` disables them |

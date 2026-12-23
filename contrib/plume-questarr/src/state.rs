@@ -118,6 +118,11 @@ impl StateStore {
         }
     }
 
+    /// Drops the record of an item (it left the Plume wishlist).
+    pub fn forget(&mut self, plume_id: i64) {
+        self.items.remove(&plume_id.to_string());
+    }
+
     /// A copy of all entries, by Plume item id.
     pub fn snapshot(&self) -> BTreeMap<String, Entry> {
         self.items.clone()
