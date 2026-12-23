@@ -17,9 +17,12 @@ use crate::questarr::{QGame, QGameDownload};
 use crate::state::{Entry, Outcome};
 use crate::App;
 
-/// Questarr statuses of a game that is wanted but not had: the only ones removed.
+/// A game that is wanted but not had: the only kind removed. A game Questarr imported has a
+/// library path even before its status says owned (Plume removes a fulfilled item as soon as the
+/// files are in its library), so that alone keeps it.
 pub fn removable(game: &QGame) -> bool {
     matches!(game.status.as_str(), "wanted" | "downloading")
+        && game.library_path.as_deref().is_none_or(str::is_empty)
 }
 
 /// What to do about the records of items that left the wishlist.
@@ -217,6 +220,10 @@ mod tests {
             game("g-tunic", "Tunic", "wanted"),
             game("g-hades", "Hades", "wanted"),
             game("g-kaizen", "Kaizen", "wanted"),
+            QGame {
+                library_path: Some("/games/Celeste".into()),
+                ..game("g-imported", "Imported", "downloading")
+            },
         ];
         let state: BTreeMap<String, Entry> = [
             // Removed from the wishlist, still downloading in Questarr: removed.
@@ -237,6 +244,8 @@ mod tests {
             (6, entry("Kaizen", Outcome::Added, Some("g-kaizen"))),
             // Gone from Questarr already.
             (7, entry("Gone", Outcome::Added, Some("g-gone"))),
+            // Imported (in the library) though not marked owned yet: kept.
+            (9, entry("Imported", Outcome::Added, Some("g-imported"))),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
@@ -247,7 +256,7 @@ mod tests {
             p.remove,
             vec![(5, "g-stardew".to_string()), (8, "g-celeste".to_string())]
         );
-        assert_eq!(p.forget, vec![1, 2, 3, 7]);
+        assert_eq!(p.forget, vec![1, 2, 3, 7, 9]);
     }
 
     #[test]
