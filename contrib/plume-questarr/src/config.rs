@@ -66,6 +66,10 @@ pub struct Args {
     /// Apply the Questarr settings Plume needs: post-processing on, library root (default true).
     #[arg(long, env = "QUESTARR_CONFIGURE")]
     pub questarr_configure: Option<bool>,
+    /// Take a game the bridge sent out of Questarr again when it leaves the Plume wishlist
+    /// (default true).
+    #[arg(long, env = "REMOVE_UNWISHED")]
+    pub remove_unwished: Option<bool>,
     /// Questarr's library root, as Questarr sees Plume's library (e.g. /games).
     #[arg(long, env = "QUESTARR_LIBRARY_ROOT")]
     pub questarr_library_root: Option<String>,
@@ -134,6 +138,7 @@ pub struct FileConfig {
     pub questarr_igdb_client_id: Option<String>,
     pub questarr_igdb_client_secret: Option<String>,
     pub questarr_configure: Option<bool>,
+    pub remove_unwished: Option<bool>,
     pub questarr_library_root: Option<String>,
     pub updates: Option<String>,
     pub progress_seconds: Option<u64>,
@@ -163,6 +168,7 @@ pub struct Config {
     pub bootstrap: bool,
     pub questarr_igdb: Option<(String, String)>,
     pub configure: bool,
+    pub remove_unwished: bool,
     pub library_root: Option<String>,
     pub updates: Option<Updates>,
     pub progress_interval: Option<Duration>,
@@ -186,6 +192,7 @@ impl std::fmt::Debug for Config {
             .field("search_delay", &self.search_delay)
             .field("public_url", &self.public_url)
             .field("configure", &self.configure)
+            .field("remove_unwished", &self.remove_unwished)
             .field("library_root", &self.library_root)
             .field("updates", &self.updates)
             .field("progress_interval", &self.progress_interval)
@@ -335,6 +342,10 @@ impl Config {
                 .questarr_configure
                 .or(file.questarr_configure)
                 .unwrap_or(true),
+            remove_unwished: args
+                .remove_unwished
+                .or(file.remove_unwished)
+                .unwrap_or(true),
             library_root: non_empty(args.questarr_library_root.or(file.questarr_library_root)),
             updates,
             progress_interval: (progress_secs > 0).then(|| Duration::from_secs(progress_secs)),
@@ -437,7 +448,7 @@ mod tests {
             c.prowlarr,
             Some(("http://prowlarr:9696".into(), "pk".into()))
         );
-        assert!(c.bootstrap && c.configure);
+        assert!(c.bootstrap && c.configure && c.remove_unwished);
         assert!(!format!("{c:?}").contains("pk\""));
         // Neither a key nor a login: refused.
         assert!(Config::resolve(Args {

@@ -164,6 +164,10 @@ pub async fn sync_items(app: &App, items: Vec<WishlistItem>) -> SyncReport {
 pub async fn reconcile(app: &App) -> anyhow::Result<SyncReport> {
     let res = async {
         let items = app.plume.wishlist().await?;
+        // Only with a wishlist that was read: an error never looks like an empty wishlist.
+        if let Err(e) = crate::unwish::run(app, &items).await {
+            tracing::warn!(error = %e, "could not take unwished games out of Questarr");
+        }
         Ok::<_, anyhow::Error>(sync_items(app, items).await)
     }
     .await;

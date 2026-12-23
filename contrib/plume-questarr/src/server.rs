@@ -84,6 +84,15 @@ async fn plume_hook(State(app): State<App>, headers: HeaderMap, body: Bytes) -> 
     let event = header(&headers, HDR_EVENT)
         .unwrap_or(&payload.event)
         .to_string();
+    if event == events::WISHLIST_REMOVED {
+        tracing::info!("plume wishlist.removed");
+        tokio::spawn(async move {
+            if let Err(e) = sync::reconcile(&app).await {
+                tracing::warn!(error = %e, "reconcile after a wishlist removal failed");
+            }
+        });
+        return StatusCode::ACCEPTED;
+    }
     if event != events::WISHLIST_ADDED {
         tracing::debug!(event, "ignoring plume event");
         return StatusCode::ACCEPTED;
