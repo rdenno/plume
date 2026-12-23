@@ -106,6 +106,10 @@ pub struct Args {
     /// Minutes between release picker passes (default 5).
     #[arg(long, env = "PICK_MINUTES")]
     pub pick_minutes: Option<u64>,
+    /// Let the picker take repacks (FitGirl, DODI, ...): only when Plume can install them
+    /// (default false).
+    #[arg(long, env = "ALLOW_REPACKS")]
+    pub allow_repacks: Option<bool>,
 }
 
 /// What the bridge sets as Questarr's policy for newer versions of games you have.
@@ -169,6 +173,7 @@ pub struct FileConfig {
     pub torbox_api_key: Option<String>,
     pub stall_minutes: Option<u64>,
     pub pick_minutes: Option<u64>,
+    pub allow_repacks: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -204,6 +209,7 @@ pub struct Config {
     pub torbox_api_key: Option<String>,
     pub stall: Duration,
     pub pick_interval: Duration,
+    pub allow_repacks: bool,
 }
 
 // Secrets must never reach logs, even through `{:?}`.
@@ -232,6 +238,7 @@ impl std::fmt::Debug for Config {
             .field("torbox_cache_check", &self.torbox_api_key.is_some())
             .field("stall", &self.stall)
             .field("pick_interval", &self.pick_interval)
+            .field("allow_repacks", &self.allow_repacks)
             .finish_non_exhaustive()
     }
 }
@@ -401,6 +408,7 @@ impl Config {
             pick_interval: Duration::from_secs(
                 args.pick_minutes.or(file.pick_minutes).unwrap_or(5).max(1) * 60,
             ),
+            allow_repacks: args.allow_repacks.or(file.allow_repacks).unwrap_or(false),
         })
     }
 }

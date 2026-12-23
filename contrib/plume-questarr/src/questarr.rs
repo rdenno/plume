@@ -256,6 +256,14 @@ pub struct QEvaluation {
     pub title_match: String,
     /// `main`, `update`, `dlc`, `extra` or `packs`.
     pub category: String,
+    /// Why it was not accepted (`below_min_score`, ...).
+    pub rejections: Vec<QRejection>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct QRejection {
+    pub code: String,
 }
 
 /// A download client (`GET /api/downloaders`).

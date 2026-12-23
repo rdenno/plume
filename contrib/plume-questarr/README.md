@@ -91,7 +91,10 @@ games Questarr has:
   3. any other uncached release with seeders.
 
   Only releases Questarr's own auto-download could take are considered: accepted torrents of the
-  full game that match its title. A search that finds nothing is retried after 15 minutes,
+  full game that match its title. Editions of the game ("Digital Deluxe Edition", "GOTY",
+  "Complete Edition", ...) count too, though Questarr turns them down as spin-offs. Repacks
+  (FitGirl, DODI, ...) are left out unless `ALLOW_REPACKS=true`: they only rebuild the game when
+  their installer runs, so turn this on only when Plume can install them. A search that finds nothing is retried after 15 minutes,
   doubling up to 4 hours.
 * **A download the service is still fetching from peers:** after two minutes, if a cached release
   exists it replaces the download; and if it makes no progress for `STALL_MINUTES` (default 20),
@@ -245,6 +248,7 @@ names below). Precedence: flag, environment, file, default.
 | `TORBOX_API_KEY` | none | Lets the picker prefer releases TorBox has cached |
 | `STALL_MINUTES` | `20` | Minutes without progress before a download the debrid service is fetching is replaced |
 | `PICK_MINUTES` | `5` | Minutes between picker passes |
+| `ALLOW_REPACKS` | `false` | Let the picker take repacks (FitGirl, DODI, ...), for a Plume that can install them |
 | `PROWLARR_URL`, `PROWLARR_API_KEY` | none | Import Prowlarr's indexers into Questarr |
 | `FLARESOLVERR_URL` | none | FlareSolverr as Prowlarr reaches it; added to Prowlarr as a proxy |
 

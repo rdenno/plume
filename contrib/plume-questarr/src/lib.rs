@@ -96,7 +96,14 @@ impl App {
             )
         });
         let picker = (cfg.debrid_pick && session.is_some())
-            .then(|| picker::Picker::new(cfg.torbox_api_key.clone(), cfg.stall, cfg.pick_interval))
+            .then(|| {
+                picker::Picker::new(
+                    cfg.torbox_api_key.clone(),
+                    cfg.stall,
+                    cfg.pick_interval,
+                    cfg.allow_repacks,
+                )
+            })
             .transpose()?;
         Ok(Self {
             cfg: Arc::new(cfg),

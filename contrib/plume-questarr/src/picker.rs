@@ -80,6 +80,8 @@ pub struct Picker {
     resolver: reqwest::Client,
     stall: Duration,
     interval: Duration,
+    /// Whether repacks may be grabbed (Plume can install them).
+    repacks: bool,
     kick: Arc<Notify>,
     inner: Arc<Mutex<Inner>>,
 }
@@ -110,16 +112,89 @@ impl Candidate {
     }
 }
 
-/// Whether auto-download may take the release: a torrent of the full game that Questarr
-/// accepted and matched to the game's title, as Questarr's own auto-download requires.
-pub fn eligible(r: &QRelease) -> bool {
-    let torrent = r.download_type.as_deref().unwrap_or("torrent") == "torrent";
-    torrent
-        && r.evaluation.as_ref().is_some_and(|e| {
-            e.accepted
-                && matches!(e.title_match.as_str(), "exact" | "contains")
-                && (e.category.is_empty() || e.category == "main")
+/// Words in a release title that mark a repack: an installer that rebuilds the game from its
+/// own compressed archives, which only its setup program can unpack.
+const REPACK_MARKERS: &[&str] = &[
+    "repack",
+    "fitgirl",
+    "dodi",
+    "elamigos",
+    "xatab",
+    "decepticon",
+    "kaos",
+    "masquerade",
+];
+
+/// Editions of the same game; Questarr takes a title that adds one of these for a spin-off.
+const EDITIONS: &[&str] = &[
+    "digital deluxe edition",
+    "deluxe edition",
+    "game of the year edition",
+    "goty edition",
+    "goty",
+    "complete edition",
+    "definitive edition",
+    "ultimate edition",
+    "gold edition",
+    "premium edition",
+    "enhanced edition",
+    "anniversary edition",
+    "special edition",
+    "collectors edition",
+    "collector's edition",
+    "directors cut",
+    "director's cut",
+];
+
+pub fn is_repack(title: &str) -> bool {
+    let t = title.to_ascii_lowercase();
+    REPACK_MARKERS.iter().any(|m| t.contains(m))
+}
+
+/// Whether `release` is `game` plus an edition name and nothing before it, e.g. "Snufkin
+/// Melody of Moominvalley Digital Deluxe Edition v20240308": the same game, not a spin-off.
+pub fn is_edition_of(game: &str, release: &str) -> bool {
+    let key = normalize_title(game);
+    if key.is_empty() {
+        return false;
+    }
+    // Separators differ between indexers ("Deluxe.Edition", "Deluxe_Edition").
+    let r: String = release
+        .chars()
+        .map(|c| match c {
+            '.' | '_' | '-' | ':' | '(' | '[' => ' ',
+            c => c.to_ascii_lowercase(),
         })
+        .collect();
+    EDITIONS.iter().any(|ed| {
+        r.match_indices(ed)
+            .any(|(at, _)| normalize_title(&r[..at]) == key)
+    })
+}
+
+/// Whether auto-download may take the release for `game`: a torrent of the full game that
+/// Questarr accepted and matched to its title, as Questarr's own auto-download requires; or an
+/// edition of the game (Deluxe, GOTY, ...) that Questarr only turned down as a spin-off. A
+/// repack only when `repacks` is on.
+pub fn eligible(r: &QRelease, game: &str, repacks: bool) -> bool {
+    let torrent = r.download_type.as_deref().unwrap_or("torrent") == "torrent";
+    if !torrent || (!repacks && is_repack(&r.title)) {
+        return false;
+    }
+    let Some(e) = &r.evaluation else {
+        return false;
+    };
+    let full_game = |cats: &[&str]| e.category.is_empty() || cats.contains(&e.category.as_str());
+    if e.accepted && matches!(e.title_match.as_str(), "exact" | "contains") && full_game(&["main"])
+    {
+        return true;
+    }
+    // Turned down only for its score, which the spin-off match pulled down.
+    let score_only = !e.accepted && e.rejections.iter().all(|x| x.code == "below_min_score");
+    (e.accepted || score_only)
+        && matches!(e.title_match.as_str(), "spinoff" | "exact" | "contains")
+        && full_game(&["main", "extra"])
+        && is_edition_of(game, &r.title)
 }
 
 /// Best first: cached (by score, then seeders), then uncached with at least `min_seeders` (by
@@ -235,6 +310,7 @@ impl Picker {
         torbox_key: Option<String>,
         stall: Duration,
         interval: Duration,
+        repacks: bool,
     ) -> anyhow::Result<Self> {
         let torbox = torbox_key.map(TorBox::new).transpose()?;
         let report = Report {
@@ -249,6 +325,7 @@ impl Picker {
                 .build()?,
             stall,
             interval,
+            repacks,
             kick: Arc::default(),
             inner: Arc::new(Mutex::new(Inner {
                 report,
@@ -526,7 +603,9 @@ impl Picker {
             .await?;
         let mut cands: Vec<Candidate> = releases
             .into_iter()
-            .filter(|r| eligible(r) && !skip.contains(&normalize_title(&r.title)))
+            .filter(|r| {
+                eligible(r, &game.title, self.repacks) && !skip.contains(&normalize_title(&r.title))
+            })
             .map(|release| {
                 let hash = release
                     .guid
@@ -663,6 +742,7 @@ mod tests {
                 score,
                 title_match: "exact".into(),
                 category: "main".into(),
+                rejections: Vec::new(),
             }),
             ..Default::default()
         }
@@ -716,22 +796,82 @@ mod tests {
 
     #[test]
     fn only_full_game_torrents_matching_the_title() {
-        assert!(eligible(&rel("ok", 1, 1.0)));
+        let ok = |r: &QRelease| eligible(r, "Game", false);
+        assert!(ok(&rel("ok", 1, 1.0)));
         let mut r = rel("dlc", 1, 1.0);
         r.evaluation.as_mut().unwrap().category = "dlc".into();
-        assert!(!eligible(&r));
+        assert!(!ok(&r));
         let mut r = rel("vague", 1, 1.0);
         r.evaluation.as_mut().unwrap().title_match = "ambiguous".into();
-        assert!(!eligible(&r));
+        assert!(!ok(&r));
         let mut r = rel("rejected", 1, 1.0);
         r.evaluation.as_mut().unwrap().accepted = false;
-        assert!(!eligible(&r));
+        assert!(!ok(&r));
         let mut r = rel("nzb", 1, 1.0);
         r.download_type = Some("usenet".into());
-        assert!(!eligible(&r));
+        assert!(!ok(&r));
         let mut r = rel("unscored", 1, 1.0);
         r.evaluation = None;
-        assert!(!eligible(&r));
+        assert!(!ok(&r));
+    }
+
+    fn spinoff(title: &str, category: &str, rejection: &str) -> QRelease {
+        let mut r = rel(title, 40, -142.0);
+        let e = r.evaluation.as_mut().unwrap();
+        e.accepted = false;
+        e.title_match = "spinoff".into();
+        e.category = category.into();
+        e.rejections = vec![crate::questarr::QRejection {
+            code: rejection.into(),
+        }];
+        r
+    }
+
+    #[test]
+    fn editions_are_the_game_not_a_spinoff() {
+        let game = "Snufkin: Melody of Moominvalley";
+        for t in [
+            "Snufkin Melody of Moominvalley Digital Deluxe Edition v20240308",
+            "Snufkin.Melody.of.Moominvalley.Deluxe.Edition-RUNE",
+            "Snufkin: Melody of Moominvalley - GOTY Edition",
+        ] {
+            assert!(is_edition_of(game, t), "{t}");
+            assert!(
+                eligible(&spinoff(t, "extra", "below_min_score"), game, false),
+                "{t}"
+            );
+        }
+        // A bundle with another game, a real spin-off, or a different rejection: no.
+        assert!(!is_edition_of(
+            game,
+            "Moomintroll Winter's Warmth / Snufkin Melody of Moominvalley Deluxe Edition"
+        ));
+        assert!(!is_edition_of(game, "Snufkin Melody of Moominvalley 2"));
+        let t = "Snufkin Melody of Moominvalley Deluxe Edition";
+        assert!(!eligible(
+            &spinoff(t, "extra", "size_too_small"),
+            game,
+            false
+        ));
+        assert!(!eligible(
+            &spinoff(t, "dlc", "below_min_score"),
+            game,
+            false
+        ));
+    }
+
+    #[test]
+    fn repacks_only_when_allowed() {
+        let game = "Snufkin: Melody of Moominvalley";
+        let t = "Snufkin: Melody of Moominvalley - Digital Deluxe Edition (Build 16780083) [FitGirl Repack]";
+        let r = spinoff(t, "extra", "below_min_score");
+        assert!(!eligible(&r, game, false));
+        assert!(eligible(&r, game, true));
+        assert!(!eligible(
+            &rel("Noita [DODI Repack]", 9, 100.0),
+            "Noita",
+            false
+        ));
     }
 
     #[test]
