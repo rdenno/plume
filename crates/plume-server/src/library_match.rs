@@ -20,6 +20,9 @@ struct Entry {
     id: String,
     gog: Option<u64>,
     steam: Option<u64>,
+    /// From `steam_appid.txt`: often a stand-in (480, Spacewar, for Goldberg) or a demo's or
+    /// DLC's id, so it only ever confirms a match, never rules one out.
+    learned_steam: Option<u64>,
     igdb: Option<u64>,
     /// Metadata is on and was never looked up for this game: its ids may still be unknown.
     ids_pending: bool,
@@ -50,6 +53,9 @@ pub struct LibraryIndex {
     by_igdb: HashMap<u64, usize>,
     by_title: HashMap<String, Vec<usize>>,
 }
+
+/// Steam's test app id, which Goldberg-style emulators put in `steam_appid.txt`.
+const SPACEWAR: u64 = 480;
 
 fn differ(a: Option<u64>, b: Option<u64>) -> bool {
     matches!((a, b), (Some(x), Some(y)) if x != y)
@@ -94,8 +100,8 @@ impl LibraryIndex {
                 steam: g
                     .steam_appid
                     .map(|v| v as u64)
-                    .or(md.and_then(|m| m.steam_appid))
-                    .or(learned_steam.map(|v| v as u64)),
+                    .or(md.and_then(|m| m.steam_appid)),
+                learned_steam: learned_steam.map(|v| v as u64).filter(|v| *v != SPACEWAR),
                 igdb: g.igdb_id.map(|v| v as u64).or(md.and_then(|m| m.igdb_id)),
                 ids_pending: metadata_enabled && !looked_up,
                 ready: g.file_count > 0,
@@ -110,7 +116,7 @@ impl LibraryIndex {
         if let Some(v) = e.gog {
             self.by_gog.entry(v).or_insert(i);
         }
-        if let Some(v) = e.steam {
+        for v in [e.steam, e.learned_steam].into_iter().flatten() {
             self.by_steam.entry(v).or_insert(i);
         }
         if let Some(v) = e.igdb {
@@ -231,6 +237,32 @@ mod tests {
             ..Want::default()
         };
         assert_eq!(ix.find(&by_title, false), Some("doom"));
+    }
+
+    #[test]
+    fn a_learned_steam_id_confirms_but_never_rules_out() {
+        let mut ix = LibraryIndex::default();
+        ix.push(
+            Entry {
+                id: "hades".into(),
+                learned_steam: Some(1),
+                ready: true,
+                ..Entry::default()
+            },
+            &["Hades".into()],
+        );
+        let by_id = Want {
+            steam: Some(1),
+            title: "Something else",
+            ..Want::default()
+        };
+        assert_eq!(ix.find(&by_id, false), Some("hades"));
+        let other_id = Want {
+            steam: Some(1145360),
+            title: "Hades",
+            ..Want::default()
+        };
+        assert_eq!(ix.find(&other_id, false), Some("hades"));
     }
 
     #[test]

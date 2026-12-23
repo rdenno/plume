@@ -65,7 +65,9 @@ and clients get only the changed files. This also works over a plain game folder
 copied to the unpacked tree first) when its add-ons are installers or archives, or updates of
 plain files in their own release folder (`update/Game.Update.v1.2/...`, how Questarr files them).
 A plain `DLC/` folder, or plain files directly in `update/` or `patches/`, belong to the game, as
-many games ship such folders, and are served as they are. GOG patch installers that carry binary diffs cannot be applied this way; use
+many games ship such folders, and are served as they are. A plain update is therefore not applied
+when the game folder also has a plain `dlc/` folder: the update is then served as files in
+`update/` (copy it over the game by hand, or use an archive). GOG patch installers that carry binary diffs cannot be applied this way; use
 the full installer of the new version.
 
 Unpacking happens once, in the background, on the server. The game shows up immediately with a

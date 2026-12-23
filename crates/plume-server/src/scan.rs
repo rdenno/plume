@@ -23,7 +23,7 @@ pub(crate) struct Settle {
     /// Games deleted on purpose (the dashboard), with their title and the library entries
     /// (top-level folder or file names) that were deleted: removed by the next scan without
     /// waiting, and announced as deleted.
-    deleted: std::sync::Mutex<HashMap<String, (String, Vec<String>)>>,
+    deleted: std::sync::Mutex<HashMap<String, Deleted>>,
     /// A rescan for settling folders is already queued.
     rescan_queued: std::sync::atomic::AtomicBool,
 }
@@ -33,7 +33,37 @@ impl Settle {
         self.deleted
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(id.to_string(), (title, library_paths));
+            .insert(
+                id.to_string(),
+                Deleted {
+                    title,
+                    library_paths,
+                    at: Instant::now(),
+                },
+            );
+    }
+}
+
+/// A dashboard delete waiting for the scan that removes the game.
+pub(crate) struct Deleted {
+    title: String,
+    library_paths: Vec<String>,
+    at: Instant,
+}
+
+/// A delete not picked up by a scan within this long (the game came back, say) is forgotten,
+/// so a later re-import is not treated as deleted.
+const DELETED_KEEP: Duration = Duration::from_secs(600);
+
+impl Settle {
+    /// The pending deletes for `gone` games, taken out; the others stay for a later scan
+    /// (one that was already running when the delete happened still listed the game).
+    fn take_deleted(&self, gone: &[&String]) -> HashMap<String, Deleted> {
+        let mut all = self.deleted.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|_, d| d.at.elapsed() < DELETED_KEEP);
+        gone.iter()
+            .filter_map(|id| all.remove_entry(id.as_str()))
+            .collect()
     }
 }
 
@@ -269,7 +299,8 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
             let changed =
                 tokio::task::spawn_blocking(move || crate::library_admin::newest_change(&dir))
                     .await?;
-            let age = changed.map(|t| SystemTime::now().duration_since(t).unwrap_or_default());
+            // A time in the future (a clock or time-zone mix-up) counts as old, not as changing.
+            let age = changed.map(|t| SystemTime::now().duration_since(t).unwrap_or(settle));
             if let Some(age) = age.filter(|a| *a < settle) {
                 // An import may still be copying into it: keep what is listed (or list nothing)
                 // until it is quiet, so devices never get half a game.
@@ -387,17 +418,11 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         }
     }
 
-    let deleted: HashMap<String, (String, Vec<String>)> = std::mem::take(
-        &mut *state
-            .settle()
-            .deleted
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()),
-    );
     let mut gone: Vec<&String> = existing
         .keys()
         .filter(|id| !present.contains(*id))
         .collect();
+    let deleted = state.settle().take_deleted(&gone);
     gone.sort();
     if listed_dirs == 0 && gone.len() > 1 && gone.iter().any(|id| !deleted.contains_key(*id)) {
         // Every game vanished at once: the library is more likely unmounted or unreachable
@@ -468,11 +493,11 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         // `deleted`: removed on purpose from the dashboard, not just gone from the folder; then
         // also its title and the library entries deleted, so an acquisition tool can forget it.
         let data = match deleted.get(id) {
-            Some((title, paths)) => json!({
+            Some(d) => json!({
                 "game_id": id,
                 "deleted": true,
-                "title": title,
-                "library_paths": paths,
+                "title": d.title,
+                "library_paths": d.library_paths,
             }),
             None => json!({ "game_id": id, "deleted": false }),
         };
@@ -500,7 +525,7 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
     }
 
     // A wished-for game that is now in the library leaves the wishlist, like a bought game on Steam.
-    let fulfilled = fulfil_wishlist(pool, state.config().metadata.enabled).await?;
+    let fulfilled = fulfil_wishlist(pool, state.enrichment_active()).await?;
     for item in &fulfilled {
         report.wishlist_fulfilled.push(item.id);
         events_out.push((events::WISHLIST_REMOVED, json!(item)));
@@ -526,6 +551,16 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         "library scan finished"
     );
     Ok(report)
+}
+
+/// Wishlist fulfilment on its own, after a game's metadata lookup: a wish whose title matches
+/// waits for that lookup (see [`crate::library_match`]), and should not wait for the next scan.
+pub(crate) async fn fulfil_now(state: &AppState) -> anyhow::Result<()> {
+    let _guard = state.scan_lock().lock().await;
+    for item in fulfil_wishlist(state.db(), state.enrichment_active()).await? {
+        state.webhooks().fire(events::WISHLIST_REMOVED, json!(item));
+    }
+    Ok(())
 }
 
 /// One more scan once the soonest settling folder is quiet (at most one queued at a time).
@@ -656,4 +691,23 @@ async fn fulfil_wishlist(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_delete_waits_for_the_scan_that_removes_its_game() {
+        let s = Settle::default();
+        s.mark_deleted("a", "A".into(), vec!["A".into()]);
+        s.mark_deleted("b", "B".into(), vec!["B".into()]);
+        // A scan that was already running still saw `a`: it takes only what it removes.
+        let (a, b) = ("a".to_string(), "b".to_string());
+        let taken = s.take_deleted(&[&b]);
+        assert_eq!(taken.keys().collect::<Vec<_>>(), vec!["b"]);
+        let taken = s.take_deleted(&[&a]);
+        assert_eq!(taken["a"].library_paths, vec!["A"]);
+        assert!(s.take_deleted(&[&a, &b]).is_empty());
+    }
 }

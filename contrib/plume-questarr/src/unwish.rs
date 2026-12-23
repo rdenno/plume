@@ -204,21 +204,32 @@ pub fn deleted_matches<'a>(
     game_id: &str,
     library_paths: &[String],
 ) -> Vec<&'a QGame> {
+    let root = library_root
+        .map(|r| r.trim_end_matches('/'))
+        .filter(|r| !r.is_empty());
     // The library entry a Questarr path lies in: the first part below the root, or, with no root
-    // known, any part of it.
-    let hit = |p: &str| -> bool {
+    // known, its last part or the folder around it (a single-file import).
+    let entry_of = |p: &str| -> Vec<String> {
         let p = p.replace('\\', "/");
-        match library_root.map(|r| r.trim_end_matches('/')) {
-            Some(root) if !root.is_empty() => p
+        match root {
+            Some(root) => p
                 .strip_prefix(root)
                 .filter(|rest| rest.starts_with('/'))
                 .and_then(|rest| rest.split('/').find(|s| !s.is_empty()))
-                .is_some_and(|e| library_paths.iter().any(|x| x == e)),
-            _ => p
+                .map(|e| vec![e.to_string()])
+                .unwrap_or_default(),
+            None => p
                 .split('/')
-                .any(|s| !s.is_empty() && library_paths.iter().any(|x| x == s)),
+                .filter(|s| !s.is_empty())
+                .rev()
+                .take(2)
+                .map(str::to_string)
+                .collect(),
         }
     };
+    let hit = |p: &str| entry_of(p).iter().any(|e| library_paths.contains(e));
+    // Whether a path can be told apart by its entry at all: under the known root.
+    let placeable = |p: &str| root.is_some() && !entry_of(p).is_empty();
     let by_path: Vec<&QGame> = games
         .iter()
         .filter(|g| g.library_path.as_deref().is_some_and(hit))
@@ -231,9 +242,15 @@ pub fn deleted_matches<'a>(
         .map(|t| normalize_title(t))
         .filter(|k| !k.is_empty())
         .collect();
+    // By title only for a game whose path says nothing either way: another copy of the same game
+    // in its own library folder is not the one that was deleted.
     games
         .iter()
-        .filter(|g| g.library_path.as_deref().is_some_and(|p| !p.is_empty()))
+        .filter(|g| {
+            g.library_path
+                .as_deref()
+                .is_some_and(|p| !p.is_empty() && !placeable(p))
+        })
         .filter(|g| keys.contains(&normalize_title(&g.title)))
         .collect()
 }
@@ -430,10 +447,14 @@ mod tests {
             )),
             vec!["g-i"]
         );
-        // No folder match: the title, but only for a game Questarr has files for.
+        // No folder match: a copy of the same game in its own folder is not the deleted one.
+        assert!(deleted_matches(&games, root, "DOOM", "doom", &entries(&["elsewhere"])).is_empty());
+        // The title decides only for a path outside the known root, with files.
+        let mut games2 = games.clone();
+        games2[2].library_path = Some("/mnt/other/DOOM".into());
         assert_eq!(
             ids(deleted_matches(
-                &games,
+                &games2,
                 root,
                 "DOOM",
                 "doom",

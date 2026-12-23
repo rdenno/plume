@@ -395,7 +395,9 @@ use), so a change on their side can stop the lookups; a source that fails keeps 
   it changed for `settle_secs` (2 minutes): a new game shows up then, and devices keep the
   previous build of a changed one until the new one is complete. Plume looks again by itself.
   A game whose folder disappears stays listed for the same time, so one that is being replaced
-  keeps its launch choices, match and save paths.
+  keeps its launch choices, match and save paths. While a game is being replaced its old listing
+  stays, so a device installing it just then may fail its file checks; install it again once the new
+  build is listed.
 - If the library folder is missing or empty while two or more games are listed (a volume that did
   not mount, say), nothing is removed and the scan reports an error. Delete games from the
   dashboard to remove them all on purpose.

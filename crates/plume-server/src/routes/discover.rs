@@ -34,7 +34,7 @@ fn map_err(e: anyhow::Error) -> AppError {
 }
 
 pub async fn home(State(state): State<AppState>) -> AppResult<Json<DiscoverHome>> {
-    let ann = Annotator::load(state.db(), state.config().metadata.enabled).await?;
+    let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
     let home = service(&state)?.home(&ann).await.map_err(map_err)?;
     Ok(Json(home))
 }
@@ -44,7 +44,7 @@ pub async fn browse(
     Query(q): Query<BrowseQuery>,
 ) -> AppResult<Json<BrowsePage>> {
     let mut page = service(&state)?.browse(&q).await.map_err(map_err)?;
-    let ann = Annotator::load(state.db(), state.config().metadata.enabled).await?;
+    let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
     let searching = q.q.as_deref().is_some_and(|s| !s.trim().is_empty());
     discover::annotate_page(&ann, &mut page, searching);
     Ok(Json(page))
@@ -59,7 +59,7 @@ pub async fn item(
     Path(key): Path<String>,
 ) -> AppResult<Json<DiscoverDetail>> {
     let mut d = service(&state)?.detail(&key).await.map_err(map_err)?;
-    let ann = Annotator::load(state.db(), state.config().metadata.enabled).await?;
+    let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
     discover::annotate_detail(&ann, &mut d);
     if let Some(appid) = d.item.steam_appid {
         d.linux_compat = state.compat_for(appid).await;
@@ -79,7 +79,7 @@ pub async fn wishlist(
     let detail = service(&state)?.detail(&key).await.map_err(map_err)?;
     let item = detail.item;
     let _guard = WISHLIST_LOCK.lock().await;
-    let ann = Annotator::load(state.db(), state.config().metadata.enabled).await?;
+    let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
     if let Some(id) = ann.wishlisted(&item) {
         if let Some(row) = db::get_wishlist(state.db(), id).await? {
             return Ok((StatusCode::OK, Json(row.into())));

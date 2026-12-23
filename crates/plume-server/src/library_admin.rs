@@ -165,20 +165,22 @@ pub async fn delete_game(state: &AppState, id: &str) -> AppResult<ScanReport> {
     Ok(report)
 }
 
-/// When `m` last changed: its modification time or, on Unix, its inode change time, which a
-/// copy that keeps the original modification times (or an extractor setting them) still moves.
+/// When `m` last changed. On Unix its inode change time, which the kernel sets on every write,
+/// rename or metadata change and no copy or extractor can set (to an old or a future time);
+/// elsewhere its modification time, a future one ignored.
 fn changed_at(m: &std::fs::Metadata) -> Option<SystemTime> {
-    let modified = m.modified().ok();
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let ctime = u64::try_from(m.ctime()).ok().map(|s| {
+
+        u64::try_from(m.ctime()).ok().map(|s| {
             SystemTime::UNIX_EPOCH + Duration::new(s, m.ctime_nsec().clamp(0, 999_999_999) as u32)
-        });
-        return modified.max(ctime);
+        })
     }
-    #[allow(unreachable_code)]
-    modified
+    #[cfg(not(unix))]
+    {
+        m.modified().ok().filter(|t| *t <= SystemTime::now())
+    }
 }
 
 /// Newest change in `dir` (itself and everything below it, symlinks not followed).
