@@ -38,6 +38,7 @@ file, built-in defaults.
 | `[unpack] run_installers` | n/a | n/a | `false` | Install [repacks](#repacks) by running their installer (under Wine on Linux) |
 | `[unpack] wine` / `xvfb_run` | n/a | n/a | `wine` / `xvfb-run` | Wine, and the virtual display it runs installers in (not used when `DISPLAY` is set) |
 | `[unpack] installer_timeout_secs` | n/a | n/a | `14400` (4 h) | How long one installer may run |
+| `[unpack] installer_stall_secs` | n/a | n/a | `1800` (30 min) | Stop an installer that has written nothing for this long (`0`: never) |
 
 A commented example is in [`examples/server/plume-server.toml`](../examples/server/plume-server.toml).
 Generate a token with `openssl rand -hex 24`. The `[metadata]`, `[ludusavi]` and `[discover]`
@@ -185,7 +186,10 @@ in it belongs to the source.
 With `[unpack] run_installers = true` the unpack worker runs the installer unattended with its
 default choices (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /SP- /DIR=...`), waits for it
 (at most `installer_timeout_secs`), and the installed folder becomes the game, minus the
-uninstaller. A non-zero exit code or an empty install marks the game `failed`. On Linux this runs
+uninstaller. A non-zero exit code or an empty install marks the game `failed`, and so does an installer
+that writes nothing for `installer_stall_secs`: a repack's own error box (a damaged download, a
+full disk) waits for a click that never comes. Wine runs with a UTF-8 locale, so files with
+non-ASCII names can be created. On Linux this runs
 under Wine in a virtual display (`xvfb-run`): build the image with
 `docker build --build-arg WINE=true` (about 2 GB more: 32-bit Wine, which Inno Setup installers
 need, and Xvfb). Each install gets a new Wine prefix, deleted afterwards. On a Windows server the

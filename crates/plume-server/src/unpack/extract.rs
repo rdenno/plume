@@ -710,7 +710,7 @@ fn run_installer(file: &Path, out: &Path, cfg: &UnpackConfig) -> Res<()> {
         if let Some(dir) = file.parent() {
             cmd.current_dir(dir);
         }
-        wait_with_timeout(cmd, timeout, &name, None)?
+        wait_with_timeout(cmd, timeout, &name, None, stall_watch(out, cfg))?
     } else {
         wine_install(file, out, cfg, timeout, &name)?
     };
@@ -790,6 +790,10 @@ fn wine_install(
         let base = |mut c: Command| {
             c.env("WINEPREFIX", &prefix)
                 .env("WINEDEBUG", "-all")
+                // Wine names files in the Unix locale's charset: without UTF-8, a file whose
+                // name is not ASCII ("Sigur Rós.mp3") cannot be created and the install fails.
+                .env("LANG", "C.UTF-8")
+                .env("LC_ALL", "C.UTF-8")
                 // No Mono / Gecko download prompts, no desktop menu entries.
                 .env("WINEDLLOVERRIDES", "mscoree,mshtml=;winemenubuilder.exe=d")
                 .env("XDG_CACHE_HOME", prefix.join(".cache"))
@@ -808,7 +812,13 @@ fn wine_install(
         };
         let mut init = wrap(&wine);
         init.arg("wineboot").arg("--init");
-        wait_with_timeout(init, std::time::Duration::from_secs(600), "wineboot", None)?;
+        wait_with_timeout(
+            init,
+            std::time::Duration::from_secs(600),
+            "wineboot",
+            None,
+            None,
+        )?;
         // Only the installer's folder and the staging directory are visible as drives.
         let dosdevices = prefix.join("dosdevices");
         for d in ["z:", "d:", "e:"] {
@@ -823,7 +833,7 @@ fn wine_install(
             .arg(format!("/DIR=E:\\{INSTALL_SUBDIR}"))
             .current_dir(src);
         let log = prefix.join("installer.log");
-        wait_with_timeout(cmd, timeout, name, Some(&log))
+        wait_with_timeout(cmd, timeout, name, Some(&log), stall_watch(out, cfg))
     })();
     // Installers leave helpers running (wineserver, services): stop them, then drop the prefix.
     let mut kill = Command::new(&wine);
@@ -851,13 +861,28 @@ fn link_dir(_target: &Path, _link: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other("Wine drives need symlinks"))
 }
 
+/// A directory an installer should keep writing to, and how long it may stay unchanged.
+struct Stall<'a> {
+    dir: &'a Path,
+    after: std::time::Duration,
+}
+
+fn stall_watch<'a>(out: &'a Path, cfg: &UnpackConfig) -> Option<Stall<'a>> {
+    (cfg.installer_stall_secs > 0).then(|| Stall {
+        dir: out,
+        after: std::time::Duration::from_secs(cfg.installer_stall_secs),
+    })
+}
+
 /// Run `cmd` to the end or until `timeout`. `Ok(None)` on success, `Ok(Some(code))` when it
-/// exited with an error; output goes to `log` (its tail is in the error), else nowhere.
+/// exited with an error; output goes to `log` (its tail is in the error), else nowhere. With
+/// `stall`, it is also stopped once its directory has not changed for that long.
 fn wait_with_timeout(
     mut cmd: Command,
     timeout: std::time::Duration,
     what: &str,
     log: Option<&Path>,
+    stall: Option<Stall<'_>>,
 ) -> Res<Option<i32>> {
     use std::process::Stdio;
     match log {
@@ -874,9 +899,33 @@ fn wait_with_timeout(
         .spawn()
         .map_err(|e| UnpackError::failed(format!("running {what}: {e}")))?;
     let start = std::time::Instant::now();
+    // Measured now and then: a big tree takes a while to walk.
+    let check_every = stall
+        .as_ref()
+        .map(|s| (s.after / 4).min(std::time::Duration::from_secs(30)));
+    let mut seen = (stall.as_ref().map_or(0, |s| tree_size(s.dir)), start);
+    let mut checked = start;
     loop {
         if let Some(st) = child.try_wait()? {
             return Ok((!st.success()).then(|| st.code().unwrap_or(-1)));
+        }
+        if let (Some(s), Some(every)) = (&stall, check_every) {
+            if checked.elapsed() >= every {
+                checked = std::time::Instant::now();
+                let size = tree_size(s.dir);
+                if size != seen.0 {
+                    seen = (size, checked);
+                } else if seen.1.elapsed() >= s.after {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(UnpackError::failed(format!(
+                        "{what} wrote nothing for {} minutes and was stopped: it is most likely \
+                         showing an error (a damaged download, a full disk, or a file it could \
+                         not create)",
+                        s.after.as_secs().div_ceil(60)
+                    )));
+                }
+            }
         }
         if start.elapsed() >= timeout {
             let _ = child.kill();

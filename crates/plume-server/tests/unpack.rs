@@ -1511,6 +1511,7 @@ fn fake_wine(dir: &Path, exit: u8) -> (String, String) {
             r#"d="$WINEPREFIX/dosdevices"
 if [ "$1" = wineboot ]; then mkdir -p "$d" && ln -sfn / "$d/z:"; exit 0; fi
 [ -e "$d/z:" ] && {{ echo "z: still mapped" >&2; exit 9; }}
+[ "$LC_ALL" = C.UTF-8 ] || {{ echo "not UTF-8" >&2; exit 6; }}
 [ -f "$d/d:/fitgirl-01.bin" ] || {{ echo "no d:" >&2; exit 8; }}
 for a in "$@"; do case "$a" in /DIR=E:\\*) sub="${{a#/DIR=E:\\}}";; esac; done
 [ -n "$sub" ] || exit 7
@@ -1660,4 +1661,47 @@ echo game > "$d/e:/game/Game.exe""#,
     let g = info(&s, &id).await;
     assert_eq!(g.source.status, UnpackStatus::Ready);
     assert_eq!(g.source.progress, None);
+}
+
+/// An installer that writes a little and then waits on an error box nobody can click.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stalled_repack_installer_is_stopped() {
+    let tools = tempfile::tempdir().unwrap();
+    let wine = tools.path().join("wine");
+    script(
+        &wine,
+        r#"d="$WINEPREFIX/dosdevices"
+if [ "$1" = wineboot ]; then mkdir -p "$d"; exit 0; fi
+mkdir -p "$d/e:/game" && echo part > "$d/e:/game/half.pak"
+exec sleep 60"#,
+    );
+    let xvfb = tools.path().join("xvfb-run");
+    script(&xvfb, "[ \"$1\" = -a ] && shift\nexec \"$@\"");
+    let started = std::time::Instant::now();
+    let s = TestServer::start_full(
+        |lib| write_repack(lib, "Stuck [FitGirl Repack]"),
+        |_| {},
+        |c| {
+            c.unpack.run_installers = true;
+            c.unpack.wine = wine.to_string_lossy().into_owned();
+            c.unpack.xvfb_run = xvfb.to_string_lossy().into_owned();
+            c.unpack.installer_stall_secs = 2;
+        },
+    )
+    .await;
+    idle(&s).await;
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    let g = &games[0];
+    assert_eq!(g.source.status, UnpackStatus::Failed);
+    assert!(
+        g.source
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("wrote nothing"),
+        "{:?}",
+        g.source.message
+    );
 }
