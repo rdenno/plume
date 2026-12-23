@@ -37,7 +37,7 @@ async fn err_of(resp: reqwest::Response) -> (StatusCode, ApiError) {
 #[tokio::test]
 async fn scan_lists_games_and_manifest() {
     let s = TestServer::start_prepared(hk, |_| {}).await;
-    write_game(&s.library, "plain-game", &[("a.txt", b"hi")], None);
+    write_game(&s.library, "plain-game", &[("a.bin", b"hi")], None);
     // directories that yield no slug at all are skipped
     write_game(&s.library, "(+)", &[("a.txt", b"hi")], None);
 
@@ -173,6 +173,63 @@ async fn rescan_detects_changes_and_removals() {
         s.get("/games/hollow-knight").send().await.unwrap().status(),
         404
     );
+}
+
+#[tokio::test]
+async fn folders_without_game_files_are_not_games_and_do_not_fulfil_the_wishlist() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    for title in ["BioShock Remastered", "Undertale", "Hollow Knight"] {
+        let r = s
+            .client
+            .post(s.url("/wishlist"))
+            .json(&json!({ "title": title }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 201);
+    }
+    // What a failed import leaves behind, and a folder whose files were deleted.
+    write_game(
+        &s.library,
+        "BioShock Remastered",
+        &[("codex.nfo", b"release info"), ("cover.jpg", b"jpg")],
+        None,
+    );
+    std::fs::create_dir_all(s.library.join("Undertale")).unwrap();
+    let r = s.state.scan().await.unwrap();
+    assert!(r.added.is_empty(), "{r:?}");
+    assert_eq!(
+        r.errors
+            .iter()
+            .filter(|e| e.contains("no game files"))
+            .count(),
+        2,
+        "{r:?}"
+    );
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    assert_eq!(
+        games.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(),
+        vec!["hollow-knight"]
+    );
+    let wish: Vec<WishlistItem> = s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let status = |t: &str| wish.iter().find(|w| w.title == t).unwrap().status;
+    assert_eq!(status("BioShock Remastered"), WishlistStatus::Wanted);
+    assert_eq!(status("Undertale"), WishlistStatus::Wanted);
+    assert_eq!(status("Hollow Knight"), WishlistStatus::Available);
+
+    // A listed game whose files are deleted, leaving its release info, is removed.
+    std::fs::remove_file(s.library.join("hollow-knight/hk.exe")).unwrap();
+    std::fs::remove_dir_all(s.library.join("hollow-knight/data")).unwrap();
+    std::fs::write(s.library.join("hollow-knight/readme.txt"), b"hi").unwrap();
+    let r = s.state.scan().await.unwrap();
+    assert_eq!(r.removed, vec!["hollow-knight"], "{r:?}");
 }
 
 #[tokio::test]

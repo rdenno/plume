@@ -64,6 +64,28 @@ fn read_meta(dir: &Path) -> Result<Option<GameMeta>, String> {
     }
 }
 
+/// Files a release ships besides the game itself: release info, checksums, links, art.
+const NOT_GAME_EXTS: &[&str] = &[
+    "nfo", "sfv", "md5", "sha1", "sha256", "txt", "diz", "url", "log", "nzb", "torrent", "jpg",
+    "jpeg", "png", "webp", "gif", "bmp", "ico",
+];
+
+/// Whether a folder holds a game: at least one file that is not release info, art or Plume's
+/// own metadata. A folder a failed or deleted import left behind (empty, or only `codex.nfo`)
+/// does not, and is not listed: it would also mark a wishlist item as available.
+pub(crate) fn has_game_files(manifest: &GameManifest) -> bool {
+    manifest.files.iter().any(|f| {
+        let path = f.path.to_ascii_lowercase();
+        if path == META_FILE || path.starts_with(&format!("{META_DIR}/")) {
+            return false;
+        }
+        let name = path.rsplit('/').next().unwrap_or(&path);
+        // No extension: a Linux binary, say.
+        name.rsplit_once('.')
+            .is_none_or(|(_, ext)| !NOT_GAME_EXTS.contains(&ext))
+    })
+}
+
 fn inspect_dir(
     slug: &str,
     dirs: &GameDirs,
@@ -224,6 +246,8 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         .map(|f| (f.path, (f.size.max(0) as u64, f.mtime_ns, f.sha256)))
         .collect();
 
+        // A plain folder (not the output of an unpacked archive or installer).
+        let from_dir = dirs.root.as_ref() == Some(&dirs.meta_dir);
         let meta_dir_name = dirs
             .meta_dir
             .file_name()
@@ -240,6 +264,15 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
                 continue;
             }
         };
+        if from_dir && !has_game_files(&inspected.manifest) {
+            // Not a game (any more): listed games that became one are removed below.
+            present.remove(&slug);
+            tracing::info!(game = %slug, "no game files in the folder; not listed");
+            report.errors.push(format!(
+                "{slug}: no game files (only release info or images); not listed"
+            ));
+            continue;
+        }
         if let Some(msg) = &inspected.meta_error {
             tracing::warn!(game = %slug, error = %msg, "invalid plume.toml, using defaults");
             report
