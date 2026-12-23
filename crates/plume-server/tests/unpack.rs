@@ -1457,3 +1457,125 @@ async fn a_wish_stays_until_its_game_is_unpacked() {
         .unwrap();
     assert_eq!(wish.len(), 1, "{wish:?}");
 }
+
+// ---- repacks -------------------------------------------------------------------------------
+
+/// A FitGirl-style repack folder: the installer, its own archives, an MD5 folder.
+fn write_repack(lib: &Path, folder: &str) {
+    lib_write(lib, &format!("{folder}/setup.exe"), b"MZ");
+    lib_write(lib, &format!("{folder}/fitgirl-01.bin"), b"data");
+    lib_write(lib, &format!("{folder}/MD5/fitgirl-bins.md5"), b"x");
+    lib_write(
+        lib,
+        &format!("{folder}/Verify BIN files before installation.bat"),
+        b"x",
+    );
+}
+
+#[tokio::test]
+async fn a_repack_waits_for_run_installers() {
+    let s = TestServer::start_full(
+        |lib| write_repack(lib, "Snufkin Melody of Moominvalley [FitGirl Repack]"),
+        |_| {},
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    // One game, from the installer, not the folder scanned as game files.
+    assert_eq!(games.len(), 1, "{games:?}");
+    let g = &games[0];
+    assert_eq!(g.source.kind, SourceKind::Installer);
+    assert_eq!(g.source.status, UnpackStatus::Unsupported);
+    assert!(g
+        .source
+        .message
+        .as_deref()
+        .unwrap()
+        .contains("run_installers"));
+    assert!(g
+        .source
+        .files
+        .iter()
+        .any(|f| f.ends_with("/fitgirl-01.bin")));
+}
+
+/// Fake Wine: `wineboot --init` makes a prefix whose `z:` is `/`, as real Wine does; running the
+/// installer checks that only `d:` and `e:` are left and installs a game where `/DIR=` says.
+#[cfg(unix)]
+fn fake_wine(dir: &Path, exit: u8) -> (String, String) {
+    let wine = dir.join("wine");
+    script(
+        &wine,
+        &format!(
+            r#"d="$WINEPREFIX/dosdevices"
+if [ "$1" = wineboot ]; then mkdir -p "$d" && ln -sfn / "$d/z:"; exit 0; fi
+[ -e "$d/z:" ] && {{ echo "z: still mapped" >&2; exit 9; }}
+[ -f "$d/d:/fitgirl-01.bin" ] || {{ echo "no d:" >&2; exit 8; }}
+for a in "$@"; do case "$a" in /DIR=E:\\*) sub="${{a#/DIR=E:\\}}";; esac; done
+[ -n "$sub" ] || exit 7
+mkdir -p "$d/e:/$sub/Data" && echo game > "$d/e:/$sub/Game.exe" && echo x > "$d/e:/$sub/Data/a.pak"
+echo u > "$d/e:/$sub/unins000.exe" && echo u > "$d/e:/$sub/unins000.dat"
+exit {exit}"#
+        ),
+    );
+    let xvfb = dir.join("xvfb-run");
+    script(&xvfb, "[ \"$1\" = -a ] && shift\nexec \"$@\"");
+    (
+        wine.to_string_lossy().into_owned(),
+        xvfb.to_string_lossy().into_owned(),
+    )
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_repack_is_installed_by_running_its_setup() {
+    let tools = tempfile::tempdir().unwrap();
+    let (wine, xvfb) = fake_wine(tools.path(), 0);
+    let s = TestServer::start_full(
+        |lib| write_repack(lib, "Snufkin [FitGirl Repack]"),
+        |_| {},
+        |c| {
+            c.unpack.run_installers = true;
+            c.unpack.wine = wine.clone();
+            c.unpack.xvfb_run = xvfb.clone();
+        },
+    )
+    .await;
+    idle(&s).await;
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    let g = &games[0];
+    assert_eq!(
+        g.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        g.source.message
+    );
+    // What the installer put in its folder, without the uninstaller.
+    assert_eq!(
+        manifest_paths(&s, &g.id).await,
+        vec!["Data/a.pak", "Game.exe"]
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failing_repack_installer_marks_the_game_failed() {
+    let tools = tempfile::tempdir().unwrap();
+    let (wine, xvfb) = fake_wine(tools.path(), 2);
+    let s = TestServer::start_full(
+        |lib| write_repack(lib, "Broken [FitGirl Repack]"),
+        |_| {},
+        |c| {
+            c.unpack.run_installers = true;
+            c.unpack.wine = wine.clone();
+            c.unpack.xvfb_run = xvfb.clone();
+        },
+    )
+    .await;
+    idle(&s).await;
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    let g = &games[0];
+    assert_eq!(g.source.status, UnpackStatus::Failed);
+    assert!(g.source.message.as_deref().unwrap().contains("exit code 2"));
+}
