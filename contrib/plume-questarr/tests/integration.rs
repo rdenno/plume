@@ -240,6 +240,11 @@ async fn env_with(items: Vec<Value>, delays: &[u64], login: Option<(&str, &str)>
         progress_interval: None,
         prowlarr: None,
         flaresolverr_url: None,
+        debrid_pick: false,
+        torbox_api_key: None,
+        stall: Duration::from_secs(1200),
+        pick_interval: Duration::from_secs(300),
+        allow_repacks: false,
     };
     let app = App::new(cfg).unwrap();
     let base = serve(server::router(app.clone())).await;

@@ -20,6 +20,7 @@ services:
       BRIDGE_PUBLIC_URL: http://host.docker.internal:7879
       QUESTARR_LIBRARY_ROOT: /games
       # UPDATES: auto          # let Questarr download updates of games you have
+      # TORBOX_API_KEY: ${TORBOX_API_KEY:-}   # with TorBox: prefer releases TorBox has cached
       BRIDGE_STATE: /data/plume-questarr-state.json
     volumes:
       - ./bridge-data:/data

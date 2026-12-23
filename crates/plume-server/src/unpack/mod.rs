@@ -472,6 +472,29 @@ pub fn plan(library: &Path) -> std::io::Result<Plan> {
                     parts.extend(l.parts);
                     (p, parts)
                 });
+        // A repack (setup.exe with its own .bin archives, an MD5 folder, ...): its installer
+        // is the game's source, and every other file in the folder belongs to it.
+        let subdirs: Vec<String> = inner
+            .iter()
+            .filter(|(n, d)| *d && !n.starts_with('.') && n != META_DIR && addon_rank(n).is_none())
+            .map(|(n, _)| n.clone())
+            .collect();
+        if extract::is_repack_listing(&names, &subdirs) {
+            if let Some(setup) = extract::repack_setup(&names).cloned() {
+                let mut primaries = rel(vec![setup.clone()]);
+                primaries.extend(addon_p);
+                let mut parts = rel(names
+                    .iter()
+                    .filter(|n| **n != setup && !n.starts_with('.') && n.as_str() != META_FILE)
+                    .cloned()
+                    .collect());
+                parts.extend(addon_parts);
+                add(slug.clone(), primaries, parts);
+                ordered.insert(slug.clone());
+                dir_groups.insert(slug.clone(), ());
+                continue;
+            }
+        }
         match (!has_subdir).then(|| classify_names(&names)).flatten() {
             Some((mut p, parts)) => {
                 // Installers/archives, then the add-ons over them.

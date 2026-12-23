@@ -177,6 +177,10 @@ async fn goldberg_schema_sync_merge_and_icons() {
     let schema = a.schema.unwrap();
     assert_eq!(schema.achievements[1].name, "Second");
     assert!(schema.achievements[1].hidden);
+    // ACH_TWO names an icon the game does not have: left out, so clients do not ask for it.
+    assert!(schema.achievements[0].icon.is_some());
+    assert_eq!(schema.achievements[1].icon, None);
+    assert_eq!(schema.achievements[1].icon_locked, None);
 
     // Device A unlocks ONE, device B unlocks ONE earlier and TWO.
     let sync = |unlocks: Vec<(&str, i64)>| AchievementSync {

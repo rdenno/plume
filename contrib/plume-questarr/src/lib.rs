@@ -3,6 +3,7 @@
 //! Neither project depends on the other; this process speaks the public HTTP APIs of both.
 
 pub mod config;
+pub mod picker;
 pub mod plume;
 pub mod progress;
 pub mod provision;
@@ -16,6 +17,7 @@ pub mod session;
 pub mod sig;
 pub mod state;
 pub mod sync;
+pub mod torbox;
 pub mod unwish;
 
 use std::sync::Arc;
@@ -44,6 +46,8 @@ pub struct App {
     pub session: Option<session::Session>,
     /// Plume games being deleted to be downloaded again ([`replace::replace_unplayable`]).
     pub replacing: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// Picks releases itself when downloads go through a debrid service ([`picker`]).
+    pub picker: Option<picker::Picker>,
 }
 
 impl App {
@@ -91,6 +95,16 @@ impl App {
                 cfg.search_delay,
             )
         });
+        let picker = (cfg.debrid_pick && session.is_some())
+            .then(|| {
+                picker::Picker::new(
+                    cfg.torbox_api_key.clone(),
+                    cfg.stall,
+                    cfg.pick_interval,
+                    cfg.allow_repacks,
+                )
+            })
+            .transpose()?;
         Ok(Self {
             cfg: Arc::new(cfg),
             plume,
@@ -103,6 +117,7 @@ impl App {
             secrets: Arc::new(std::sync::RwLock::new(secrets)),
             session,
             replacing: Arc::default(),
+            picker,
         })
     }
 }

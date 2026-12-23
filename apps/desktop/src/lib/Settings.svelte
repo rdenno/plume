@@ -59,18 +59,28 @@
     }
   }
 
+  /** What was saved, as the app has it: the device id is never the form's (Android may have
+   *  replaced it after the form opened). */
+  async function saved(): Promise<Config> {
+    try {
+      return await api.getConfig();
+    } catch {
+      return { ...build(), device_id: store.config?.device_id ?? build().device_id };
+    }
+  }
+
   async function save() {
     saving = true;
     if (store.android && primary) prefs.setPrimary(primary);
     try {
       const info = await api.saveConfig(build());
-      store.config = build();
+      store.config = await saved();
       result = { ok: true, text: describe(info) };
       store.toast("success", "Settings saved");
       store.view = store.home;
       await store.refresh();
     } catch (e) {
-      store.config = build();
+      store.config = await saved();
       result = { ok: false, text: errMsg(e) };
       store.fail(e);
     } finally {

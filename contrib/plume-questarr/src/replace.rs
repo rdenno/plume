@@ -136,7 +136,10 @@ pub async fn replace_unplayable(
             .await?;
         tracing::info!(game_id, title = %g.title, "deleted from Plume; wanted again in Questarr");
     }
-    if let Some(search) = &app.search {
+    // The picker grabs for wishlist games itself; Questarr's own search would race it.
+    if let Some(picker) = &app.picker {
+        picker.kick(app.cfg.search_delay);
+    } else if let Some(search) = &app.search {
         search.trigger();
     }
     Ok(hits.len())

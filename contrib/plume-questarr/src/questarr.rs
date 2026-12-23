@@ -202,6 +202,8 @@ pub struct QGame {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct QGameDownload {
+    /// Questarr's record id (not the download client's id, which is `download_hash`).
+    pub id: String,
     pub downloader_id: String,
     pub download_hash: String,
     pub download_title: String,
@@ -226,6 +228,42 @@ pub struct QLiveDownload {
     /// fetches it, `Copying from TorBox` while Questarr copies it here. See [`split_debrid`].
     #[serde(skip)]
     pub phase: Option<String>,
+}
+
+/// A release from a search for one game (`GET /api/search?query=…&gameId=…`), scored by
+/// Questarr against that game.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QRelease {
+    pub title: String,
+    /// What Questarr fetches to grab it: a magnet, or an indexer URL that serves a .torrent
+    /// or redirects to a magnet.
+    pub link: String,
+    /// Often the magnet itself (Prowlarr's public torrent indexers put it there).
+    pub guid: Option<String>,
+    pub download_type: Option<String>,
+    pub seeders: Option<i64>,
+    pub evaluation: Option<QEvaluation>,
+}
+
+/// Questarr's verdict on a release for a game.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QEvaluation {
+    pub accepted: bool,
+    pub score: f64,
+    /// `exact`, `contains`, `ambiguous` or `none`.
+    pub title_match: String,
+    /// `main`, `update`, `dlc`, `extra` or `packs`.
+    pub category: String,
+    /// Why it was not accepted (`below_min_score`, ...).
+    pub rejections: Vec<QRejection>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct QRejection {
+    pub code: String,
 }
 
 /// A download client (`GET /api/downloaders`).
@@ -513,6 +551,141 @@ impl QuestarrClient {
             "GET /api/downloaders",
         )
         .await
+    }
+
+    /// Search the indexers for a game, as the web UI's download dialog does: results come
+    /// scored against the game, without its blacklisted releases.
+    pub async fn search_releases(
+        &self,
+        token: &str,
+        title: &str,
+        game_id: &str,
+    ) -> anyhow::Result<Vec<QRelease>> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(default)]
+            items: Vec<QRelease>,
+        }
+        let r: R = Self::json_ok(
+            self.session(reqwest::Method::GET, "/api/search", token)
+                .query(&[("query", title), ("gameId", game_id)])
+                .timeout(Duration::from_secs(180)),
+            "GET /api/search",
+        )
+        .await?;
+        Ok(r.items)
+    }
+
+    /// Grab a release for a game (`POST /api/downloads`): Questarr sends it to its download
+    /// client, tracks the download and sets the game to downloading.
+    pub async fn grab(&self, token: &str, game_id: &str, r: &QRelease) -> anyhow::Result<()> {
+        let body = serde_json::json!({
+            "url": r.link,
+            "title": r.title,
+            "gameId": game_id,
+            "downloadType": r.download_type.as_deref().unwrap_or("torrent"),
+            "releaseCategory": "main",
+        });
+        let v = self
+            .send_json(token, reqwest::Method::POST, "/api/downloads", &body)
+            .await?;
+        if v["success"] == false {
+            bail!(
+                "questarr: the download client refused {:?}: {}",
+                r.title,
+                v["message"].as_str().unwrap_or("no reason given")
+            );
+        }
+        Ok(())
+    }
+
+    /// Release titles blacklisted for a game. Questarr's own auto-search leaves them out, but
+    /// its search route (`/api/search`) still returns them.
+    pub async fn game_blacklist(&self, token: &str, game_id: &str) -> anyhow::Result<Vec<String>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct E {
+            #[serde(default)]
+            release_title: String,
+        }
+        let path = format!("/api/games/{game_id}/blacklist");
+        let l: Vec<E> = Self::json_ok(
+            self.session(reqwest::Method::GET, &path, token),
+            &format!("GET {path}"),
+        )
+        .await?;
+        Ok(l.into_iter().map(|e| e.release_title).collect())
+    }
+
+    /// Never offer this release for the game again.
+    pub async fn blacklist(&self, token: &str, game_id: &str, title: &str) -> anyhow::Result<()> {
+        self.send_json(
+            token,
+            reqwest::Method::POST,
+            &format!("/api/games/{game_id}/blacklist"),
+            &serde_json::json!({ "releaseTitle": title }),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// Remove a download from its client (and the files it fetched).
+    pub async fn remove_from_client(
+        &self,
+        token: &str,
+        downloader_id: &str,
+        client_id: &str,
+    ) -> anyhow::Result<()> {
+        let path = format!("/api/downloaders/{downloader_id}/downloads/{client_id}");
+        Self::json_ok::<serde_json::Value>(
+            self.session(reqwest::Method::DELETE, &path, token)
+                .query(&[("deleteFiles", "true")]),
+            &format!("DELETE {path}"),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// Forget a game's download record.
+    pub async fn remove_game_download(
+        &self,
+        token: &str,
+        game_id: &str,
+        record_id: &str,
+    ) -> anyhow::Result<()> {
+        let path = format!("/api/games/{game_id}/downloads/{record_id}");
+        Self::json_ok::<serde_json::Value>(
+            self.session(reqwest::Method::DELETE, &path, token),
+            &format!("DELETE {path}"),
+        )
+        .await
+        .map(drop)
+    }
+
+    pub async fn set_game_status(
+        &self,
+        token: &str,
+        game_id: &str,
+        status: &str,
+    ) -> anyhow::Result<()> {
+        self.send_json(
+            token,
+            reqwest::Method::PATCH,
+            &format!("/api/games/{game_id}/status"),
+            &serde_json::json!({ "status": status }),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// The user's minimum seeders for automatic downloads (Settings, Download rules).
+    pub async fn min_seeders(&self, token: &str) -> anyhow::Result<i64> {
+        let s = self.get_json(token, "/api/settings").await?;
+        let rules = match &s["downloadRules"] {
+            serde_json::Value::String(text) => serde_json::from_str(text).unwrap_or_default(),
+            v => v.clone(),
+        };
+        Ok(rules["minSeeders"].as_i64().unwrap_or(0))
     }
 }
 

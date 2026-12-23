@@ -435,7 +435,8 @@ impl AppState {
     }
 
     /// Path to serve for an achievement icon: `.plume/…` from the library folder, anything
-    /// else from the game files. URLs are returned as `Err(url)` for a redirect.
+    /// else from the game files. URLs are returned as `Err(url)` for a redirect. A locked icon
+    /// that is missing falls back to the unlocked one.
     pub(crate) async fn achievement_icon(
         &self,
         id: &str,
@@ -448,30 +449,76 @@ impl AppState {
         let Some(def) = schema.achievement(key) else {
             return Ok(None);
         };
-        let icon = if locked {
-            def.icon_locked.as_ref().or(def.icon.as_ref())
+        let root = self.game_root(id).await?;
+        let candidates = if locked {
+            [def.icon_locked.as_ref(), def.icon.as_ref()]
         } else {
-            def.icon.as_ref()
+            [def.icon.as_ref(), None]
         };
-        let Some(icon) = icon else {
-            return Ok(None);
-        };
+        let found = candidates
+            .into_iter()
+            .flatten()
+            .find_map(|icon| self.icon_location(id, &root, icon));
+        Ok(found)
+    }
+
+    /// Where an icon named by a schema is: a file of the game or its `.plume` folder, a URL
+    /// (`Err`), or nowhere (a path that is unsafe, or names a file the game does not have).
+    fn icon_location(
+        &self,
+        id: &str,
+        root: &Path,
+        icon: &str,
+    ) -> Option<Result<std::path::PathBuf, String>> {
         if icon.starts_with("http://") || icon.starts_with("https://") {
-            return Ok(Some(Err(icon.clone())));
+            return Some(Err(icon.to_string()));
         }
         if icon.split('/').any(|s| s == ".." || s.is_empty()) {
-            return Ok(None);
+            return None;
         }
         if let Some(rest) = icon.strip_prefix(&format!("{META_DIR}/")) {
-            return Ok(self
+            return self
                 .meta_dirs(id)
                 .into_iter()
                 .map(|d| d.join(rest))
                 .find(|p| p.is_file())
-                .map(Ok));
+                .map(Ok);
         }
-        let path = self.game_root(id).await?.join(icon);
-        Ok(path.is_file().then_some(Ok(path)))
+        let path = root.join(icon);
+        path.is_file().then_some(Ok(path))
+    }
+
+    /// Leave out icons the game's files on the server do not have, so clients do not ask for them. Some
+    /// releases ship an emulator config that names icon images but not the images, and every
+    /// such request would be a 404 (a burst of them reads as a scan to intrusion filters).
+    pub(crate) async fn without_missing_icons(
+        &self,
+        id: &str,
+        mut game: GameAchievements,
+    ) -> anyhow::Result<GameAchievements> {
+        let Some(schema) = game.schema.as_mut() else {
+            return Ok(game);
+        };
+        // Only paths into the server's files can be checked here. A client's uploaded
+        // definitions name files of its own install, which it reads when the server has none.
+        if !matches!(
+            schema.origin,
+            SchemaOrigin::Library | SchemaOrigin::Override
+        ) {
+            return Ok(game);
+        }
+        let root = self.game_root(id).await?;
+        for def in &mut schema.achievements {
+            for icon in [&mut def.icon, &mut def.icon_locked] {
+                if icon
+                    .as_deref()
+                    .is_some_and(|i| self.icon_location(id, &root, i).is_none())
+                {
+                    *icon = None;
+                }
+            }
+        }
+        Ok(game)
     }
 
     fn steam_api_base(&self) -> String {

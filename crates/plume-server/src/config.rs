@@ -257,6 +257,15 @@ pub struct UnpackConfig {
     pub innoextract: String,
     pub sevenzip: String,
     pub unrar: String,
+    /// Run repack installers (FitGirl, DODI, ...) to build their game: under Wine, except on a
+    /// Windows server. Off by default: it runs a downloaded program on the server.
+    pub run_installers: bool,
+    pub wine: String,
+    /// Wraps Wine in a virtual display (installers open windows even when silent). Not used
+    /// when `DISPLAY` is set.
+    pub xvfb_run: String,
+    /// How long one installer may run.
+    pub installer_timeout_secs: u64,
 }
 
 impl Default for UnpackConfig {
@@ -269,6 +278,10 @@ impl Default for UnpackConfig {
             innoextract: "innoextract".into(),
             sevenzip: "7z".into(),
             unrar: "unrar".into(),
+            run_installers: false,
+            wine: "wine".into(),
+            xvfb_run: "xvfb-run".into(),
+            installer_timeout_secs: 4 * 3600,
         }
     }
 }

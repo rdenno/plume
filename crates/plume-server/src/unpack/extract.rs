@@ -616,7 +616,281 @@ fn sniff_inno(file: &Path) -> bool {
     buf.windows(15).any(|w| w == b"Inno Setup Setu")
 }
 
+// ---- repacks ----------------------------------------------------------------------------------
+
+/// Is this listing of a folder (its files and subfolders) a repack: a `setup*.exe` that
+/// rebuilds the game from its own compressed `.bin` archives (FitGirl, DODI, ElAmigos, ...)?
+/// innoextract cannot unpack those archives, only running the installer can. A GOG installer's
+/// `setup_x-1.bin` parts carry the installer's own name and do not count.
+pub fn is_repack_listing(files: &[String], dirs: &[String]) -> bool {
+    let lower: Vec<String> = files.iter().map(|f| f.to_ascii_lowercase()).collect();
+    let Some(setup) = repack_setup(files) else {
+        return false;
+    };
+    let stem = setup
+        .to_ascii_lowercase()
+        .trim_end_matches(".exe")
+        .to_string();
+    let foreign_bins = lower.iter().any(|f| {
+        f.ends_with(".bin") && !f.starts_with(&format!("{stem}-")) && *f != format!("{stem}.bin")
+    });
+    let marker = lower.iter().any(|f| {
+        (f.ends_with(".bin")
+            && ["fitgirl", "fg-", "dodi", "elamigos"]
+                .iter()
+                .any(|m| f.starts_with(m)))
+            || f.contains("verify bin")
+    }) || dirs.iter().any(|d| d.eq_ignore_ascii_case("md5"));
+    foreign_bins && marker
+}
+
+/// The installer of a repack folder: `setup.exe`, else the only `setup*.exe`.
+pub fn repack_setup(files: &[String]) -> Option<&String> {
+    let setups: Vec<&String> = files
+        .iter()
+        .filter(|f| {
+            let l = f.to_ascii_lowercase();
+            l.starts_with("setup") && l.ends_with(".exe")
+        })
+        .collect();
+    setups
+        .iter()
+        .find(|f| f.eq_ignore_ascii_case("setup.exe"))
+        .copied()
+        .or_else(|| (setups.len() == 1).then(|| setups[0]))
+}
+
+fn is_repack_installer(file: &Path) -> bool {
+    let Some(dir) = file.parent() else {
+        return false;
+    };
+    let Ok(rd) = fs::read_dir(dir) else {
+        return false;
+    };
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        match e.file_type() {
+            Ok(t) if t.is_dir() => dirs.push(name),
+            Ok(_) => files.push(name),
+            Err(_) => {}
+        }
+    }
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
+    is_repack_listing(&files, &dirs) && repack_setup(&files).cloned() == name
+}
+
+/// The folder the installer is told to install into, inside the staging directory (Inno Setup
+/// will not install to the root of a drive).
+const INSTALL_SUBDIR: &str = "game";
+
+/// Run a repack's installer silently with its default choices and keep what it installed.
+fn run_installer(file: &Path, out: &Path, cfg: &UnpackConfig) -> Res<()> {
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !cfg.run_installers {
+        return Err(UnpackError::Unsupported(format!(
+            "{name} is a repack: only running its installer rebuilds the game. Set [unpack] \
+             run_installers = true to let Plume run it (under Wine on Linux), or install it on a \
+             PC and put the game's folder in the library"
+        )));
+    }
+    let timeout = std::time::Duration::from_secs(cfg.installer_timeout_secs.max(60));
+    fs::create_dir_all(out)?;
+    let status = if cfg!(windows) {
+        let target = out.join(INSTALL_SUBDIR);
+        let mut cmd = Command::new(file);
+        cmd.args(inno_silent_args())
+            .arg(format!("/DIR={}", target.display()));
+        if let Some(dir) = file.parent() {
+            cmd.current_dir(dir);
+        }
+        wait_with_timeout(cmd, timeout, &name, None)?
+    } else {
+        wine_install(file, out, cfg, timeout, &name)?
+    };
+    if let Some(code) = status {
+        return Err(UnpackError::failed(format!(
+            "the {name} installer stopped with exit code {code} (a damaged download, not enough \
+             disk space, or an installer that needs a person)"
+        )));
+    }
+    let installed = out.join(INSTALL_SUBDIR);
+    if !installed.is_dir() || is_empty_dir(&installed) {
+        return Err(UnpackError::failed(format!(
+            "the {name} installer finished but installed nothing"
+        )));
+    }
+    // The game is what was installed; uninstaller files are not part of it.
+    for e in fs::read_dir(&installed)?.flatten() {
+        let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+        if n.starts_with("unins")
+            && (n.ends_with(".exe") || n.ends_with(".dat") || n.ends_with(".msg"))
+        {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+    let tmp = out.with_extension("installed");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::rename(&installed, &tmp)?;
+    reset_dir(out)?;
+    fs::remove_dir(out)?;
+    fs::rename(&tmp, out)?;
+    Ok(())
+}
+
+/// Inno Setup's unattended install: no questions, no message boxes, no reboot, defaults kept.
+fn inno_silent_args() -> [&'static str; 5] {
+    [
+        "/VERYSILENT",
+        "/SUPPRESSMSGBOXES",
+        "/NORESTART",
+        "/NOCANCEL",
+        "/SP-",
+    ]
+}
+
+/// Run the installer under Wine in a throwaway prefix whose Windows drives are only the
+/// installer's folder (`D:`, read) and the staging directory (`E:`), not the whole server (Wine
+/// maps `Z:` to `/` by default). Returns the exit code when it failed.
+fn wine_install(
+    file: &Path,
+    out: &Path,
+    cfg: &UnpackConfig,
+    timeout: std::time::Duration,
+    name: &str,
+) -> Res<Option<i32>> {
+    let Some(wine) = find_tool(&cfg.wine) else {
+        return Err(UnpackError::Unsupported(format!(
+            "{name} is a repack and running its installer needs Wine on the server: use the \
+             plume-server image built with WINE=true, or install wine (32-bit too) and set \
+             [unpack] wine"
+        )));
+    };
+    let display = std::env::var_os("DISPLAY").is_some();
+    let xvfb = find_tool(&cfg.xvfb_run);
+    if !display && xvfb.is_none() {
+        return Err(UnpackError::Unsupported(format!(
+            "{name} is a repack and its installer needs a display: install xvfb (xvfb-run) or \
+             set [unpack] xvfb_run"
+        )));
+    }
+    let src = file
+        .parent()
+        .ok_or_else(|| UnpackError::failed("installer has no folder"))?;
+    let prefix = out.with_extension("wineprefix");
+    let _ = fs::remove_dir_all(&prefix);
+    fs::create_dir_all(&prefix)?;
+    let result = (|| {
+        let base = |mut c: Command| {
+            c.env("WINEPREFIX", &prefix)
+                .env("WINEDEBUG", "-all")
+                // No Mono / Gecko download prompts, no desktop menu entries.
+                .env("WINEDLLOVERRIDES", "mscoree,mshtml=;winemenubuilder.exe=d")
+                .env("XDG_CACHE_HOME", prefix.join(".cache"))
+                .env("XDG_DATA_HOME", prefix.join(".local"));
+            c
+        };
+        let wrap = |program: &Path| -> Command {
+            match (&xvfb, display) {
+                (Some(x), false) => {
+                    let mut c = Command::new(x);
+                    c.arg("-a").arg(program);
+                    base(c)
+                }
+                _ => base(Command::new(program)),
+            }
+        };
+        let mut init = wrap(&wine);
+        init.arg("wineboot").arg("--init");
+        wait_with_timeout(init, std::time::Duration::from_secs(600), "wineboot", None)?;
+        // Only the installer's folder and the staging directory are visible as drives.
+        let dosdevices = prefix.join("dosdevices");
+        for d in ["z:", "d:", "e:"] {
+            let _ = fs::remove_file(dosdevices.join(d));
+        }
+        link_dir(src, &dosdevices.join("d:"))?;
+        link_dir(out, &dosdevices.join("e:"))?;
+        let setup = file.file_name().unwrap_or_default().to_string_lossy();
+        let mut cmd = wrap(&wine);
+        cmd.arg(format!("D:\\{setup}"))
+            .args(inno_silent_args())
+            .arg(format!("/DIR=E:\\{INSTALL_SUBDIR}"))
+            .current_dir(src);
+        let log = prefix.join("installer.log");
+        wait_with_timeout(cmd, timeout, name, Some(&log))
+    })();
+    // Installers leave helpers running (wineserver, services): stop them, then drop the prefix.
+    let mut kill = Command::new(&wine);
+    kill.arg("wineboot")
+        .arg("--kill")
+        .env("WINEPREFIX", &prefix);
+    let _ = kill.output();
+    if let Some(server) = find_tool("wineserver") {
+        let _ = Command::new(server)
+            .arg("-k")
+            .env("WINEPREFIX", &prefix)
+            .output();
+    }
+    let _ = fs::remove_dir_all(&prefix);
+    result
+}
+
+#[cfg(unix)]
+fn link_dir(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(not(unix))]
+fn link_dir(_target: &Path, _link: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::other("Wine drives need symlinks"))
+}
+
+/// Run `cmd` to the end or until `timeout`. `Ok(None)` on success, `Ok(Some(code))` when it
+/// exited with an error; output goes to `log` (its tail is in the error), else nowhere.
+fn wait_with_timeout(
+    mut cmd: Command,
+    timeout: std::time::Duration,
+    what: &str,
+    log: Option<&Path>,
+) -> Res<Option<i32>> {
+    use std::process::Stdio;
+    match log {
+        Some(l) => {
+            let f = File::create(l)?;
+            cmd.stdout(f.try_clone()?).stderr(f);
+        }
+        None => {
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+    }
+    cmd.stdin(Stdio::null());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| UnpackError::failed(format!("running {what}: {e}")))?;
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(st) = child.try_wait()? {
+            return Ok((!st.success()).then(|| st.code().unwrap_or(-1)));
+        }
+        if start.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(UnpackError::failed(format!(
+                "{what} did not finish within {} minutes",
+                timeout.as_secs() / 60
+            )));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
 fn extract_exe(file: &Path, out: &Path, cfg: &UnpackConfig) -> Res<()> {
+    if is_repack_installer(file) {
+        return run_installer(file, out, cfg);
+    }
     let inno = find_tool(&cfg.innoextract);
     let sevenz = find_tool(&cfg.sevenzip);
     let is_inno = sniff_inno(file);
@@ -1088,5 +1362,49 @@ fn extract_one(
              and place its folder in the library instead"
                 .into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod repack_tests {
+    use super::*;
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn repack_folders() {
+        // FitGirl: setup.exe, its own archives, an MD5 folder and a verify script.
+        assert!(is_repack_listing(
+            &names(&[
+                "setup.exe",
+                "fitgirl-01.bin",
+                "fg-optional-bonus.bin",
+                "Verify BIN files before installation.bat"
+            ]),
+            &names(&["MD5"])
+        ));
+        // Archives with an unusual name still count with an MD5 folder.
+        assert!(is_repack_listing(
+            &names(&["setup.exe", "data-01.bin"]),
+            &names(&["MD5", "_Redist"])
+        ));
+        // GOG: the parts carry the installer's name; innoextract handles those.
+        assert!(!is_repack_listing(
+            &names(&["setup_game_1.0.exe", "setup_game_1.0-1.bin"]),
+            &[]
+        ));
+        // A .bin of some other name but no repack marker: not sure enough.
+        assert!(!is_repack_listing(&names(&["setup.exe", "data.bin"]), &[]));
+        // No installer.
+        assert!(!is_repack_listing(
+            &names(&["fitgirl-01.bin"]),
+            &names(&["MD5"])
+        ));
+        assert_eq!(
+            repack_setup(&names(&["setup-helper.exe", "Setup.exe"])).map(String::as_str),
+            Some("Setup.exe")
+        );
     }
 }

@@ -28,9 +28,8 @@ pub async fn get(
     Path(id): Path<String>,
 ) -> AppResult<Json<GameAchievements>> {
     require_game(&state, &id).await?;
-    Ok(Json(
-        achievements::game_achievements(state.db(), &id).await?,
-    ))
+    let game = achievements::game_achievements(state.db(), &id).await?;
+    Ok(Json(state.without_missing_icons(&id, game).await?))
 }
 
 /// `POST /games/{id}/achievements`: merge a client's progress, return the merged state.
@@ -84,7 +83,7 @@ pub async fn sync(
             json!({ "game_id": id, "keys": merged.newly_unlocked, "names": names }),
         );
     }
-    Ok(Json(merged.game))
+    Ok(Json(state.without_missing_icons(&id, merged.game).await?))
 }
 
 #[derive(Deserialize)]

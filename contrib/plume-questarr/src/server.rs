@@ -47,6 +47,10 @@ async fn healthz(State(app): State<App>) -> Json<Value> {
         Some(s) => s.last().await,
         None => None,
     };
+    let picker = match &app.picker {
+        Some(p) => Some(p.report().await),
+        None => None,
+    };
     Json(json!({
         "status": "ok",
         "plume_reachable": h.plume_ok,
@@ -60,6 +64,10 @@ async fn healthz(State(app): State<App>) -> Json<Value> {
         },
         "setup": h.setup,
         "progress": h.progress,
+        "release_picker": {
+            "enabled": app.picker.is_some(),
+            "report": picker,
+        },
     }))
 }
 
@@ -260,6 +268,9 @@ pub async fn background(app: App) {
     crate::provision::run_until_done(&app).await;
     if app.cfg.progress_interval.is_some() && app.session.is_some() {
         tokio::spawn(crate::progress::run(app.clone()));
+    }
+    if let Some(picker) = app.picker.clone() {
+        tokio::spawn(picker.run(app.clone()));
     }
     while !preflight(&app).await {
         tracing::warn!(retry_in = ?wait, "misconfigured or unreachable; still running");
