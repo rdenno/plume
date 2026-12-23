@@ -297,6 +297,9 @@ pub struct UnpackConfig {
     pub xvfb_run: String,
     /// How long one installer may run.
     pub installer_timeout_secs: u64,
+    /// Give up on an installer that has written nothing for this long: it is almost always
+    /// showing an error box nobody can click. 0 = never.
+    pub installer_stall_secs: u64,
 }
 
 impl Default for UnpackConfig {
@@ -313,6 +316,7 @@ impl Default for UnpackConfig {
             wine: "wine".into(),
             xvfb_run: "xvfb-run".into(),
             installer_timeout_secs: 4 * 3600,
+            installer_stall_secs: 30 * 60,
         }
     }
 }
