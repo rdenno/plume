@@ -159,10 +159,30 @@ async fn plume_webhook(app: &App) -> Step {
             events::WISHLIST_ADDED.to_string(),
             events::WISHLIST_REMOVED.to_string(),
             events::LIBRARY_GAME_REMOVED.to_string(),
+            events::LIBRARY_UNPACK_FAILED.to_string(),
         ],
         secret: Some(app.plume_secret()),
     };
-    match app.plume.register_webhook(WEBHOOK_NAME, &reg).await {
+    let result = app.plume.register_webhook(WEBHOOK_NAME, &reg).await;
+    if result
+        .as_ref()
+        .is_err_and(|e| e.to_string().contains("HTTP 400"))
+    {
+        // A Plume older than `library.unpack_failed`: everything else still works.
+        let mut older = reg.clone();
+        older.events.retain(|e| e != events::LIBRARY_UNPACK_FAILED);
+        if let Ok(true) = app.plume.register_webhook(WEBHOOK_NAME, &older).await {
+            return Step::new(
+                NAME,
+                "ok",
+                format!(
+                    "{} (update Plume to replace downloads it cannot unpack)",
+                    older.url
+                ),
+            );
+        }
+    }
+    match result {
         Ok(true) => Step::new(NAME, "ok", reg.url),
         Ok(false) => Step::new(
             NAME,

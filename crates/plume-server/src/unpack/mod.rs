@@ -337,6 +337,13 @@ fn fingerprint(library: &Path, files: &[String]) -> String {
     hex::encode(h.finalize())
 }
 
+fn message_of<T>(result: &Result<T, UnpackError>) -> String {
+    match result {
+        Err(UnpackError::Unsupported(m) | UnpackError::Failed(m)) => m.clone(),
+        Ok(_) => String::new(),
+    }
+}
+
 fn kind_of(primaries: &[String]) -> SourceKind {
     let installer = primaries.iter().any(|p| {
         matches!(
@@ -926,5 +933,36 @@ impl AppState {
         if let Err(e) = self.scan().await {
             tracing::error!(error = %format!("{e:#}"), "rescan after unpack failed");
         }
+        if applied && status != UnpackStatus::Ready {
+            self.report_unpack_failure(&job, status, message_of(&result))
+                .await;
+        }
+    }
+
+    /// `library.unpack_failed`, after the rescan, so the game is listed (and can be deleted).
+    async fn report_unpack_failure(&self, job: &JobRow, status: UnpackStatus, message: String) {
+        let title: Option<String> = sqlx::query_scalar("SELECT title FROM games WHERE id = ?")
+            .bind(&job.slug)
+            .fetch_optional(self.db())
+            .await
+            .ok()
+            .flatten();
+        let mut library_paths: Vec<String> = serde_json::from_str::<Vec<String>>(&job.files_json)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|f| f.split('/').find(|s| !s.is_empty()).map(str::to_string))
+            .collect();
+        library_paths.sort();
+        library_paths.dedup();
+        self.webhooks().fire(
+            plume_core::api::events::LIBRARY_UNPACK_FAILED,
+            serde_json::json!({
+                "game_id": job.slug,
+                "title": title.unwrap_or_else(|| job.slug.clone()),
+                "status": status,
+                "message": message,
+                "library_paths": library_paths,
+            }),
+        );
     }
 }

@@ -7,6 +7,7 @@ The [`plume-questarr`](../contrib/plume-questarr/README.md) bridge connects the 
 Plume wishlist --wishlist.added--> bridge --wishlist import--> Questarr (game is "wanted")
 Plume wishlist --wishlist.removed--> bridge --removes the game--> Questarr (if it is not had yet)
 Plume dashboard --library.game_removed (deleted)--> bridge --removes the game--> Questarr
+Plume unpacker --library.unpack_failed (unsupported)--> bridge --blacklists the release, deletes it, searches again--> Questarr
 Questarr: auto-search -> download (torrent client or debrid) -> import into Plume's library folder
 Questarr --download.completed--> bridge --library scans--> Plume (game in the library; it leaves the wishlist)
 ```
@@ -125,7 +126,7 @@ QUESTARR_LIBRARY_ROOT: /games
 
 - It creates its own Questarr API key (`Plume bridge`, `library:write`) and registers its webhook
   in Questarr (events `download.completed`, `download.failed`, `import.failed`) and in Plume
-  (`wishlist.added`, `wishlist.removed` and `library.game_removed`, through `PUT /api/v1/webhooks/plume-questarr`), with secrets it generated.
+  (`wishlist.added`, `wishlist.removed`, `library.game_removed` and `library.unpack_failed`, through `PUT /api/v1/webhooks/plume-questarr`), with secrets it generated.
   No `plume.toml` entry, `PLUME_CONFIG` or copied secret is needed any more. A Questarr webhook
   you made by hand and named `plume` is taken over.
 - **Networking**: when Plume, Questarr and the bridge run as separate compose projects, they are
