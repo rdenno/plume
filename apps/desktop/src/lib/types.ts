@@ -307,6 +307,8 @@ export interface GameView {
   install: InstallRecord | null;
   update_available: boolean;
   pending_upload: boolean;
+  /** Installed here, but deleted from the server: it can only be uninstalled. */
+  removed_from_server?: boolean;
 }
 
 export type InstallPhase = "planning" | "downloading" | "finalizing" | "done";

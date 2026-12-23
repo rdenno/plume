@@ -31,6 +31,7 @@
   <div class="cover" style:--h={hue(info.id)} class:dim={!game.install || !isReady(game)}>
     <Art {info} kind="cover"><span class="fallback">{info.title}</span></Art>
     <div class="badges">
+      {#if game.removed_from_server}<span class="b warn">Removed</span>{/if}
       {#if game.update_available}<span class="b warn">Update</span>{/if}
       {#if game.pending_upload}<span class="b info">↑</span>{/if}
     </div>

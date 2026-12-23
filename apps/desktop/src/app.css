@@ -23,10 +23,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.ghost { background: transparent; border-color: transparent; }
 .btn.big { padding: 14px 40px; font-size: 18px; border-radius: calc(10px * var(--rs)); letter-spacing: .02em; }
 
-input, select, textarea {
+input, select, textarea, button.sel {
   background: var(--bg-deep); border: 1px solid var(--line); border-radius: calc(8px * var(--rs)); padding: 8px 10px; width: 100%;
 }
-input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / .2); }
+input:focus, select:focus, button.sel:focus-visible, button.sel.open { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / .2); }
 label.field { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
 label.field > span.hint { font-size: 11px; opacity: .8; }
 

@@ -180,6 +180,8 @@ struct AddonLayers {
     primaries: Vec<String>,
     parts: Vec<String>,
     plain: bool,
+    /// Plain files directly in the add-on folder (no release folder around them).
+    loose: bool,
 }
 
 fn addon_layers(library: &Path, rel: &str) -> Option<AddonLayers> {
@@ -195,6 +197,7 @@ fn addon_layers(library: &Path, rel: &str) -> Option<AddonLayers> {
         primaries: Vec::new(),
         parts: Vec::new(),
         plain: false,
+        loose: false,
     };
     // Files directly in the folder: installers/archives, or else the folder is one plain layer.
     let loose: Vec<&String> = files.iter().filter(|n| !ignorable(n)).collect();
@@ -216,6 +219,7 @@ fn addon_layers(library: &Path, rel: &str) -> Option<AddonLayers> {
                 primaries: vec![format!("{rel}/")],
                 parts: Vec::new(),
                 plain: true,
+                loose: true,
             });
         }
     }
@@ -437,14 +441,20 @@ pub fn plan(library: &Path) -> std::io::Result<Plan> {
         let rel = |v: Vec<String>| -> Vec<String> {
             v.into_iter().map(|f| format!("{name}/{f}")).collect()
         };
-        let (addon_p, addon_parts, addon_plain) = addons.into_iter().fold(
-            (Vec::new(), Vec::new(), false),
-            |(mut p, mut parts, plain), (_, l)| {
-                p.extend(l.primaries);
-                parts.extend(l.parts);
-                (p, parts, plain || l.plain)
-            },
-        );
+        // Over a plain game folder, plain add-on files apply only as an update in its own
+        // release folder (`update/<release>/`, how Questarr files one). Loose files in
+        // `update/`, and plain `dlc/` folders, are the game's own and are served as they are.
+        let plain_applies = addons
+            .iter()
+            .all(|(rank, l)| !l.plain || (*rank == 1 && !l.loose));
+        let (addon_p, addon_parts) =
+            addons
+                .into_iter()
+                .fold((Vec::new(), Vec::new()), |(mut p, mut parts), (_, l)| {
+                    p.extend(l.primaries);
+                    parts.extend(l.parts);
+                    (p, parts)
+                });
         match (!has_subdir).then(|| classify_names(&names)).flatten() {
             Some((mut p, parts)) => {
                 // Installers/archives, then the add-ons over them.
@@ -457,8 +467,9 @@ pub fn plan(library: &Path) -> std::io::Result<Plan> {
                 ordered.insert(slug.clone());
                 dir_groups.insert(slug.clone(), ());
             }
-            None if has_content && !addon_p.is_empty() && !addon_plain => {
-                // A plain game folder with add-on installers: copy the game, apply them.
+            None if has_content && !addon_p.is_empty() && plain_applies => {
+                // A plain game folder with add-on installers or updates: copy the game, apply
+                // them.
                 let mut primaries = vec![format!("{name}/")];
                 primaries.extend(addon_p);
                 add(slug.clone(), primaries, addon_parts);

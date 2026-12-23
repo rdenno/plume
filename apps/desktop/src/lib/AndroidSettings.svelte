@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api } from "./api";
+  import Select from "./Select.svelte";
   import { store } from "./store.svelte";
   import type { AndroidStatus, Config } from "./types";
 
@@ -47,15 +48,14 @@
       {:else}<button type="button" class="btn" onclick={() => grant(api.androidRequestInstallPermission)}>Allow</button>{/if}
     </div>
     <label class="field"><span>Run Windows games with</span>
-      <select
+      <Select
         value={draft.android_compat_app ?? ""}
-        onchange={(e) => (draft.android_compat_app = e.currentTarget.value || null)}
-      >
-        <option value="">Automatic</option>
-        {#each installed as a (a.id)}
-          <option value={a.id}>{a.name}{a.direct ? "" : " (opens the app only)"}</option>
-        {/each}
-      </select>
+        onchange={(v) => (draft.android_compat_app = v || null)}
+        options={[
+          { value: "", label: "Automatic" },
+          ...installed.map((a) => ({ value: a.id, label: `${a.name}${a.direct ? "" : " (opens the app only)"}` })),
+        ]}
+      />
       <span class="hint">
         {installed.length
           ? "Plume does not emulate Windows itself; the app you pick runs the game."

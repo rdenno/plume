@@ -6,6 +6,7 @@
 
   let { onrescan }: { onrescan: () => Promise<void> } = $props();
   const installed = $derived(store.games.filter((g) => g.install));
+  const addable = $derived(installed.filter((g) => !g.removed_from_server));
   let scanning = $state(false);
 
   onMount(() => { void store.loadSteam(); });
@@ -44,8 +45,8 @@
         {#if store.steam.running}<span class="chip warn">Steam is running — restart it after adding shortcuts</span>{/if}
       {:else}<span class="chip warn">Steam not found</span>{/if}
     </p>
-    <button class="item" disabled={!store.steam?.steam_root || !installed.length} onclick={() => store.addToSteam(installed.map((g) => g.info.id))}>
-      <span class="t">Add all installed games to Steam</span><span class="s">{installed.length} installed game{installed.length === 1 ? "" : "s"} · launches through Plume so saves sync</span>
+    <button class="item" disabled={!store.steam?.steam_root || !addable.length} onclick={() => store.addToSteam(addable.map((g) => g.info.id))}>
+      <span class="t">Add all installed games to Steam</span><span class="s">{addable.length} installed game{addable.length === 1 ? "" : "s"} · launches through Plume so saves sync</span>
     </button>
     <button class="item" disabled={!store.steam?.steam_root || !installed.length} onclick={() => store.removeFromSteam(installed.map((g) => g.info.id))}>
       <span class="t">Remove Plume shortcuts from Steam</span><span class="s">Only removes shortcuts created by Plume</span>

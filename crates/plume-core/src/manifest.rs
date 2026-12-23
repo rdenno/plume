@@ -14,6 +14,10 @@ use crate::{Error, Result};
 
 /// Files/directories at the root of a game directory that are metadata, not game data.
 pub const RESERVED_NAMES: &[&str] = &["plume.toml", ".plume"];
+/// Folders that download tools work in and may leave behind when interrupted (Questarr
+/// extracts into `.questarr-extract-*` inside the game folder). Never game data; skipped at
+/// any depth.
+pub const TOOL_TEMP_DIR_PREFIXES: &[&str] = &[".questarr-"];
 /// Suffix used for partially downloaded files.
 pub const PARTIAL_SUFFIX: &str = ".plume-part";
 
@@ -141,12 +145,13 @@ pub fn scan_dir(root: &Path) -> Result<Vec<ScannedFile>> {
         .follow_links(true)
         .into_iter()
         .filter_entry(|e| {
-            if e.depth() == 1 {
-                let name = e.file_name().to_string_lossy();
-                !RESERVED_NAMES.iter().any(|r| *r == name)
-            } else {
-                true
+            let name = e.file_name().to_string_lossy();
+            if e.depth() == 1 && RESERVED_NAMES.iter().any(|r| *r == name) {
+                return false;
             }
+            !(e.depth() > 0
+                && e.file_type().is_dir()
+                && TOOL_TEMP_DIR_PREFIXES.iter().any(|p| name.starts_with(p)))
         });
     for entry in walker {
         let entry = entry.map_err(|e| {
@@ -289,6 +294,9 @@ mod tests {
         std::fs::write(dir.path().join("plume.toml"), b"title='x'").unwrap();
         std::fs::create_dir_all(dir.path().join(".plume")).unwrap();
         std::fs::write(dir.path().join(".plume/cover.png"), b"img").unwrap();
+        // An extract Questarr left behind when it was interrupted.
+        std::fs::create_dir_all(dir.path().join(".questarr-extract-1a2b/sub")).unwrap();
+        std::fs::write(dir.path().join(".questarr-extract-1a2b/sub/half.bin"), b"x").unwrap();
 
         let (m, _) = build_manifest("g", None, dir.path(), &HashMap::new()).unwrap();
         let paths: Vec<_> = m.files.iter().map(|f| f.path.as_str()).collect();

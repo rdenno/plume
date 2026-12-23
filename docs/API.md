@@ -48,6 +48,7 @@ Non-2xx responses carry an `ApiError` body:
 | GET | `/info` | `ServerInfo` (no auth) |
 | GET | `/games` | `GameInfo[]` sorted by title |
 | GET | `/games/{id}` | `GameInfo` |
+| DELETE | `/games/{id}` | `ScanReport` (deletes the game's folder, its archive/installer files and its unpacked copy, then rescans; `409` unless `manage_library` is on) |
 | GET | `/games/{id}/manifest` | `GameManifest` |
 | GET | `/games/{id}/files/{path}` | raw file; `Range`/`If-Range` supported |
 | GET | `/games/{id}/cover` | image (alias of `art/cover`), or 404 |
@@ -388,7 +389,7 @@ curl -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/items/gog:12076589
 `POST /discover/items/{key}/wishlist` adds the item to the wishlist in one call, copying its title,
 ids, `cover_url` and `store_url`. It is idempotent: an existing item (matched by GOG id, Steam
 appid, IGDB id or title) is returned with 200, a new one with 201 and a `wishlist.added` webhook.
-If you already own the game the new item is immediately `available` with its `game_id`.
+A game already in your library cannot be wishlisted: `409`.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/items/steam:504230/wishlist
@@ -424,12 +425,18 @@ Runs an incremental scan synchronously.
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/library/scan
 # {"added":["celeste"],"updated":[],"removed":[],"unchanged":3,
-#  "wishlist_fulfilled":[1],"errors":[],"duration_ms":42}
+#  "wishlist_fulfilled":[1],"errors":[],"duration_ms":42,"settling":[]}
 ```
 
-`errors` holds per-game problems (`slug: message`), e.g. an invalid `plume.toml`. Wishlist items in
-`wanted`/`downloading` become `available` (with `game_id`) when a game matches by `igdb_id`,
-`steam_appid`, `gog_id` (including ids learned from `goggame-*.info`), slug or normalised title (lowercase alphanumerics only).
+`errors` holds per-game problems (`slug: message`), e.g. an invalid `plume.toml`. `settling` lists
+games left as they were because their folder is still changing or just went missing (see
+`settle_secs`); a rescan follows by itself. Wishlist items in `wanted`/`downloading` are fulfilled
+and leave the wishlist (each with a `wishlist.removed` webhook, as `available` with its `game_id`)
+when a playable game matches: by `gog_id`, `steam_appid` or `igdb_id` (from `plume.toml`, fetched
+metadata, or learned from `goggame-*.info` / `steam_appid.txt`), else by slug or title with edition
+words stripped, unless an id of the same kind differs. While a game's metadata has not been
+fetched yet, a title alone does not fulfil an item that has ids. Discover's `owned_game_id` uses
+the same matching.
 
 ### Devices and remote installs
 

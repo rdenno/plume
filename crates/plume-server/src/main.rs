@@ -39,6 +39,9 @@ struct Cli {
     /// Enable the Discover store pages (overrides `[discover] enabled`).
     #[arg(long, env = "PLUME_DISCOVER")]
     discover: Option<bool>,
+    /// Let Plume delete games and leftover folders in the library (overrides `manage_library`).
+    #[arg(long, env = "PLUME_MANAGE_LIBRARY")]
+    manage_library: Option<bool>,
 }
 
 fn load_config(cli: Cli) -> anyhow::Result<Config> {
@@ -73,6 +76,9 @@ fn load_config(cli: Cli) -> anyhow::Result<Config> {
     }
     if let Some(v) = cli.discover {
         config.discover.enabled = v;
+    }
+    if let Some(v) = cli.manage_library {
+        config.manage_library = v;
     }
     Ok(config)
 }

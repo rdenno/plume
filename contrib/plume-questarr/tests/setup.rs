@@ -9,7 +9,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use plume_questarr::config::{Config, Updates};
-use plume_questarr::{progress, provision, App};
+use plume_questarr::state::Outcome;
+use plume_questarr::{progress, provision, sync, App};
 use serde_json::{json, Value};
 
 #[derive(Default)]
@@ -23,6 +24,7 @@ struct Q {
     games: Vec<Value>,
     downloads: Vec<Value>,
     live: Vec<Value>,
+    deleted: Vec<String>,
 }
 
 #[derive(Default)]
@@ -167,6 +169,24 @@ async fn questarr(q: QS) -> String {
             get(|State(s): State<QS>| async move { Json(s.lock().unwrap().games.clone()) }),
         )
         .route(
+            "/api/games/{id}",
+            axum::routing::delete(|State(s): State<QS>, Path(id): Path<String>| async move {
+                let mut g = s.lock().unwrap();
+                g.games.retain(|x| x["id"] != id);
+                g.deleted.push(format!("game:{id}"));
+                Json(json!({ "success": true }))
+            }),
+        )
+        .route(
+            "/api/downloaders/{d}/downloads/{h}",
+            axum::routing::delete(
+                |State(s): State<QS>, Path((_d, h)): Path<(String, String)>| async move {
+                    s.lock().unwrap().deleted.push(format!("download:{h}"));
+                    Json(json!({ "success": true }))
+                },
+            ),
+        )
+        .route(
             "/api/games/{id}/downloads",
             get(|State(s): State<QS>, Path(id): Path<String>| async move {
                 let g = s.lock().unwrap();
@@ -255,6 +275,7 @@ fn config(purl: String, qurl: String, dir: &std::path::Path) -> Config {
         bootstrap: true,
         questarr_igdb: Some(("cid".into(), "csecret".into())),
         configure: true,
+        remove_unwished: true,
         library_root: Some("/games".into()),
         updates: Some(Updates::Auto),
         progress_interval: Some(Duration::from_millis(50)),
@@ -311,7 +332,10 @@ async fn fresh_questarr_is_set_up_from_a_login_and_the_setup_is_idempotent() {
         let (name, body) = &g.webhooks[0];
         assert_eq!(name, "plume-questarr");
         assert_eq!(body["url"], "http://bridge:7879/plume");
-        assert_eq!(body["events"], json!(["wishlist.added"]));
+        assert_eq!(
+            body["events"],
+            json!(["wishlist.added", "wishlist.removed", "library.game_removed"])
+        );
         assert_eq!(body["secret"], app.plume_secret().as_str());
     }
 
@@ -458,4 +482,82 @@ async fn progress_reaches_plume_for_wishlist_items_and_library_updates() {
     assert_eq!(latest("wishlist/1").flatten().unwrap()["stage"], "queued");
     task.abort();
     let _ = app;
+}
+
+#[tokio::test]
+async fn a_game_removed_from_the_wishlist_leaves_questarr_with_its_download() {
+    let q: QS = Arc::new(Mutex::new(Q {
+        users: vec![("me".into(), "pw".into())],
+        games: vec![
+            json!({ "id": "g-stardew", "title": "Stardew Valley", "status": "downloading" }),
+            json!({ "id": "g-hades", "title": "Hades", "status": "owned" }),
+            json!({ "id": "g-tunic", "title": "Tunic", "status": "wanted" }),
+            // Done downloading, being imported: Questarr says downloading, no library path yet.
+            json!({ "id": "g-celeste", "title": "Celeste", "status": "downloading" }),
+        ],
+        downloads: vec![
+            json!({ "gameId": "g-stardew", "downloaderId": "tb", "downloadHash": "h1",
+                    "downloadTitle": "Stardew Valley v1 5", "status": "downloading" }),
+            json!({ "gameId": "g-stardew", "downloaderId": "tb", "downloadHash": "h0",
+                    "downloadTitle": "Stardew Valley old", "status": "failed" }),
+            json!({ "gameId": "g-celeste", "downloaderId": "tb", "downloadHash": "h2",
+                    "downloadTitle": "Celeste", "status": "completed_pending_import" }),
+        ],
+        ..Default::default()
+    }));
+    let p: PS = Arc::new(Mutex::new(P {
+        wishlist: vec![json!({ "id": 3, "title": "Tunic", "status": "wanted",
+                               "created_at": 0, "updated_at": 0 })],
+        ..Default::default()
+    }));
+    let (qurl, purl) = (questarr(q.clone()).await, plume(p.clone()).await);
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(config(purl, qurl, dir.path())).unwrap();
+    {
+        let mut st = app.state.lock().await;
+        st.record(5, "Stardew Valley", Outcome::Added, 0);
+        st.set_questarr_id(5, "g-stardew".into());
+        st.record(1, "Hades", Outcome::Added, 0);
+        st.record(8, "Celeste", Outcome::Added, 0);
+        st.set_questarr_id(8, "g-celeste".into());
+        st.record(3, "Tunic", Outcome::Added, 0);
+        st.set_questarr_id(3, "g-tunic".into());
+    }
+    sync::reconcile(&app).await.unwrap();
+    // The client's copy first, then the game; the owned game and the wanted one stay.
+    assert_eq!(
+        q.lock().unwrap().deleted,
+        vec!["download:h1", "game:g-stardew"]
+    );
+    let st = app.state.lock().await;
+    assert!(st.get(5).is_none() && st.get(1).is_none() && st.get(8).is_none());
+    assert!(st.get(3).is_some());
+}
+
+#[tokio::test]
+async fn a_game_deleted_on_the_plume_dashboard_leaves_questarr() {
+    let q: QS = Arc::new(Mutex::new(Q {
+        users: vec![("me".into(), "pw".into())],
+        games: vec![
+            json!({ "id": "g-kaizen", "title": "Kaizen: A Factory Story", "status": "owned",
+                    "libraryPath": "/games/Kaizen - A Factory Story" }),
+            json!({ "id": "g-hades", "title": "Hades", "status": "owned",
+                    "libraryPath": "/games/hades" }),
+        ],
+        ..Default::default()
+    }));
+    let p: PS = Arc::new(Mutex::new(P::default()));
+    let (qurl, purl) = (questarr(q.clone()).await, plume(p.clone()).await);
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(config(purl, qurl, dir.path())).unwrap();
+    let n = plume_questarr::unwish::forget_deleted(
+        &app,
+        "kaizen-a-factory-story",
+        "Kaizen",
+        &["Kaizen - A Factory Story".to_string()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(q.lock().unwrap().deleted, vec!["game:g-kaizen"]);
 }

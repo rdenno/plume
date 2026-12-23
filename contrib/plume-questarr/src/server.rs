@@ -84,6 +84,51 @@ async fn plume_hook(State(app): State<App>, headers: HeaderMap, body: Bytes) -> 
     let event = header(&headers, HDR_EVENT)
         .unwrap_or(&payload.event)
         .to_string();
+    if event == events::WISHLIST_REMOVED {
+        // Fulfilled (the game is in Plume's library): nothing to undo in Questarr, only forget it.
+        if let Ok(item) = serde_json::from_value::<WishlistItem>(payload.data.clone()) {
+            if item.status == plume_core::api::WishlistStatus::Available {
+                tracing::info!(item = item.id, title = %item.title, "plume wishlist item fulfilled");
+                let mut st = app.state.lock().await;
+                st.forget(item.id);
+                if let Err(e) = st.save() {
+                    tracing::warn!(error = %e, "saving state");
+                }
+                return StatusCode::ACCEPTED;
+            }
+        }
+        tracing::info!("plume wishlist.removed");
+        tokio::spawn(async move {
+            if let Err(e) = sync::reconcile(&app).await {
+                tracing::warn!(error = %e, "reconcile after a wishlist removal failed");
+            }
+        });
+        return StatusCode::ACCEPTED;
+    }
+    if event == events::LIBRARY_GAME_REMOVED {
+        // Only a game deleted on purpose; one that merely left the folder (Questarr replacing
+        // it, say) is none of the bridge's business.
+        if payload.data["deleted"].as_bool() != Some(true) {
+            return StatusCode::ACCEPTED;
+        }
+        let s = |k: &str| payload.data[k].as_str().unwrap_or_default().to_string();
+        let (game_id, title) = (s("game_id"), s("title"));
+        let paths: Vec<String> = payload.data["library_paths"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        tracing::info!(game_id, title, "plume library.game_removed (deleted)");
+        tokio::spawn(async move {
+            if let Err(e) = crate::unwish::forget_deleted(&app, &game_id, &title, &paths).await {
+                tracing::warn!(error = %e, game_id, "could not remove a deleted game from Questarr");
+            }
+        });
+        return StatusCode::ACCEPTED;
+    }
     if event != events::WISHLIST_ADDED {
         tracing::debug!(event, "ignoring plume event");
         return StatusCode::ACCEPTED;

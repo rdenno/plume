@@ -17,6 +17,8 @@
   const info = $derived(game.info);
   const act = $derived(store.activity[info.id]);
   const ready = $derived(isReady(game));
+  /** Deleted from the server but still installed here: only Uninstall works. */
+  const gone = $derived(!!game.removed_from_server);
   const st = $derived(info.source?.status ?? "ready");
   const target = $derived(launchTargetFor(info));
   const busy = $derived(!!act || (!game.install && !ready));
@@ -63,15 +65,17 @@
     menuOpen = false;
     savePaths = null;
     reach = null;
-    if (store.android) api.saveReach(id).then((r) => { if (id === info.id) reach = r; }).catch(() => {});
-    api.savePaths(id).then((r) => { if (id === info.id) savePaths = r; }).catch(() => {});
     history = [];
     historyErr = null;
+    if (game.removed_from_server) return;
+    if (store.android) api.saveReach(id).then((r) => { if (id === info.id) reach = r; }).catch(() => {});
+    api.savePaths(id).then((r) => { if (id === info.id) savePaths = r; }).catch(() => {});
     api.saveHistory(id).then((h) => { if (id === info.id) history = h; }).catch((e) => { historyErr = String(e); });
   });
 
   const playLabel = $derived.by(() => {
     if (!act && !game.install && !ready) return statusLabel(st);
+    if (!act && gone) return "Uninstall…";
     if (!act) return game.install ? "Play" : store.android ? "Install on this device" : "Install";
     if (act.kind === "installing") return act.progress?.phase === "finalizing" ? "Finalizing…" : act.verify ? "Verifying…" : "Installing…";
     if (act.kind === "syncing") return act.message || "Syncing…";
@@ -79,7 +83,8 @@
   });
 
   function primary() {
-    if (game.install) store.play(info.id);
+    if (gone) confirmUninstall = true;
+    else if (game.install) store.play(info.id);
     else store.install(info.id);
   }
   async function doUninstall() {
@@ -104,6 +109,7 @@
         </div>
         <div class="chips">
           {#if game.install}<span class="chip ok">Installed</span>{/if}
+          {#if gone}<span class="chip warn">Removed from server</span>{/if}
           {#if game.update_available}<span class="chip warn">Update available</span>{/if}
           {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
           {#each info.platforms as p}<span class="chip">{platformLabel[p] ?? p}</span>{/each}
@@ -128,19 +134,25 @@
         {#if menuOpen}
           <div class="menu" role="menu">
             {#if game.install}
-              <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.install(info.id, true); }}>Verify files</button>
-              <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.syncOnly(info.id); }}>Sync saves</button>
+              {#if !gone}
+                <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.install(info.id, true); }}>Verify files</button>
+                <button role="menuitem" disabled={busy} onclick={() => { menuOpen = false; store.syncOnly(info.id); }}>Sync saves</button>
+              {/if}
               {#if !store.android}
-                <button role="menuitem" onclick={() => { menuOpen = false; store.addToSteam([info.id]); }}>Add to Steam</button>
+                {#if !gone}
+                  <button role="menuitem" onclick={() => { menuOpen = false; store.addToSteam([info.id]); }}>Add to Steam</button>
+                {/if}
                 <button role="menuitem" onclick={() => { menuOpen = false; store.removeFromSteam([info.id]); }}>Remove from Steam</button>
               {/if}
               <hr />
             {/if}
-            <button role="menuitem" disabled={!ready} onclick={() => { menuOpen = false; store.launchFor = info.id; }}>Choose executable…</button>
-            <button role="menuitem" onclick={() => { menuOpen = false; store.refreshMetadata(info.id); }}>Refresh metadata</button>
-            <button role="menuitem" onclick={() => { menuOpen = false; store.matchFor = info.id; }}>Fix metadata match…</button>
+            {#if !gone}
+              <button role="menuitem" disabled={!ready} onclick={() => { menuOpen = false; store.launchFor = info.id; }} title={target ? `${target.exe} · ${launchSourceLabel(target.source)}` : undefined}>Choose executable…{#if target}<span class="cur">{target.exe.split("/").pop()}</span>{/if}</button>
+              <button role="menuitem" onclick={() => { menuOpen = false; store.refreshMetadata(info.id); }}>Refresh metadata</button>
+              <button role="menuitem" onclick={() => { menuOpen = false; store.matchFor = info.id; }}>Fix metadata match…</button>
+            {/if}
             {#if game.install}
-              <hr />
+              {#if !gone}<hr />{/if}
               <button role="menuitem" class="danger" disabled={busy} onclick={() => { menuOpen = false; confirmUninstall = true; }}>Uninstall…</button>
             {/if}
           </div>
@@ -160,10 +172,20 @@
       {/if}
     </div>
 
-    {#if store.android && !remoteFirst}<RemoteInstall {game} primary={false} />{/if}
+    {#if store.android && !remoteFirst && !gone}<RemoteInstall {game} primary={false} />{/if}
 
     {#if store.android && info.platforms.length && !info.platforms.includes("windows")}
       <p class="muted nowin">No Windows build: this runs on Android only if its files include an Android app (.apk).</p>
+    {/if}
+
+    {#if gone}
+      <div class="notice unsupported" role="status">
+        <span class="ico" aria-hidden="true">!</span>
+        <div>
+          <strong>Removed from your Plume server</strong>
+          <p>It stays on this device until you uninstall it. It can't be updated, verified or synced any more.</p>
+        </div>
+      </div>
     {/if}
 
     {#if !ready}
@@ -181,14 +203,6 @@
       <div class="acqline"><Progress p={info.acquisition} update /></div>
     {/if}
 
-    {#if target}
-      <p class="launchline" title={target.exe}>
-        <span>Launches <b>{target.exe.split("/").pop()}</b></span>
-        <span class="muted">· {launchSourceLabel(target.source)}</span>
-        <button class="link" onclick={() => (store.launchFor = info.id)}>Change</button>
-      </p>
-    {/if}
-
     {#if act?.kind === "installing"}
       <div class="progress" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin="0" aria-valuemax="100">
         <div class="track"><div class="fill" style:width="{pct}%"></div></div>
@@ -204,7 +218,11 @@
     {#if game.install}
       {#if confirmUninstall}
         <div class="confirm">
-          <p>Remove <strong>{info.title}</strong> from this device? Cloud saves are not affected.</p>
+          {#if gone}
+            <p>Remove <strong>{info.title}</strong> from this device? It is no longer on your server, so its saves can't be uploaded: saves kept inside its folder are deleted with it. Local save backups are kept.</p>
+          {:else}
+            <p>Remove <strong>{info.title}</strong> from this device? Saves that are not in the cloud yet are uploaded first; cloud saves are not affected.</p>
+          {/if}
           {#if !store.android}
             <label class="check"><input type="checkbox" bind:checked={removePrefix} /> Also delete the Wine/Proton prefix</label>
           {/if}
@@ -259,7 +277,7 @@
     <section>
       <h3>Cloud saves</h3>
       {#if reach === "sandboxed"}
-        <p class="reach">Off for this game on this device: part of its saves lands inside the app that runs it, where Plume cannot read them.</p>
+        <p class="reach">Cloud saves don't work for this game on this phone. It saves inside the private storage of the app that runs Windows games here, which Android doesn't let Plume read. They still sync on your other devices.</p>
       {:else if reach === "reachable"}
         <p class="reach">On this device, new saves upload when you next press Play or Sync saves.</p>
       {/if}
@@ -326,7 +344,7 @@
   .playrow { display: flex; gap: 10px; align-items: center; }
   .menuwrap { position: relative; }
   .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 200px; background: var(--panel); border: 1px solid var(--line); border-radius: calc(10px * var(--rs)); padding: 6px; box-shadow: 0 16px 40px #000c; display: grid; }
-  .menu button { background: none; border: 0; text-align: left; padding: 8px 10px; border-radius: calc(6px * var(--rs)); cursor: pointer; }
+  .menu button { background: none; border: 0; text-align: left; padding: 8px 10px; border-radius: calc(6px * var(--rs)); cursor: pointer; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
   .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--panel-2); }
   .menu button:disabled { opacity: .4; cursor: not-allowed; }
   .menu button.danger { color: var(--danger); }
@@ -351,9 +369,8 @@
   .spin { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 3px solid rgb(var(--accent-rgb) / .2); border-top-color: var(--accent); animation: spin .9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .acqline { max-width: 420px; }
-  .launchline { margin: -4px 0 0; font-size: 12.5px; display: flex; gap: 6px; align-items: baseline; min-width: 0; color: var(--text-body); }
-  .launchline span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .launchline b { font-weight: 600; color: var(--text); }
+  /* The file "Choose executable…" would change, shown in the menu. */
+  .cur { color: var(--muted); font-size: 12px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: 12.5px; margin-left: auto; }
   .link:hover { text-decoration: underline; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }

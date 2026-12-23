@@ -5,6 +5,7 @@
   import { store } from "./store.svelte";
   import { prefs } from "./prefs.svelte";
   import { isReady } from "./format";
+  import Select from "./Select.svelte";
   import type { Device, GameView } from "./types";
 
   let { game, primary }: { game: GameView; primary: boolean } = $props();
@@ -75,9 +76,12 @@
         </button>
       {/if}
       {#if others.length > 1}
-        <select aria-label="Other device" value={target.id} onchange={(e) => prefs.setRemoteDevice(e.currentTarget.value)}>
-          {#each others as d (d.id)}<option value={d.id}>{d.name}{d.online ? "" : " (offline)"}</option>{/each}
-        </select>
+        <Select
+          label="Other device"
+          value={target.id}
+          onchange={(v) => prefs.setRemoteDevice(v)}
+          options={others.map((d) => ({ value: d.id, label: `${d.name}${d.online ? "" : " (offline)"}` }))}
+        />
       {/if}
     </div>
     {#if open?.status === "pending" && !target.online}
@@ -94,7 +98,7 @@
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .send, .state { flex: 1 1 180px; min-width: 0; }
   .state { color: var(--text-soft); }
-  select { flex: 1 1 120px; width: auto; min-width: 0; }
+  .row > :global(.sel-root) { flex: 1 1 120px; min-width: 0; }
   .small { font-size: 12px; }
   .failed { color: var(--danger); }
 </style>

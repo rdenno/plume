@@ -382,7 +382,7 @@ impl Plume {
 
     /// Upload saves that changed since the last sync. `None` when the game has no known
     /// save location on this device.
-    async fn upload_saves(
+    pub(crate) async fn upload_saves(
         &self,
         id: &str,
         title: &str,

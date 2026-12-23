@@ -515,6 +515,7 @@ fn game_state(g: &GameView) -> String {
     }
     match &g.install {
         None => "-".into(),
+        Some(_) if g.removed_from_server => "removed from server (uninstall only)".into(),
         Some(_) if g.update_available => "update available".into(),
         Some(_) if g.pending_upload => "installed (save pending)".into(),
         Some(_) => "installed".into(),

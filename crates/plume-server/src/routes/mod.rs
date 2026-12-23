@@ -37,7 +37,7 @@ pub(crate) use integrations::reload_webhooks;
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/games", get(games::list))
-        .route("/games/{id}", get(games::get_one))
+        .route("/games/{id}", get(games::get_one).delete(games::delete))
         .route("/games/{id}/manifest", get(games::manifest))
         .route("/games/{id}/files/{*path}", get(games::file))
         .route("/games/{id}/cover", get(games::cover))

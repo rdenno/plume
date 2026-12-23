@@ -77,9 +77,11 @@
             {#if item.owned_game_id}
               <button class="btn primary" onclick={() => discover.openOwned(item.owned_game_id!)}>View in library</button>
             {/if}
+            {#if !item.owned_game_id || wid != null}
             <button class="btn" class:primary={!item.owned_game_id} onclick={() => discover.toggleWishlist(item)} aria-pressed={wid != null}>
               {wid != null ? "✓ On wishlist" : "♥ Add to wishlist"}
             </button>
+            {/if}
             {#if !item.owned_game_id}<FeedbackMenu {item} variant="button" />{/if}
           </div>
         </div>

@@ -239,16 +239,16 @@ device claims a command before acting (`pending` -> `running`), runs the normal 
 reports progress and finishes with `done` or `failed`.
 
 The device decides whether to obey: `remote_manage` is off by default and is checked before every
-command. A remote uninstall is weaker than a local one: saves are uploaded first (or it refuses),
-prefixes are never touched, and only unchanged downloaded files are deleted. Routes are in
+command. Like a local one, a remote uninstall uploads changed saves first (or refuses); it is also
+more careful: prefixes are never touched, and only unchanged downloaded files are deleted. Routes are in
 [API.md](API.md#devices-and-remote-installs), details in [CONTRACTS.md](CONTRACTS.md#62-remote-uninstall).
 
 ## Wishlist and integrations
 
 `/api/v1/wishlist` stores desired games (`wanted`, `downloading`, `available`) with `igdb_id`,
 `steam_appid`, `platform`, `notes`. Webhooks (`wishlist.*`, `library.*`, `save.uploaded`, `metadata.updated`) are POSTed
-as JSON, optionally HMAC-SHA256 signed. A scan flips `wanted`/`downloading` items to `available`
-when a new game matches by `igdb_id`, `steam_appid`, `gog_id`, slug or normalised title. Items can
+as JSON, optionally HMAC-SHA256 signed. A scan removes `wanted`/`downloading` items from the
+wishlist (fulfilled, like a bought game on Steam) when a playable game matches by `gog_id`, `steam_appid` or `igdb_id`, or by slug or title when no id contradicts it (`library_match`, shared with Discover). Items can
 also be created from Discover (with `gog_id`, `cover_url`, `store_url`). See
 [INTEGRATIONS.md](INTEGRATIONS.md).
 

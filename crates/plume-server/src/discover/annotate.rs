@@ -12,10 +12,10 @@ use crate::db;
 
 #[derive(Default)]
 pub struct Annotator {
-    owned_gog: HashMap<u64, String>,
-    owned_steam: HashMap<u64, String>,
-    owned_igdb: HashMap<u64, String>,
-    owned_title: HashMap<String, String>,
+    /// Library games, matched the same way wishlist fulfilment matches them.
+    library: crate::library_match::LibraryIndex,
+    /// IGDB ids of library games (left out of IGDB candidate queries).
+    owned_igdb: Vec<u64>,
     wish_gog: HashMap<u64, i64>,
     wish_steam: HashMap<u64, i64>,
     wish_igdb: HashMap<u64, i64>,
@@ -31,8 +31,11 @@ pub struct Annotator {
 }
 
 impl Annotator {
-    pub async fn load(pool: &SqlitePool) -> anyhow::Result<Self> {
-        let mut a = Annotator::default();
+    pub async fn load(pool: &SqlitePool, metadata_enabled: bool) -> anyhow::Result<Self> {
+        let mut a = Annotator {
+            library: crate::library_match::LibraryIndex::load(pool, metadata_enabled).await?,
+            ..Annotator::default()
+        };
         let metas: HashMap<String, Option<GameMetadata>> = db::all_metadata(pool)
             .await?
             .into_iter()
@@ -44,53 +47,18 @@ impl Annotator {
                 (m.game_id, md)
             })
             .collect();
-        // GOG / Steam ids learned by launch detection (goggame-<id>.info, steam_appid.txt).
-        let learned: HashMap<String, (Option<i64>, Option<i64>)> =
-            sqlx::query_as::<_, (String, Option<i64>, Option<i64>)>(
-                "SELECT game_id, gog_id, steam_appid FROM game_launch",
-            )
-            .fetch_all(pool)
-            .await?
-            .into_iter()
-            .map(|(g, gog, steam)| (g, (gog, steam)))
-            .collect();
         let played = crate::playtime::all_summaries(pool, chrono::Utc::now().timestamp()).await?;
         for g in db::list_games(pool).await? {
-            let (learned_gog, learned_steam) = learned.get(&g.id).copied().unwrap_or_default();
             let md = metas.get(&g.id).and_then(|m| m.as_ref());
             if let Some(md) = md {
                 let secs = played.get(&g.id).map_or(0, |p| p.total_secs);
                 let igdb_id = md.igdb_id.or(g.igdb_id.map(|v| v as u64));
                 a.taste
                     .add_library_game(&g.title, &md.genres, secs, igdb_id);
-            }
-            let mut titles = vec![g.title.clone(), g.id.clone()];
-            let (mut igdb, mut steam) = (g.igdb_id, g.steam_appid);
-            if let Some(md) = md {
                 a.add_library_genres(&md.genres);
-                titles.push(md.title.clone());
-                igdb = igdb.or(md.igdb_id.map(|v| v as i64));
-                steam = steam.or(md.steam_appid.map(|v| v as i64));
             }
-            steam = steam.or(learned_steam);
-            if let Some(id) = learned_gog.map(|v| v as u64) {
-                a.owned_gog.entry(id).or_insert_with(|| g.id.clone());
-            }
-            if let Some(id) = steam {
-                a.owned_steam
-                    .entry(id as u64)
-                    .or_insert_with(|| g.id.clone());
-            }
-            if let Some(id) = igdb {
-                a.owned_igdb
-                    .entry(id as u64)
-                    .or_insert_with(|| g.id.clone());
-            }
-            for t in titles {
-                let k = loose_key(&t);
-                if !k.is_empty() {
-                    a.owned_title.entry(k).or_insert_with(|| g.id.clone());
-                }
+            if let Some(id) = g.igdb_id.map(|v| v as u64).or(md.and_then(|m| m.igdb_id)) {
+                a.owned_igdb.push(id);
             }
         }
         for w in db::list_wishlist(pool).await? {
@@ -126,7 +94,7 @@ impl Annotator {
     pub fn known_igdb_ids(&self) -> Vec<u64> {
         let mut v: Vec<u64> = self
             .owned_igdb
-            .keys()
+            .iter()
             .chain(self.wish_igdb.keys())
             .copied()
             .collect();
@@ -162,16 +130,17 @@ impl Annotator {
 
     #[cfg(test)]
     pub fn mark_owned_title(&mut self, title: &str, game_id: &str) {
-        self.owned_title.insert(loose_key(title), game_id.into());
+        self.library.mark_title(title, game_id);
     }
 
     pub fn owned(&self, i: &DiscoverItem) -> Option<String> {
-        i.gog_id
-            .and_then(|id| self.owned_gog.get(&id))
-            .or_else(|| i.steam_appid.and_then(|id| self.owned_steam.get(&id)))
-            .or_else(|| i.igdb_id.and_then(|id| self.owned_igdb.get(&id)))
-            .or_else(|| self.owned_title.get(&loose_key(&i.title)))
-            .cloned()
+        let want = crate::library_match::Want {
+            gog: i.gog_id,
+            steam: i.steam_appid,
+            igdb: i.igdb_id,
+            title: &i.title,
+        };
+        self.library.find(&want, false).map(str::to_string)
     }
 
     pub fn wishlisted(&self, i: &DiscoverItem) -> Option<i64> {

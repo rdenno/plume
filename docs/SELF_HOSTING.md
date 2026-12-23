@@ -13,6 +13,8 @@ file, built-in defaults.
 | `data_dir` | `--data-dir <dir>` | `PLUME_DATA_DIR` | `./data` | `plume.db` and `saves/<game_id>/<rev>.tar.zst` |
 | `tokens` | `--token <t>` (repeatable) | `PLUME_TOKENS` (comma separated) | none | Accepted bearer tokens; none = auth disabled (warning logged) |
 | `scan_interval_secs` | n/a | n/a | `300` | Periodic rescan; `0` disables |
+| `settle_secs` | n/a | n/a | `120` | A new or changed game folder is listed once nothing in it changed for this long, and a game whose folder disappeared is removed once it stayed away this long ([Library layout](#library-layout)); `0` = at once |
+| `manage_library` | `--manage-library` | `PLUME_MANAGE_LIBRARY` | `false` | Delete games from the dashboard and remove leftover folders ([Deleting games](#deleting-games)); needs a writable library |
 | `max_save_bytes` | n/a | n/a | `536870912` | Max uncompressed content per save upload |
 | `save_retention` | n/a | n/a | `50` | Revisions kept per game; the head is always kept |
 | `[[webhooks]]` | n/a | n/a | none | `url`, `events`, `secret` |
@@ -389,6 +391,45 @@ use), so a change on their side can stop the lookups; a source that fails keeps 
   ([Archives and installers](#archives-and-installers)).
 - Scans are incremental. Add or change a game, then wait for the next scan or call
   `POST /api/v1/library/scan` / `plume scan`.
+- A game folder that is still changing (an import copying into it) is left alone until nothing in
+  it changed for `settle_secs` (2 minutes): a new game shows up then, and devices keep the
+  previous build of a changed one until the new one is complete. Plume looks again by itself.
+  A game whose folder disappears stays listed for the same time, so one that is being replaced
+  keeps its launch choices, match and save paths. While a game is being replaced its old listing
+  stays, so a device installing it just then may fail its file checks; install it again once the new
+  build is listed.
+- If the library folder is missing or empty while two or more games are listed (a volume that did
+  not mount, say), nothing is removed and the scan reports an error. Delete games from the
+  dashboard to remove them all on purpose.
+- A folder with no game files (empty, or only release info, checksums, links or images such as
+  `codex.nfo`) is not a game: it is not listed and does not fulfil a wishlist item.
+- A wishlisted game that arrives in the library leaves the wishlist, like a bought game on Steam;
+  one you already have cannot be wishlisted. Store ids decide whether it is the same game (GOG,
+  Steam, IGDB, from `plume.toml`, fetched metadata or files such as `steam_appid.txt`); the title
+  decides only when no id contradicts it, with edition words such as "Ultimate Edition" ignored.
+  Discover's **In library** uses the same rule. An archive or installer counts once it is
+  unpacked (`ready`).
+
+### Deleting games
+
+Clients only uninstall their own copy; removing a game from the server is done on the server.
+Two ways, both leaving nothing behind:
+
+- **The dashboard** (`http://<server>:7878/`): **Delete from server…** on the game's card, after a
+  confirmation. The game's folder goes, and so do any archive or installer files it was unpacked
+  from and its unpacked copy (also when the archive was already deleted after unpacking); the
+  dashboard reports an error if anything stayed. Every device's library drops it on its next
+  refresh; a device that has it installed keeps showing it as **Removed from server**, with
+  **Uninstall**. With the [Questarr bridge](QUESTARR.md) set up, Questarr forgets the game too, so
+  its update searches do not download it again. Same as `DELETE /api/v1/games/{id}`.
+- **Questarr** (remove the game with **Delete files**). Questarr removes what it imported, which for
+  a single-file download is only that file, leaving its folder. Plume removes such a folder by
+  itself: one with no game files in which nothing changed for an hour (so a folder an import is
+  still filling is never touched).
+
+Both need `manage_library = true` (`PLUME_MANAGE_LIBRARY=true`) and the library mounted writable
+(drop `:ro` from the Docker volume). With it off, deleting from the dashboard is refused with an
+explanation and leftover folders are only hidden.
 
 ## `plume.toml` reference
 

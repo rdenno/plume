@@ -20,6 +20,10 @@ pub struct GameView {
     pub update_available: bool,
     /// Local saves changed but could not be uploaded yet.
     pub pending_upload: bool,
+    /// Installed here, but the server no longer has the game. `info` is rebuilt from the
+    /// install record and cached metadata; the game can only be uninstalled.
+    #[serde(default)]
+    pub removed_from_server: bool,
 }
 
 /// What this device knows about an installed game.
