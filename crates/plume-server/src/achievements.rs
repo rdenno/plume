@@ -488,7 +488,7 @@ impl AppState {
         path.is_file().then_some(Ok(path))
     }
 
-    /// Leave out icons the game does not actually have, so clients do not ask for them. Some
+    /// Leave out icons the game's files on the server do not have, so clients do not ask for them. Some
     /// releases ship an emulator config that names icon images but not the images, and every
     /// such request would be a 404 (a burst of them reads as a scan to intrusion filters).
     pub(crate) async fn without_missing_icons(
@@ -499,6 +499,14 @@ impl AppState {
         let Some(schema) = game.schema.as_mut() else {
             return Ok(game);
         };
+        // Only paths into the server's files can be checked here. A client's uploaded
+        // definitions name files of its own install, which it reads when the server has none.
+        if !matches!(
+            schema.origin,
+            SchemaOrigin::Library | SchemaOrigin::Override
+        ) {
+            return Ok(game);
+        }
         let root = self.game_root(id).await?;
         for def in &mut schema.achievements {
             for icon in [&mut def.icon, &mut def.icon_locked] {
