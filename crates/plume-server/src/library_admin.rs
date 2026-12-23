@@ -39,8 +39,9 @@ fn inside(library: &Path, path: &Path) -> bool {
 fn remove_path(library: &Path, path: &Path) -> std::io::Result<bool> {
     if !inside(library, path) {
         return Err(std::io::Error::other(format!(
-            "refusing to delete {} (outside the library)",
-            path.display()
+            "refusing to delete {} (outside {})",
+            path.display(),
+            library.display()
         )));
     }
     match std::fs::symlink_metadata(path) {
@@ -76,7 +77,7 @@ pub async fn delete_game(state: &AppState, id: &str) -> AppResult<ScanReport> {
                 .into(),
         ));
     }
-    let listed: Option<(String,)> = sqlx::query_as("SELECT id FROM games WHERE id = ?")
+    let listed: Option<(String,)> = sqlx::query_as("SELECT title FROM games WHERE id = ?")
         .bind(id)
         .fetch_optional(state.db())
         .await
@@ -89,26 +90,50 @@ pub async fn delete_game(state: &AppState, id: &str) -> AppResult<ScanReport> {
     }
 
     let library = state.config().library_dir.clone();
-    let mut targets: Vec<PathBuf> = Vec::new();
+    let unpacked = state.config().unpack_dir();
+    // (root the path must lie inside, path)
+    let mut targets: Vec<(PathBuf, PathBuf)> = Vec::new();
     if let Some(job) = &job {
         for f in serde_json::from_str::<Vec<String>>(&job.files_json).unwrap_or_default() {
-            targets.push(library.join(f.trim_end_matches('/')));
+            targets.push((library.clone(), library.join(f.trim_end_matches('/'))));
         }
+        // Its unpacked copy. Normally the rescan drops it with its sources, but once the sources
+        // were deleted after unpacking (`delete_source_after`) the copy is all there is.
+        targets.push((unpacked.clone(), unpacked.join(id)));
     }
     let dir = state.library_game_dir(id);
     if dir.is_dir() {
-        targets.push(dir);
+        targets.push((library.clone(), dir));
     }
+    // The top-level library entries going away, as an acquisition tool knows them.
+    let mut entries: Vec<String> = targets
+        .iter()
+        .filter(|(root, _)| root == &library)
+        .filter_map(|(_, t)| {
+            let rel = t.strip_prefix(&library).ok()?;
+            Some(
+                rel.components()
+                    .next()?
+                    .as_os_str()
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        })
+        .collect();
+    entries.sort();
+    entries.dedup();
+    let title = listed.map(|(t,)| t).unwrap_or_else(|| id.to_string());
     let removed = {
-        let library = library.clone();
         tokio::task::spawn_blocking(move || -> std::io::Result<usize> {
             let mut n = 0;
-            for t in &targets {
-                if remove_path(&library, t)? {
+            for (root, t) in &targets {
+                if remove_path(root, t)? {
                     n += 1;
                 }
-                if let Some(parent) = t.parent() {
-                    prune_empty_parents(&library, parent.to_path_buf());
+                if root == &library {
+                    if let Some(parent) = t.parent() {
+                        prune_empty_parents(&library, parent.to_path_buf());
+                    }
                 }
             }
             Ok(n)
@@ -125,17 +150,48 @@ pub async fn delete_game(state: &AppState, id: &str) -> AppResult<ScanReport> {
         }
         Err(e) => return Err(AppError::Internal(e.into())),
     }
-    Ok(state.scan().await?)
+    state.settle().mark_deleted(id, title, entries);
+    let report = state.scan().await?;
+    let still: Option<(String,)> = sqlx::query_as("SELECT id FROM games WHERE id = ?")
+        .bind(id)
+        .fetch_optional(state.db())
+        .await
+        .map_err(|e| AppError::Internal(e.into()))?;
+    if still.is_some() {
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "{id} is still in the library after deleting its files; see the server log"
+        )));
+    }
+    Ok(report)
 }
 
-/// Newest modification time in `dir` (itself and everything below it, symlinks not followed).
-fn newest_change(dir: &Path) -> Option<SystemTime> {
-    let mut newest = std::fs::symlink_metadata(dir).ok()?.modified().ok()?;
+/// When `m` last changed: its modification time or, on Unix, its inode change time, which a
+/// copy that keeps the original modification times (or an extractor setting them) still moves.
+fn changed_at(m: &std::fs::Metadata) -> Option<SystemTime> {
+    let modified = m.modified().ok();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let ctime = u64::try_from(m.ctime()).ok().map(|s| {
+            SystemTime::UNIX_EPOCH + Duration::new(s, m.ctime_nsec().clamp(0, 999_999_999) as u32)
+        });
+        return modified.max(ctime);
+    }
+    #[allow(unreachable_code)]
+    modified
+}
+
+/// Newest change in `dir` (itself and everything below it, symlinks not followed).
+pub(crate) fn newest_change(dir: &Path) -> Option<SystemTime> {
+    let mut newest = changed_at(&std::fs::symlink_metadata(dir).ok()?)?;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(&d).ok()?.flatten() {
-            let m = e.metadata().ok()?;
-            if let Ok(t) = m.modified() {
+            let Ok(m) = e.metadata() else {
+                // Deleted while we looked: something is still changing here.
+                return Some(SystemTime::now());
+            };
+            if let Some(t) = changed_at(&m) {
                 newest = newest.max(t);
             }
             if m.is_dir() && !m.file_type().is_symlink() {

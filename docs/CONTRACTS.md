@@ -77,9 +77,12 @@ Save upload (`PUT .../saves`) headers: `x-plume-parent-rev` (absent/empty = none
    Fire `save.uploaded`.
 
 Scan: new dir → `library.game_added`; changed manifest → `library.game_updated`; dir gone →
-`library.game_removed`. Wishlist items in `wanted`/`downloading` are fulfilled and removed
-(`wishlist.removed`, the item as `available` with `game_id`) when a game matches by `igdb_id`, `steam_appid`, slug, or
-`plume_core::meta::normalize_title(title)`.
+`library.game_removed` (`{game_id, deleted}`, plus `title` and `library_paths` when `deleted`).
+Plain folders are published only after `settle_secs` without changes, and a vanished one is removed
+only after `settle_secs` away; an empty or missing library never removes two or more games.
+Wishlist items in `wanted`/`downloading` are fulfilled and removed (`wishlist.removed`, the item
+as `available` with `game_id`) when a ready game matches through `library_match` (ids first; title
+with edition words stripped when no id contradicts it).
 
 Webhooks: POST JSON `WebhookPayload`, headers `x-plume-event`, optional `x-plume-signature`,
 fire-and-forget with 3 retries/backoff, 10 s timeout.

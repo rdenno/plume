@@ -2,18 +2,40 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
 use plume_core::api::{events, ScanReport, WishlistItem, WishlistStatus};
 use plume_core::manifest::{build_manifest, GameManifest, ScannedFile};
-use plume_core::meta::{normalize_title, title_from_slug, GameMeta, META_DIR, META_FILE};
+use plume_core::meta::{title_from_slug, GameMeta, META_DIR, META_FILE};
 use serde_json::json;
 use sqlx::{FromRow, SqlitePool};
 
 use crate::{db, AppState};
 
 const COVER_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+
+/// Scan bookkeeping kept between scans (see [`crate::config::Config::settle_secs`]).
+#[derive(Default)]
+pub(crate) struct Settle {
+    /// Listed games whose folder is missing, and since when.
+    missing_since: std::sync::Mutex<HashMap<String, Instant>>,
+    /// Games deleted on purpose (the dashboard), with their title and the library entries
+    /// (top-level folder or file names) that were deleted: removed by the next scan without
+    /// waiting, and announced as deleted.
+    deleted: std::sync::Mutex<HashMap<String, (String, Vec<String>)>>,
+    /// A rescan for settling folders is already queued.
+    rescan_queued: std::sync::atomic::AtomicBool,
+}
+
+impl Settle {
+    pub(crate) fn mark_deleted(&self, id: &str, title: String, library_paths: Vec<String>) {
+        self.deleted
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string(), (title, library_paths));
+    }
+}
 
 /// Everything learned about one game directory (computed off the async runtime).
 struct Inspected {
@@ -229,12 +251,33 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
     let mut events_out: Vec<(&'static str, serde_json::Value)> = Vec::new();
 
     let mut changed_ids: Vec<String> = Vec::new();
+    let settle = Duration::from_secs(state.config().settle_secs);
+    // Earliest time a settling folder should be looked at again.
+    let mut look_again = Duration::MAX;
+    let listed_dirs = items.len();
     for (slug, dirs) in items {
         present.insert(slug.clone());
         if dirs.root.is_none() && existing.contains_key(&slug) {
             // Still (re)unpacking: keep what we have until the new tree is ready.
             report.unchanged += 1;
             continue;
+        }
+        // A plain folder (not the output of an unpacked archive or installer).
+        let from_dir = dirs.root.as_ref() == Some(&dirs.meta_dir);
+        if from_dir && settle > Duration::ZERO {
+            let dir = dirs.meta_dir.clone();
+            let changed =
+                tokio::task::spawn_blocking(move || crate::library_admin::newest_change(&dir))
+                    .await?;
+            let age = changed.map(|t| SystemTime::now().duration_since(t).unwrap_or_default());
+            if let Some(age) = age.filter(|a| *a < settle) {
+                // An import may still be copying into it: keep what is listed (or list nothing)
+                // until it is quiet, so devices never get half a game.
+                tracing::info!(game = %slug, "folder still changing; looking again once it settles");
+                report.settling.push(slug.clone());
+                look_again = look_again.min(settle - age);
+                continue;
+            }
         }
         let cache: HashMap<String, (u64, i64, String)> = sqlx::query_as::<_, CachedFile>(
             "SELECT path, size, mtime_ns, sha256 FROM game_files WHERE game_id = ?",
@@ -246,8 +289,6 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         .map(|f| (f.path, (f.size.max(0) as u64, f.mtime_ns, f.sha256)))
         .collect();
 
-        // A plain folder (not the output of an unpacked archive or installer).
-        let from_dir = dirs.root.as_ref() == Some(&dirs.meta_dir);
         let plain_dir = dirs.meta_dir.clone();
         let meta_dir_name = dirs
             .meta_dir
@@ -346,7 +387,59 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         }
     }
 
-    for id in existing.keys().filter(|id| !present.contains(*id)) {
+    let deleted: HashMap<String, (String, Vec<String>)> = std::mem::take(
+        &mut *state
+            .settle()
+            .deleted
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()),
+    );
+    let mut gone: Vec<&String> = existing
+        .keys()
+        .filter(|id| !present.contains(*id))
+        .collect();
+    gone.sort();
+    if listed_dirs == 0 && gone.len() > 1 && gone.iter().any(|id| !deleted.contains_key(*id)) {
+        // Every game vanished at once: the library is more likely unmounted or unreachable
+        // than emptied. Keep everything (launch choices, matches, save paths) until it is back.
+        let msg = format!(
+            "the library folder {} is missing or empty; keeping the {} listed games until it is \
+             back (delete games from the dashboard to remove them)",
+            state.config().library_dir.display(),
+            existing.len()
+        );
+        tracing::warn!("{msg}");
+        report.errors.push(msg);
+        gone.retain(|id| deleted.contains_key(*id));
+    }
+    {
+        let now = Instant::now();
+        let mut missing = state
+            .settle()
+            .missing_since
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        missing.retain(|id, _| !present.contains(id) && existing.contains_key(id));
+        gone.retain(|id| {
+            if deleted.contains_key(*id) || settle == Duration::ZERO {
+                return true;
+            }
+            // Briefly missing (Questarr moves the old copy aside before copying a new one in):
+            // removed only if it stays away.
+            let since = *missing.entry((*id).clone()).or_insert(now);
+            let away = now.duration_since(since);
+            if away >= settle {
+                return true;
+            }
+            report.settling.push((*id).clone());
+            look_again = look_again.min(settle - away);
+            false
+        });
+        for id in &gone {
+            missing.remove(*id);
+        }
+    }
+    for id in gone {
         let mut tx = pool.begin().await?;
         sqlx::query("DELETE FROM game_files WHERE game_id = ?")
             .bind(id)
@@ -372,9 +465,24 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         let _ = tokio::fs::remove_dir_all(state.config().art_dir().join(id)).await;
         tracing::info!(game = %id, "game removed");
         report.removed.push(id.clone());
-        events_out.push((events::LIBRARY_GAME_REMOVED, json!({ "game_id": id })));
+        // `deleted`: removed on purpose from the dashboard, not just gone from the folder; then
+        // also its title and the library entries deleted, so an acquisition tool can forget it.
+        let data = match deleted.get(id) {
+            Some((title, paths)) => json!({
+                "game_id": id,
+                "deleted": true,
+                "title": title,
+                "library_paths": paths,
+            }),
+            None => json!({ "game_id": id, "deleted": false }),
+        };
+        events_out.push((events::LIBRARY_GAME_REMOVED, data));
     }
     report.removed.sort();
+    report.settling.sort();
+    if look_again < Duration::MAX {
+        queue_rescan(state, look_again);
+    }
 
     // Launch detection reads a few small files per changed game (and every game never
     // analysed before); it runs before wishlist fulfilment and save-path matching so learned ids can feed them.
@@ -392,7 +500,7 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
     }
 
     // A wished-for game that is now in the library leaves the wishlist, like a bought game on Steam.
-    let fulfilled = fulfil_wishlist(pool).await?;
+    let fulfilled = fulfil_wishlist(pool, state.config().metadata.enabled).await?;
     for item in &fulfilled {
         report.wishlist_fulfilled.push(item.id);
         events_out.push((events::WISHLIST_REMOVED, json!(item)));
@@ -418,6 +526,22 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         "library scan finished"
     );
     Ok(report)
+}
+
+/// One more scan once the soonest settling folder is quiet (at most one queued at a time).
+fn queue_rescan(state: &AppState, after: Duration) {
+    use std::sync::atomic::Ordering;
+    if state.settle().rescan_queued.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(after + Duration::from_secs(1)).await;
+        state.settle().rescan_queued.store(false, Ordering::SeqCst);
+        if let Err(e) = state.scan().await {
+            tracing::error!(error = %format!("{e:#}"), "rescan of settling folders failed");
+        }
+    });
 }
 
 async fn store_game(
@@ -483,14 +607,6 @@ async fn store_game(
     Ok(())
 }
 
-#[derive(FromRow)]
-struct MatchGame {
-    id: String,
-    title: String,
-    igdb_id: Option<i64>,
-    steam_appid: Option<i64>,
-}
-
 /// Removes wishlist items still marked `available`: from before fulfilled items left the
 /// wishlist, set by hand, or whose game is gone. Returns them.
 async fn prune_wishlist(pool: &SqlitePool) -> anyhow::Result<Vec<WishlistItem>> {
@@ -504,9 +620,14 @@ async fn prune_wishlist(pool: &SqlitePool) -> anyhow::Result<Vec<WishlistItem>> 
     Ok(out)
 }
 
-/// Removes `wanted`/`downloading` wishlist items a library game matches by igdb id, steam appid,
-/// slug or normalised title. Returns them, as `available` with the game's id.
-async fn fulfil_wishlist(pool: &SqlitePool) -> anyhow::Result<Vec<WishlistItem>> {
+/// Removes `wanted`/`downloading` wishlist items that a playable library game stands for (see
+/// [`crate::library_match`], which Discover's "In library" uses too). Returns them, as
+/// `available` with the game's id. An archive or installer still waiting to be unpacked does
+/// not count yet: if unpacking fails, the wish stays.
+async fn fulfil_wishlist(
+    pool: &SqlitePool,
+    metadata_enabled: bool,
+) -> anyhow::Result<Vec<WishlistItem>> {
     let pending: Vec<_> = db::list_wishlist(pool)
         .await?
         .into_iter()
@@ -515,35 +636,22 @@ async fn fulfil_wishlist(pool: &SqlitePool) -> anyhow::Result<Vec<WishlistItem>>
     if pending.is_empty() {
         return Ok(Vec::new());
     }
-    let games: Vec<MatchGame> = sqlx::query_as("SELECT id, title, igdb_id, steam_appid FROM games")
-        .fetch_all(pool)
-        .await?;
-    // GOG product ids learned from `goggame-<id>.info` files.
-    let learned_gog: HashMap<String, u64> = sqlx::query_as::<_, (String, i64)>(
-        "SELECT game_id, gog_id FROM game_launch WHERE gog_id IS NOT NULL",
-    )
-    .fetch_all(pool)
-    .await?
-    .into_iter()
-    .map(|(g, v)| (g, v as u64))
-    .collect();
+    let library = crate::library_match::LibraryIndex::load(pool, metadata_enabled).await?;
     let mut out = Vec::new();
     for mut row in pending {
-        let norm = normalize_title(&row.title);
-        let hit = games.iter().find(|g| {
-            (row.gog_id.is_some()
-                && row.gog_id.map(|v| v as u64) == learned_gog.get(&g.id).copied())
-                || (row.igdb_id.is_some() && row.igdb_id == g.igdb_id)
-                || (row.steam_appid.is_some() && row.steam_appid == g.steam_appid)
-                || (!norm.is_empty()
-                    && (norm == normalize_title(&g.title) || norm == normalize_title(&g.id)))
-        });
-        if let Some(g) = hit {
+        let want = crate::library_match::Want {
+            gog: row.gog_id.map(|v| v as u64),
+            steam: row.steam_appid.map(|v| v as u64),
+            igdb: row.igdb_id.map(|v| v as u64),
+            title: &row.title,
+        };
+        if let Some(game) = library.find(&want, true) {
+            let game = game.to_string();
             row.status = WishlistStatus::Available.as_str().to_string();
-            row.game_id = Some(g.id.clone());
+            row.game_id = Some(game.clone());
             row.updated_at = chrono::Utc::now().timestamp();
             db::delete_wishlist(pool, row.id).await?;
-            tracing::info!(item = row.id, game = %g.id, "wishlist item fulfilled; removed from the wishlist");
+            tracing::info!(item = row.id, game = %game, "wishlist item fulfilled; removed from the wishlist");
             out.push(row.into());
         }
     }

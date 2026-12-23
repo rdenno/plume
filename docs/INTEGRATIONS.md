@@ -72,7 +72,7 @@ entry of the config file, only the registered one gets the event (with its secre
 | `wishlist.removed` | `DELETE /wishlist/{id}` | the removed `WishlistItem` |
 | `library.game_added` | scan finds a new game directory | `{game_id, title, version, manifest_hash}` |
 | `library.game_updated` | scan finds a changed manifest | `{game_id, title, version, manifest_hash}` |
-| `library.game_removed` | game directory disappeared | `{game_id}` |
+| `library.game_removed` | game directory disappeared (and stayed away for `settle_secs`), or the game was deleted from the dashboard | `{game_id, deleted}`; `deleted` is `true` for a dashboard delete, which also carries `title` and `library_paths` (the top-level library entries deleted) |
 | `metadata.updated` | metadata and art were fetched or re-matched for a game (automatic fetch, `metadata/match`, `metadata/refresh`) | `{game_id, source, title}`: `source` is `igdb` or `steam` |
 | `save.uploaded` | a save revision was created or restored | `{game_id, revision, status}`: `revision` is the `SaveRevision`, `status` is `created` or `restored` |
 | `playtime.session` | a client uploaded a finished play session (once per session) | `{game_id, device_id, device_name, platform, secs, ended_at, total_secs}`: `total_secs` is the game's new total across devices |

@@ -61,10 +61,11 @@ how Questarr files a patch or DLC for a game it already has:
 
 Plume unpacks the game, then the DLC, then the updates over it, later files replacing earlier
 ones, and serves the result. A new update arriving is a changed source: the game is unpacked again
-and clients get only the changed files. This also works over a plain game folder when its add-ons
-are installers or archives (the folder is then copied to the unpacked tree first). A plain
-`DLC/` folder of loose files inside a game folder is part of the game, as many games ship one, and
-is served as it is. GOG patch installers that carry binary diffs cannot be applied this way; use
+and clients get only the changed files. This also works over a plain game folder (it is then
+copied to the unpacked tree first) when its add-ons are installers or archives, or updates of
+plain files in their own release folder (`update/Game.Update.v1.2/...`, how Questarr files them).
+A plain `DLC/` folder, or plain files directly in `update/` or `patches/`, belong to the game, as
+many games ship such folders, and are served as they are. GOG patch installers that carry binary diffs cannot be applied this way; use
 the full installer of the new version.
 
 Unpacking happens once, in the background, on the server. The game shows up immediately with a

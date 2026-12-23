@@ -195,6 +195,94 @@ pub async fn run(app: &App, wishlist: &[WishlistItem]) -> anyhow::Result<usize> 
     Ok(removed)
 }
 
+/// The Questarr games that stand for a game deleted from Plume's library: by the library entry
+/// Questarr imported it to (its `libraryPath`, under `library_root` when set), else by title.
+pub fn deleted_matches<'a>(
+    games: &'a [QGame],
+    library_root: Option<&str>,
+    title: &str,
+    game_id: &str,
+    library_paths: &[String],
+) -> Vec<&'a QGame> {
+    // The library entry a Questarr path lies in: the first part below the root, or, with no root
+    // known, any part of it.
+    let hit = |p: &str| -> bool {
+        let p = p.replace('\\', "/");
+        match library_root.map(|r| r.trim_end_matches('/')) {
+            Some(root) if !root.is_empty() => p
+                .strip_prefix(root)
+                .filter(|rest| rest.starts_with('/'))
+                .and_then(|rest| rest.split('/').find(|s| !s.is_empty()))
+                .is_some_and(|e| library_paths.iter().any(|x| x == e)),
+            _ => p
+                .split('/')
+                .any(|s| !s.is_empty() && library_paths.iter().any(|x| x == s)),
+        }
+    };
+    let by_path: Vec<&QGame> = games
+        .iter()
+        .filter(|g| g.library_path.as_deref().is_some_and(hit))
+        .collect();
+    if !by_path.is_empty() {
+        return by_path;
+    }
+    let keys: HashSet<String> = [title, game_id]
+        .iter()
+        .map(|t| normalize_title(t))
+        .filter(|k| !k.is_empty())
+        .collect();
+    games
+        .iter()
+        .filter(|g| g.library_path.as_deref().is_some_and(|p| !p.is_empty()))
+        .filter(|g| keys.contains(&normalize_title(&g.title)))
+        .collect()
+}
+
+/// A game was deleted from Plume's library on purpose (the dashboard): Questarr forgets it too,
+/// so its upgrade searches do not download it again. Its files are gone already; Questarr is not
+/// asked to delete any.
+pub async fn forget_deleted(
+    app: &App,
+    game_id: &str,
+    title: &str,
+    library_paths: &[String],
+) -> anyhow::Result<usize> {
+    let Some(session) = app.session.clone() else {
+        tracing::info!(
+            game_id,
+            "deleted from Plume; no Questarr login, so Questarr still lists it"
+        );
+        return Ok(0);
+    };
+    let games = session
+        .call(|c, t| async move { c.games(&t).await })
+        .await?;
+    let hits = deleted_matches(
+        &games,
+        app.cfg.library_root.as_deref(),
+        title,
+        game_id,
+        library_paths,
+    );
+    for g in &hits {
+        let path = format!("/api/games/{}", g.id);
+        session
+            .call(|c, t| {
+                let path = path.clone();
+                async move {
+                    c.send_json(&t, reqwest::Method::DELETE, &path, &json!({}))
+                        .await
+                }
+            })
+            .await?;
+        tracing::info!(game_id, title = %g.title, "deleted from Plume; removed from Questarr");
+    }
+    if hits.is_empty() {
+        tracing::info!(game_id, "deleted from Plume; not in Questarr");
+    }
+    Ok(hits.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,5 +385,62 @@ mod tests {
         let p = plan(&state, &[wish(9, "Celeste")], &games);
         assert_eq!(p.remove, vec![]);
         assert_eq!(p.forget, vec![1]);
+    }
+
+    #[test]
+    fn a_game_deleted_from_plume_is_found_by_its_folder_then_its_title() {
+        let mut kaizen = game("g-k", "Kaizen: A Factory Story", "owned");
+        kaizen.library_path = Some("/games/Kaizen - A Factory Story".into());
+        let mut iso = game("g-i", "Some Disc Game", "owned");
+        iso.library_path = Some("/games/Disc Game/disc.iso".into());
+        let mut doom = game("g-d", "DOOM", "owned");
+        doom.library_path = Some("/games/DOOM (1993)".into());
+        let wanted = game("g-w", "Megabonk", "wanted");
+        let games = vec![kaizen, iso, doom, wanted];
+        let ids = |v: Vec<&QGame>| v.into_iter().map(|g| g.id.clone()).collect::<Vec<_>>();
+        let root = Some("/games");
+        let entries = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            ids(deleted_matches(
+                &games,
+                root,
+                "Kaizen",
+                "kaizen-a-factory-story",
+                &entries(&["Kaizen - A Factory Story"])
+            )),
+            vec!["g-k"]
+        );
+        assert_eq!(
+            ids(deleted_matches(
+                &games,
+                root,
+                "Disc",
+                "disc-game",
+                &entries(&["Disc Game"])
+            )),
+            vec!["g-i"]
+        );
+        assert_eq!(
+            ids(deleted_matches(
+                &games,
+                None,
+                "Disc",
+                "disc-game",
+                &entries(&["Disc Game"])
+            )),
+            vec!["g-i"]
+        );
+        // No folder match: the title, but only for a game Questarr has files for.
+        assert_eq!(
+            ids(deleted_matches(
+                &games,
+                root,
+                "DOOM",
+                "doom",
+                &entries(&["elsewhere"])
+            )),
+            vec!["g-d"]
+        );
+        assert!(deleted_matches(&games, root, "Megabonk", "megabonk", &[]).is_empty());
     }
 }

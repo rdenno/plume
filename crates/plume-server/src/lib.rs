@@ -14,6 +14,7 @@ pub mod error;
 pub mod gameinfo;
 pub mod launch;
 pub mod library_admin;
+pub mod library_match;
 pub mod ludusavi;
 pub mod metadata;
 pub mod playtime;
@@ -53,6 +54,9 @@ struct Inner {
     /// Library directory name of each game slug (they differ when a directory name had to be
     /// slugified). Refreshed by every scan.
     game_dirs: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
+    /// Scan bookkeeping: when each listed game's folder was first seen missing, games deleted on
+    /// purpose (removed at once), and whether a rescan for settling folders is already queued.
+    pub(crate) settle: scan::Settle,
 }
 
 /// Shared, cheaply clonable server state.
@@ -121,6 +125,10 @@ impl AppState {
         self.inner.config.library_dir.join(name)
     }
 
+    pub(crate) fn settle(&self) -> &scan::Settle {
+        &self.inner.settle
+    }
+
     pub(crate) fn set_game_dirs(&self, dirs: std::collections::BTreeMap<String, String>) {
         *self
             .inner
@@ -187,6 +195,7 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
     let state = AppState {
         inner: Arc::new(Inner {
             game_dirs: std::sync::RwLock::new(game_dirs),
+            settle: scan::Settle::default(),
             webhooks: webhooks::Webhooks::new(config.webhooks.clone()),
             providers: metadata::Providers::new(http.clone(), config.metadata.clone()),
             http,

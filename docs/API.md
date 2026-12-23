@@ -425,13 +425,18 @@ Runs an incremental scan synchronously.
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/library/scan
 # {"added":["celeste"],"updated":[],"removed":[],"unchanged":3,
-#  "wishlist_fulfilled":[1],"errors":[],"duration_ms":42}
+#  "wishlist_fulfilled":[1],"errors":[],"duration_ms":42,"settling":[]}
 ```
 
-`errors` holds per-game problems (`slug: message`), e.g. an invalid `plume.toml`. Wishlist items in
-`wanted`/`downloading` are fulfilled and leave the wishlist (each with a `wishlist.removed` webhook,
-as `available` with its `game_id`) when a game matches by `igdb_id`,
-`steam_appid`, `gog_id` (including ids learned from `goggame-*.info`), slug or normalised title (lowercase alphanumerics only).
+`errors` holds per-game problems (`slug: message`), e.g. an invalid `plume.toml`. `settling` lists
+games left as they were because their folder is still changing or just went missing (see
+`settle_secs`); a rescan follows by itself. Wishlist items in `wanted`/`downloading` are fulfilled
+and leave the wishlist (each with a `wishlist.removed` webhook, as `available` with its `game_id`)
+when a playable game matches: by `gog_id`, `steam_appid` or `igdb_id` (from `plume.toml`, fetched
+metadata, or learned from `goggame-*.info` / `steam_appid.txt`), else by slug or title with edition
+words stripped, unless an id of the same kind differs. While a game's metadata has not been
+fetched yet, a title alone does not fulfil an item that has ids. Discover's `owned_game_id` uses
+the same matching.
 
 ### Devices and remote installs
 

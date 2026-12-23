@@ -246,7 +246,7 @@ $('#library').addEventListener('click', async (e) => {
   const d = e.target.dataset || {};
   if (d.fix) openFix(d.fix);
   if (d.delete) {
-    const ok = confirm(`Delete "${d.title}" from the server?\n\nIts folder and files are deleted from the library on disk, and it leaves every device's library. Copies already installed on devices stay until they are uninstalled there. This cannot be undone.`);
+    const ok = confirm(`Delete "${d.title}" from the server?\n\nIts folder and files are deleted from the library on disk, and it leaves every device's library. Devices that have it installed show it as "Removed from server" until it is uninstalled there. If the Questarr bridge is set up, Questarr forgets it too. This cannot be undone.`);
     if (!ok) return;
     e.target.disabled = true;
     try { await api('/games/' + encodeURIComponent(d.delete), { method: 'DELETE' }); toast(`Deleted "${d.title}"`); await refresh(); }

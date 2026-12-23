@@ -334,7 +334,7 @@ async fn fresh_questarr_is_set_up_from_a_login_and_the_setup_is_idempotent() {
         assert_eq!(body["url"], "http://bridge:7879/plume");
         assert_eq!(
             body["events"],
-            json!(["wishlist.added", "wishlist.removed"])
+            json!(["wishlist.added", "wishlist.removed", "library.game_removed"])
         );
         assert_eq!(body["secret"], app.plume_secret().as_str());
     }
@@ -532,4 +532,32 @@ async fn a_game_removed_from_the_wishlist_leaves_questarr_with_its_download() {
     let st = app.state.lock().await;
     assert!(st.get(5).is_none() && st.get(1).is_none() && st.get(8).is_none());
     assert!(st.get(3).is_some());
+}
+
+#[tokio::test]
+async fn a_game_deleted_on_the_plume_dashboard_leaves_questarr() {
+    let q: QS = Arc::new(Mutex::new(Q {
+        users: vec![("me".into(), "pw".into())],
+        games: vec![
+            json!({ "id": "g-kaizen", "title": "Kaizen: A Factory Story", "status": "owned",
+                    "libraryPath": "/games/Kaizen - A Factory Story" }),
+            json!({ "id": "g-hades", "title": "Hades", "status": "owned",
+                    "libraryPath": "/games/hades" }),
+        ],
+        ..Default::default()
+    }));
+    let p: PS = Arc::new(Mutex::new(P::default()));
+    let (qurl, purl) = (questarr(q.clone()).await, plume(p.clone()).await);
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::new(config(purl, qurl, dir.path())).unwrap();
+    let n = plume_questarr::unwish::forget_deleted(
+        &app,
+        "kaizen-a-factory-story",
+        "Kaizen",
+        &["Kaizen - A Factory Story".to_string()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(q.lock().unwrap().deleted, vec!["game:g-kaizen"]);
 }

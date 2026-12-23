@@ -19,9 +19,14 @@ with status `wanted` that has not been sent yet goes to Questarr's
 matter), the bridge takes the game it sent out of Questarr, so Questarr stops searching for it and
 does not download it later: unfinished downloads are removed from the download client, then the
 game from Questarr. Only games the bridge added and Questarr still has as `wanted` or
-`downloading` are removed; a game you own, one that was already in Questarr, or one another
-wishlist item still wants is left alone, and no library files are deleted. `REMOVE_UNWISHED=false`
-turns this off.
+`downloading` are removed; a game you own, one Questarr is importing or has imported, one that was
+already in Questarr, or one another wishlist item still wants is left alone, and no library files
+are deleted. `REMOVE_UNWISHED=false` turns this off.
+
+**Deleted from Plume -> out of Questarr.** A game deleted on Plume's dashboard (`library.game_removed`
+with `deleted`) is removed from Questarr too, found by the library folder Questarr imported it to,
+else by title, so Questarr's update searches do not download it again. Its files are already gone;
+Questarr is not asked to delete any. Needs the Questarr login.
 
 **Questarr -> Plume.** Questarr's outbound webhooks drive Plume:
 

@@ -6,6 +6,7 @@ The [`plume-questarr`](../contrib/plume-questarr/README.md) bridge connects the 
 ```text
 Plume wishlist --wishlist.added--> bridge --wishlist import--> Questarr (game is "wanted")
 Plume wishlist --wishlist.removed--> bridge --removes the game--> Questarr (if it is not had yet)
+Plume dashboard --library.game_removed (deleted)--> bridge --removes the game--> Questarr
 Questarr: auto-search -> download (torrent client or debrid) -> import into Plume's library folder
 Questarr --download.completed--> bridge --library scans--> Plume (game in the library; it leaves the wishlist)
 ```
@@ -124,7 +125,7 @@ QUESTARR_LIBRARY_ROOT: /games
 
 - It creates its own Questarr API key (`Plume bridge`, `library:write`) and registers its webhook
   in Questarr (events `download.completed`, `download.failed`, `import.failed`) and in Plume
-  (`wishlist.added` and `wishlist.removed`, through `PUT /api/v1/webhooks/plume-questarr`), with secrets it generated.
+  (`wishlist.added`, `wishlist.removed` and `library.game_removed`, through `PUT /api/v1/webhooks/plume-questarr`), with secrets it generated.
   No `plume.toml` entry, `PLUME_CONFIG` or copied secret is needed any more. A Questarr webhook
   you made by hand and named `plume` is taken over.
 - **Networking**: when Plume, Questarr and the bridge run as separate compose projects, they are
@@ -172,8 +173,8 @@ Questarr also looks for newer versions of games you have on every auto-search. W
   to `<game>/update/`, DLC to `<game>/dlc/`) and sets the replace mode to `archive` (a newer full
   release replaces the old folder, which is moved to `/games/.questarr-replaced`; empty it from
   time to time),
-- Plume applies `update/` and `dlc/` over the game ([LIBRARY.md](LIBRARY.md#updates-and-dlc)) and
-  serves the new build,
+- Plume applies `update/` and `dlc/` over the game ([LIBRARY.md](LIBRARY.md#updates-and-dlc)),
+  waits until Questarr has finished copying (`settle_secs`), and serves the new build,
 - the desktop app installs it on every device that has the game, only the changed files, unless
   **Settings -> Updates -> Update installed games automatically** is off (off by default on
   Android).
@@ -199,5 +200,7 @@ cannot place it keeps notifying instead of guessing.
 | Plume: `.rar` game `failed`, `7z ... Unsupported Method` | server image without `unrar` ([SELF_HOSTING.md](SELF_HOSTING.md#archives-and-installers)) |
 | Plume: game `ready` but only a `setup_*.exe` inside, no launch target | server version that does not unpack installers wrapped in an archive |
 | Wishlist item marked `Questarr: no IGDB match` | Questarr matches by title through IGDB; rename the item to the IGDB title and wishlist it again |
-| Removing a wishlist item in Plume leaves the game in Questarr | the bridge removes it only while Questarr has not downloaded it yet (`REMOVE_UNWISHED`); a game you have stays |
+| Removing a wishlist item in Plume leaves the game in Questarr | the bridge removes it only while Questarr has not downloaded it yet (`REMOVE_UNWISHED`); a game you have, or one Questarr is importing, stays |
+| A game deleted on Plume's dashboard is still in Questarr | the bridge needs the Questarr login and its `library.game_removed` webhook (restart the bridge once to register it) |
+| A new game takes a couple of minutes to appear in Plume | Plume waits until Questarr has finished copying it (`settle_secs`) |
 | Deleting a game leaves an empty folder or `codex.nfo` behind | turn on `manage_library` and mount the library writable ([SELF_HOSTING.md](SELF_HOSTING.md#deleting-games)) |

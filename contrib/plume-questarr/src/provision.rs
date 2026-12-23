@@ -158,6 +158,7 @@ async fn plume_webhook(app: &App) -> Step {
         events: vec![
             events::WISHLIST_ADDED.to_string(),
             events::WISHLIST_REMOVED.to_string(),
+            events::LIBRARY_GAME_REMOVED.to_string(),
         ],
         secret: Some(app.plume_secret()),
     };

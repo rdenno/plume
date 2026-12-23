@@ -1157,6 +1157,82 @@ async fn update_installers_apply_over_a_plain_game_folder() {
 }
 
 #[tokio::test]
+async fn a_plain_update_in_its_release_folder_applies_over_a_plain_game() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(lib, "hades/Hades.exe", b"v1");
+            lib_write(lib, "hades/Content/a.dat", b"a");
+            // How Questarr files a scene update that came as plain files.
+            lib_write(lib, "hades/update/Hades.Update.v1.2-GRP/Hades.exe", b"v2");
+            lib_write(
+                lib,
+                "hades/update/Hades.Update.v1.2-GRP/Content/b.dat",
+                b"b",
+            );
+        },
+        |_| {},
+    )
+    .await;
+    idle(&s).await;
+    let g = info(&s, "hades").await;
+    assert_eq!(g.source.status, UnpackStatus::Ready, "{:?}", g.source);
+    assert_eq!(
+        manifest_paths(&s, "hades").await,
+        vec!["Content/a.dat", "Content/b.dat", "Hades.exe"]
+    );
+    assert_eq!(
+        std::fs::read(s.data.join("unpacked/hades/Hades.exe")).unwrap(),
+        b"v2"
+    );
+}
+
+#[tokio::test]
+async fn a_games_own_loose_patch_folder_is_served_as_it_is() {
+    let s = TestServer::start_prepared(
+        |lib| {
+            lib_write(lib, "rts/rts.exe", b"MZ");
+            lib_write(lib, "rts/patches/patch01.dat", b"p");
+        },
+        |_| {},
+    )
+    .await;
+    let g = info(&s, "rts").await;
+    assert_eq!(g.source.kind, SourceKind::Directory);
+    assert_eq!(
+        manifest_paths(&s, "rts").await,
+        vec!["patches/patch01.dat", "rts.exe"]
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_game_whose_archive_was_consumed_removes_its_unpacked_copy() {
+    let s = TestServer::start_full(
+        |lib| lib_write(lib, "consumed.zip", &zip_bytes(&[("game.exe", b"MZ")])),
+        |_| {},
+        |c| {
+            c.unpack.delete_source_after = true;
+            c.manage_library = true;
+        },
+    )
+    .await;
+    idle(&s).await;
+    assert!(!s.library.join("consumed.zip").exists());
+    s.client.post(s.url("/library/scan")).send().await.unwrap();
+    assert!(s.data.join("unpacked/consumed").is_dir());
+    let r = s
+        .client
+        .delete(s.url("/games/consumed"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let report: plume_core::api::ScanReport = r.json().await.unwrap();
+    assert_eq!(report.removed, vec!["consumed"]);
+    assert!(!s.data.join("unpacked/consumed").exists());
+    assert_eq!(s.get("/games/consumed").send().await.unwrap().status(), 404);
+}
+
+#[tokio::test]
 async fn a_games_own_dlc_folder_of_plain_files_is_left_alone() {
     let s = TestServer::start_prepared(
         |lib| {
@@ -1213,4 +1289,46 @@ async fn deleting_an_unpacked_game_removes_its_archive_folder_and_unpacked_copy(
     assert!(!s.data.join("unpacked/loose").exists());
     let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
     assert!(games.is_empty());
+}
+
+#[tokio::test]
+async fn a_wish_stays_until_its_game_is_unpacked() {
+    let s = TestServer::start_full(
+        |lib| lib_write(lib, "Packed Game.rar", b"Rar!\x1a\x07\x00"),
+        |_| {},
+        no_tools,
+    )
+    .await;
+    let r = s
+        .client
+        .post(s.url("/wishlist"))
+        .json(&serde_json::json!({ "title": "Packed Game" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    idle(&s).await;
+    let report: plume_core::api::ScanReport = s
+        .client
+        .post(s.url("/library/scan"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(report.wishlist_fulfilled.is_empty(), "{report:?}");
+    assert_eq!(
+        info(&s, "packed-game").await.source.status,
+        UnpackStatus::Unsupported
+    );
+    let wish: Vec<plume_core::api::WishlistItem> = s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(wish.len(), 1, "{wish:?}");
 }
