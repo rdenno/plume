@@ -19,9 +19,12 @@
 :root[data-theme="graphite"] .btn.danger { border-color: var(--danger-line); }
 :root[data-theme="graphite"] input,
 :root[data-theme="graphite"] select,
+:root[data-theme="graphite"] button.sel,
 :root[data-theme="graphite"] textarea { background: rgb(0 0 0 / .28); border-color: rgb(255 255 255 / .07); padding: 6px 9px; }
 :root[data-theme="graphite"] input:focus,
-:root[data-theme="graphite"] select:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+:root[data-theme="graphite"] select:focus,
+:root[data-theme="graphite"] button.sel:focus-visible,
+:root[data-theme="graphite"] button.sel.open { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 :root[data-theme="graphite"] .chip { text-transform: uppercase; letter-spacing: .06em; font-size: 10px; padding: 1px 6px; background: rgb(255 255 255 / .08); border-color: transparent; }
 :root[data-theme="graphite"] .chip.ok { background: rgb(15 26 19 / .82); }
 :root[data-theme="graphite"] .chip.info { background: rgb(16 26 36 / .82); }

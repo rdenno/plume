@@ -259,7 +259,7 @@
     <section>
       <h3>Cloud saves</h3>
       {#if reach === "sandboxed"}
-        <p class="reach">Off for this game on this device: part of its saves lands inside the app that runs it, where Plume cannot read them.</p>
+        <p class="reach">Cloud saves don't work for this game on this phone. It saves inside the private storage of the app that runs Windows games here, which Android doesn't let Plume read. They still sync on your other devices.</p>
       {:else if reach === "reachable"}
         <p class="reach">On this device, new saves upload when you next press Play or Sync saves.</p>
       {/if}

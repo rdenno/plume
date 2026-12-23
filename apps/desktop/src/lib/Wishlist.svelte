@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { api, openExternal } from "./api";
   import { store } from "./store.svelte";
+  import Select from "./Select.svelte";
   import { ago } from "./format";
   import type { WishlistItem } from "./types";
   import RImg from "./RImg.svelte";
@@ -74,9 +75,15 @@
     <label class="field"><span>IGDB id</span><input bind:value={igdb} inputmode="numeric" pattern="[0-9]*" /></label>
     <label class="field"><span>Steam appid</span><input bind:value={steam} inputmode="numeric" pattern="[0-9]*" /></label>
     <label class="field"><span>Platform</span>
-      <select bind:value={platform}>
-        <option value="">Any</option><option value="windows">Windows</option><option value="linux">Linux</option><option value="macos">macOS</option>
-      </select>
+      <Select
+        bind:value={platform}
+        options={[
+          { value: "", label: "Any" },
+          { value: "windows", label: "Windows" },
+          { value: "linux", label: "Linux" },
+          { value: "macos", label: "macOS" },
+        ]}
+      />
     </label>
     <button class="btn primary" type="submit" disabled={adding || !title.trim()}>Add</button>
   </form>

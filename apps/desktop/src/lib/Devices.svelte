@@ -2,7 +2,9 @@
   import { onMount } from "svelte";
   import { api, errMsg } from "./api";
   import { store } from "./store.svelte";
-  import { ago, bytes, isReady } from "./format";
+  import { ago, bytes, duration, isReady } from "./format";
+  import { RateMeter, type Rate } from "./rate";
+  import Select from "./Select.svelte";
   import type { CommandAction, CommandStatus, Device, DeviceCommand } from "./types";
 
   const REFRESH_MS = 4000;
@@ -65,6 +67,59 @@
     if (!game) return;
     pick[d.id] = "";
     await send(d, "install", game);
+  }
+
+  // ---- speed and time left of running installs ----
+  const meter = new RateMeter();
+  let rates = $state<Record<number, Rate>>({});
+
+  /** Bytes of a running command: this device's own live count, else the fraction it reported
+   *  of the game's size. */
+  function amount(d: Device, c: DeviceCommand): { done: number; total: number } | null {
+    if (d.id === thisDevice) {
+      const a = store.activity[c.game_id];
+      if (a?.kind === "installing" && a.progress && a.progress.bytes_total > 0) {
+        return { done: a.progress.bytes_done, total: a.progress.bytes_total };
+      }
+    }
+    const size = store.games.find((g) => g.info.id === c.game_id)?.info.total_size ?? 0;
+    if (c.progress == null || size <= 0) return null;
+    return { done: c.progress * size, total: size };
+  }
+  const running = (c: DeviceCommand) => c.status === "running" && c.action === "install";
+
+  // Sampled on every refresh and on every progress event of this device's own installs.
+  $effect(() => {
+    if (!devices) return;
+    const keep = new Set<string>();
+    const next: Record<number, Rate> = {};
+    for (const d of devices) {
+      for (const c of d.commands.filter(running)) {
+        const a = amount(d, c);
+        if (!a) continue;
+        keep.add(String(c.id));
+        next[c.id] = meter.sample(String(c.id), a.done, a.total);
+      }
+    }
+    meter.prune(keep);
+    rates = next;
+  });
+
+  function fraction(d: Device, c: DeviceCommand): number | null {
+    const a = amount(d, c);
+    return a ? Math.min(1, a.done / a.total) : c.progress;
+  }
+  /** "43% · 1.2 GB of 2.8 GB · 12.4 MB/s · 2m left" */
+  function stats(d: Device, c: DeviceCommand): string {
+    const parts: string[] = [];
+    const f = fraction(d, c);
+    if (f != null) parts.push(`${Math.floor(f * 100)}%`);
+    const a = amount(d, c);
+    if (a) parts.push(`${bytes(a.done)} of ${bytes(a.total)}`);
+    const r = rates[c.id];
+    if (r?.bps != null) parts.push(`${bytes(r.bps)}/s`);
+    if (r?.etaSecs != null) parts.push(`${duration(r.etaSecs)} left`);
+    return parts.join(" · ");
   }
 
   const platformName = { windows: "Windows", linux: "Linux", macos: "macOS", android: "Android" };
@@ -145,12 +200,12 @@
 
         {#if d.accepts_commands}
           <form onsubmit={(e) => { e.preventDefault(); void install(d); }}>
-            <select bind:value={pick[d.id]} aria-label="Game to install on {d.name}">
-              <option value="" disabled selected>Choose a game to install…</option>
-              {#each installable(d) as g (g.info.id)}
-                <option value={g.info.id}>{g.info.title} ({bytes(g.info.total_size)})</option>
-              {/each}
-            </select>
+            <Select
+              bind:value={pick[d.id]}
+              label="Game to install on {d.name}"
+              placeholder="Choose a game to install…"
+              options={installable(d).map((g) => ({ value: g.info.id, label: `${g.info.title} (${bytes(g.info.total_size)})` }))}
+            />
             <button class="btn primary" type="submit" disabled={!pick[d.id]}>Install</button>
           </form>
         {:else}
@@ -167,7 +222,8 @@
                   {verb[c.action]} {title(c.game_id)}
                   {#if c.message}<span class="muted small msg">{c.message}</span>{/if}
                   {#if c.status === "running"}
-                    <progress max="1" value={c.progress ?? 0} aria-label="{verb[c.action]} progress"></progress>
+                    <progress max="1" value={fraction(d, c) ?? 0} aria-label="{verb[c.action]} progress"></progress>
+                    {#if stats(d, c)}<span class="muted small stats">{stats(d, c)}</span>{/if}
                   {/if}
                 </span>
                 <span class="muted small">{ago(c.updated_at)}</span>
@@ -206,5 +262,6 @@
   .small { font-size: 12px; }
   progress { width: 100%; height: 6px; accent-color: var(--accent); }
   form { display: flex; gap: 8px; }
-  select { flex: 1; min-width: 0; }
+  form > :global(.sel-root) { flex: 1; min-width: 0; }
+  .stats { font-variant-numeric: tabular-nums; }
 </style>

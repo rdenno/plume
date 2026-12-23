@@ -8,7 +8,8 @@
 :root[data-mobile][data-theme] { -webkit-tap-highlight-color: transparent; }
 :root[data-mobile][data-theme] .btn { min-height: 44px; }
 :root[data-mobile][data-theme] input:not([type="checkbox"], [type="radio"]),
-:root[data-mobile][data-theme] select { min-height: 44px; font-size: 16px; }
+:root[data-mobile][data-theme] select,
+:root[data-mobile][data-theme] button.sel { min-height: 44px; font-size: 16px; }
 :root[data-mobile][data-theme] input[type="checkbox"],
 :root[data-mobile][data-theme] input[type="radio"] { width: 20px; height: 20px; flex: none; }
 :root[data-mobile][data-theme] summary { min-height: 44px; display: flex; align-items: center; }
