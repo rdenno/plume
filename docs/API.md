@@ -389,7 +389,7 @@ curl -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/items/gog:12076589
 `POST /discover/items/{key}/wishlist` adds the item to the wishlist in one call, copying its title,
 ids, `cover_url` and `store_url`. It is idempotent: an existing item (matched by GOG id, Steam
 appid, IGDB id or title) is returned with 200, a new one with 201 and a `wishlist.added` webhook.
-If you already own the game the new item is immediately `available` with its `game_id`.
+A game already in your library cannot be wishlisted: `409`.
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/items/steam:504230/wishlist
@@ -429,7 +429,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/library/scan
 ```
 
 `errors` holds per-game problems (`slug: message`), e.g. an invalid `plume.toml`. Wishlist items in
-`wanted`/`downloading` become `available` (with `game_id`) when a game matches by `igdb_id`,
+`wanted`/`downloading` are fulfilled and leave the wishlist (each with a `wishlist.removed` webhook,
+as `available` with its `game_id`) when a game matches by `igdb_id`,
 `steam_appid`, `gog_id` (including ids learned from `goggame-*.info`), slug or normalised title (lowercase alphanumerics only).
 
 ### Devices and remote installs

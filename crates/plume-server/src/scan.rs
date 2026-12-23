@@ -385,16 +385,17 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         tracing::warn!(error = %format!("{e:#}"), "achievement overrides failed");
     }
 
-    // A wishlist item a game fulfilled goes with the game: it must not stay "available".
+    // Items marked available before fulfilled items were removed (or whose game is gone).
     for item in prune_wishlist(pool).await? {
-        tracing::info!(item = item.id, title = %item.title, "wishlist item removed with its game");
+        tracing::info!(item = item.id, title = %item.title, "fulfilled wishlist item removed");
         events_out.push((events::WISHLIST_REMOVED, json!(item)));
     }
 
+    // A wished-for game that is now in the library leaves the wishlist, like a bought game on Steam.
     let fulfilled = fulfil_wishlist(pool).await?;
     for item in &fulfilled {
         report.wishlist_fulfilled.push(item.id);
-        events_out.push((events::WISHLIST_UPDATED, json!(item)));
+        events_out.push((events::WISHLIST_REMOVED, json!(item)));
     }
 
     // Save-path matching is in-memory and quick; enrichment is queued for the background.
@@ -490,20 +491,12 @@ struct MatchGame {
     steam_appid: Option<i64>,
 }
 
-/// Removes `available` wishlist items whose game is no longer in the library (deleted, or a
-/// folder that turned out to hold no game). Returns them.
+/// Removes wishlist items still marked `available`: from before fulfilled items left the
+/// wishlist, set by hand, or whose game is gone. Returns them.
 async fn prune_wishlist(pool: &SqlitePool) -> anyhow::Result<Vec<WishlistItem>> {
-    let games: HashSet<String> = sqlx::query_as::<_, (String,)>("SELECT id FROM games")
-        .fetch_all(pool)
-        .await?
-        .into_iter()
-        .map(|(id,)| id)
-        .collect();
     let mut out = Vec::new();
     for row in db::list_wishlist(pool).await? {
-        let stale = row.status == WishlistStatus::Available.as_str()
-            && row.game_id.as_ref().is_some_and(|g| !games.contains(g));
-        if stale {
+        if row.status == WishlistStatus::Available.as_str() {
             db::delete_wishlist(pool, row.id).await?;
             out.push(row.into());
         }
@@ -511,8 +504,8 @@ async fn prune_wishlist(pool: &SqlitePool) -> anyhow::Result<Vec<WishlistItem>> 
     Ok(out)
 }
 
-/// Flip `wanted`/`downloading` wishlist items to `available` when a library game matches by
-/// igdb id, steam appid, slug or normalised title. Returns the updated items.
+/// Removes `wanted`/`downloading` wishlist items a library game matches by igdb id, steam appid,
+/// slug or normalised title. Returns them, as `available` with the game's id.
 async fn fulfil_wishlist(pool: &SqlitePool) -> anyhow::Result<Vec<WishlistItem>> {
     let pending: Vec<_> = db::list_wishlist(pool)
         .await?
@@ -549,8 +542,8 @@ async fn fulfil_wishlist(pool: &SqlitePool) -> anyhow::Result<Vec<WishlistItem>>
             row.status = WishlistStatus::Available.as_str().to_string();
             row.game_id = Some(g.id.clone());
             row.updated_at = chrono::Utc::now().timestamp();
-            db::update_wishlist(pool, &row).await?;
-            tracing::info!(item = row.id, game = %g.id, "wishlist item fulfilled");
+            db::delete_wishlist(pool, row.id).await?;
+            tracing::info!(item = row.id, game = %g.id, "wishlist item fulfilled; removed from the wishlist");
             out.push(row.into());
         }
     }

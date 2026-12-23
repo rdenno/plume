@@ -6,7 +6,7 @@ The [`plume-questarr`](../contrib/plume-questarr/README.md) bridge connects the 
 ```text
 Plume wishlist --wishlist.added--> bridge --wishlist import--> Questarr (game is "wanted")
 Questarr: auto-search -> download (torrent client or debrid) -> import into Plume's library folder
-Questarr --download.completed--> bridge --library scans--> Plume (wishlist item -> available)
+Questarr --download.completed--> bridge --library scans--> Plume (game in the library; it leaves the wishlist)
 ```
 
 Plume and Questarr never talk to each other directly, and each works without the other. This page

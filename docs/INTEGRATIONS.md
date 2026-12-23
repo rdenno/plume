@@ -8,7 +8,7 @@ Questarr / script  --POST /wishlist-->  Plume        (status: wanted)
 Questarr / script  <--webhook----------  Plume        (wishlist.added)
 Questarr           --PATCH /wishlist/N-> Plume        (status: downloading)
 post-processing    --move build to /games/<slug>/
-post-processing    --POST /library/scan-> Plume       (wanted -> available, wishlist_fulfilled=[N])
+post-processing    --POST /library/scan-> Plume       (fulfilled item leaves the wishlist, wishlist_fulfilled=[N])
 ```
 
 All calls need `Authorization: Bearer <token>` (see [API.md](API.md)).
@@ -24,8 +24,9 @@ All calls need `Authorization: Bearer <token>` (see [API.md](API.md)).
 | DELETE | `/api/v1/wishlist/{id}` | Remove |
 | POST | `/api/v1/library/scan` | Rescan now; fulfils matching items |
 
-Status values: `wanted`, `downloading`, `available`. A scan sets matching `wanted`/`downloading`
-items to `available` and fills `game_id`. Matching order: `igdb_id`, `steam_appid`, `gog_id`, slug, then the
+Status values: `wanted`, `downloading`, `available`. A scan fulfils matching `wanted`/`downloading`
+items: they leave the wishlist, and the `wishlist.removed` webhook carries each as `available` with
+its `game_id` (an item still marked `available` is removed on the next scan). Matching order: `igdb_id`, `steam_appid`, `gog_id`, slug, then the
 normalised title (lowercase letters and digits only: `"Hollow Knight: Silksong"` matches
 `hollowknightsilksong`). To make matching reliable, put `igdb_id`/`steam_appid` in the game's
 `plume.toml` and send them when adding wishlist items.
@@ -48,7 +49,7 @@ Body: `{stage, percent?, eta_secs?, detail?, source?}`. `stage` is one of `searc
 `source` who reports it (`questarr`). It shows up as `progress` on `WishlistItem` and as
 `acquisition` on `GameInfo`. A report not refreshed for 30 minutes is no longer shown, so send it
 again while it applies (the bridge does every 20 seconds while it changes, at least every 5
-minutes otherwise). Progress of an item is not shown once it is `available`.
+minutes otherwise). Progress of an item is not shown once it is `available`; a fulfilled item leaves the wishlist.
 
 ## Webhook events
 

@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use plume_core::api::{
     events, BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome,
-    NewWishlistItem, WishlistItem, WishlistStatus,
+    NewWishlistItem, WishlistItem,
 };
 use serde_json::json;
 
@@ -85,6 +85,13 @@ pub async fn wishlist(
             return Ok((StatusCode::OK, Json(row.into())));
         }
     }
+    if ann.owned(&item).is_some() {
+        // A game you have is not wished for: it would leave the wishlist on the next scan.
+        return Err(AppError::InvalidState(format!(
+            "{} is already in your library",
+            item.title
+        )));
+    }
     let provider = key.split(':').next().unwrap_or_default();
     let store_url = item
         .stores
@@ -104,15 +111,9 @@ pub async fn wishlist(
     };
     let now = chrono::Utc::now().timestamp();
     let id = db::insert_wishlist(state.db(), &new, now).await?;
-    let mut row = db::get_wishlist(state.db(), id)
+    let row = db::get_wishlist(state.db(), id)
         .await?
         .ok_or_else(|| AppError::Internal(anyhow::anyhow!("inserted wishlist row vanished")))?;
-    if let Some(game) = ann.owned(&item) {
-        // Already in the library: the item is immediately available.
-        row.status = WishlistStatus::Available.as_str().to_string();
-        row.game_id = Some(game);
-        db::update_wishlist(state.db(), &row).await?;
-    }
     let out: WishlistItem = row.into();
     state.webhooks().fire(events::WISHLIST_ADDED, json!(out));
     Ok((StatusCode::CREATED, Json(out)))

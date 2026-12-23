@@ -222,7 +222,8 @@ async fn folders_without_game_files_are_not_games_and_do_not_fulfil_the_wishlist
     let status = |t: &str| wish.iter().find(|w| w.title == t).unwrap().status;
     assert_eq!(status("BioShock Remastered"), WishlistStatus::Wanted);
     assert_eq!(status("Undertale"), WishlistStatus::Wanted);
-    assert_eq!(status("Hollow Knight"), WishlistStatus::Available);
+    // In the library: fulfilled, so off the wishlist.
+    assert!(wish.iter().all(|w| w.title != "Hollow Knight"), "{wish:?}");
 
     // A listed game whose files are deleted, leaving its release info, is removed.
     std::fs::remove_file(s.library.join("hollow-knight/hk.exe")).unwrap();
@@ -707,11 +708,10 @@ async fn wishlist_crud_and_fulfilment() {
         .json()
         .await
         .unwrap();
-    assert_eq!(items.len(), 3);
-    let t = items.iter().find(|i| i.id == by_title.id).unwrap();
+    // Fulfilled items leave the wishlist; Celeste is still wanted.
     assert_eq!(
-        (t.status, t.game_id.as_deref()),
-        (WishlistStatus::Available, Some("hollow-knight"))
+        items.iter().map(|i| i.id).collect::<Vec<_>>(),
+        vec![celeste.id]
     );
 
     // Celeste appears in the library -> matched by steam appid even with a different title
@@ -723,7 +723,16 @@ async fn wishlist_crud_and_fulfilment() {
     );
     let report = s.state.scan().await.unwrap();
     assert_eq!(report.wishlist_fulfilled, vec![celeste.id]);
-    // already available items are not re-fulfilled
+    assert!(s
+        .get("/wishlist")
+        .send()
+        .await
+        .unwrap()
+        .json::<Vec<WishlistItem>>()
+        .await
+        .unwrap()
+        .is_empty());
+    // fulfilled items are gone, so nothing is fulfilled twice
     assert!(s.state.scan().await.unwrap().wishlist_fulfilled.is_empty());
 }
 
@@ -1105,7 +1114,8 @@ async fn a_deleted_game_leaves_no_folder_and_takes_its_wishlist_item_along() {
         .json()
         .await
         .unwrap();
-    assert_eq!(wish[0].status, WishlistStatus::Available);
+    // Fulfilled by the game in the library: off the wishlist already.
+    assert!(wish.is_empty(), "{wish:?}");
 
     let r = s
         .client

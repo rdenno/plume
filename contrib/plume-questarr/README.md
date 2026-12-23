@@ -23,7 +23,7 @@ with status `wanted` that has not been sent yet goes to Questarr's
 | `webhook.test` | accepted, no action |
 
 Scans are delayed because Questarr moves the files into its library folder *after* the download
-completes. Once the game appears in Plume's library, Plume itself flips the item to `available`.
+completes. Once the game appears in Plume's library, Plume removes the item from the wishlist (fulfilled).
 Items are matched to the event by normalised title (lowercase letters and digits only).
 
 ### Search right after an import (optional)

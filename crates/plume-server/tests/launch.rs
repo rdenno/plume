@@ -426,8 +426,10 @@ async fn learned_gog_id_fulfils_wishlist() {
         .json()
         .await
         .unwrap();
-    assert_eq!(items[0].status, WishlistStatus::Available);
-    assert_eq!(items[0].game_id.as_deref(), Some("hades"));
+    assert!(
+        items.is_empty(),
+        "fulfilled items leave the wishlist: {items:?}"
+    );
 }
 
 #[tokio::test]

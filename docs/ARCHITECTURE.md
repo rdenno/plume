@@ -247,8 +247,8 @@ prefixes are never touched, and only unchanged downloaded files are deleted. Rou
 
 `/api/v1/wishlist` stores desired games (`wanted`, `downloading`, `available`) with `igdb_id`,
 `steam_appid`, `platform`, `notes`. Webhooks (`wishlist.*`, `library.*`, `save.uploaded`, `metadata.updated`) are POSTed
-as JSON, optionally HMAC-SHA256 signed. A scan flips `wanted`/`downloading` items to `available`
-when a new game matches by `igdb_id`, `steam_appid`, `gog_id`, slug or normalised title. Items can
+as JSON, optionally HMAC-SHA256 signed. A scan removes `wanted`/`downloading` items from the
+wishlist (fulfilled, like a bought game on Steam) when a new game matches by `igdb_id`, `steam_appid`, `gog_id`, slug or normalised title. Items can
 also be created from Discover (with `gog_id`, `cover_url`, `store_url`). See
 [INTEGRATIONS.md](INTEGRATIONS.md).
 

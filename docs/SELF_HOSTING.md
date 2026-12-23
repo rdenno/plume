@@ -392,8 +392,8 @@ use), so a change on their side can stop the lookups; a source that fails keeps 
   `POST /api/v1/library/scan` / `plume scan`.
 - A folder with no game files (empty, or only release info, checksums, links or images such as
   `codex.nfo`) is not a game: it is not listed and does not fulfil a wishlist item.
-- A game that leaves the library takes the wishlist items it fulfilled with it, so nothing stays
-  **available** that is not there.
+- A wishlisted game that arrives in the library leaves the wishlist, like a bought game on Steam;
+  one you already have cannot be wishlisted.
 
 ### Deleting games
 

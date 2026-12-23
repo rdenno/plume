@@ -77,8 +77,8 @@ Save upload (`PUT .../saves`) headers: `x-plume-parent-rev` (absent/empty = none
    Fire `save.uploaded`.
 
 Scan: new dir → `library.game_added`; changed manifest → `library.game_updated`; dir gone →
-`library.game_removed`. Wishlist items in `wanted`/`downloading` are flipped to `available`
-(with `game_id`) when a game matches by `igdb_id`, `steam_appid`, slug, or
+`library.game_removed`. Wishlist items in `wanted`/`downloading` are fulfilled and removed
+(`wishlist.removed`, the item as `available` with `game_id`) when a game matches by `igdb_id`, `steam_appid`, slug, or
 `plume_core::meta::normalize_title(title)`.
 
 Webhooks: POST JSON `WebhookPayload`, headers `x-plume-event`, optional `x-plume-signature`,
