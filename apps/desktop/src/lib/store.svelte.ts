@@ -202,6 +202,12 @@ class Store {
       if (document.visibilityState !== "visible" || this.setupPending || this.loading) return;
       void this.quietRefresh();
     }, 60_000);
+    // Follow a running unpack job more closely, so its progress moves.
+    setInterval(() => {
+      if (document.visibilityState !== "visible" || this.setupPending || this.loading) return;
+      if (!this.games.some((g) => ["pending", "unpacking"].includes(g.info.source?.status ?? "ready"))) return;
+      api.listGames().then((g) => (this.games = g)).catch(() => {});
+    }, 5_000);
   }
 
   /** Whether installed games update by themselves (default: yes, except on Android). */

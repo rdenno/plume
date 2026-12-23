@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { api } from "./api";
   import { store } from "./store.svelte";
-  import { ago, duration, hasArt, isReady, statusLabel, statusMessage } from "./format";
+  import { ago, duration, hasArt, isReady, statusMessage, unpackLabel } from "./format";
   import { focusables, pushLayer } from "./nav";
   import { focusTile, onTileFocus } from "./bp";
   import type { ArtKind, BrowseQuery, DiscoverItem, GameView, WishlistItem } from "./types";
@@ -226,7 +226,7 @@
               <Art info={fInfo} kind="logo" alt={fInfo.title}><h1>{fInfo.title}</h1></Art>
             </div>
             <div class="chips">
-              {#if focused && !isReady(focused)}<span class="chip" class:warn={fInfo.source?.status !== "unpacking" && fInfo.source?.status !== "pending"} class:info={fInfo.source?.status === "unpacking" || fInfo.source?.status === "pending"}>{statusLabel(fInfo.source!.status)}</span>
+              {#if focused && !isReady(focused)}<span class="chip" class:warn={fInfo.source?.status !== "unpacking" && fInfo.source?.status !== "pending"} class:info={fInfo.source?.status === "unpacking" || fInfo.source?.status === "pending"}>{unpackLabel(fInfo)}</span>
               {:else if focused?.install}<span class="chip ok">Installed</span>{:else}<span class="chip">Not installed</span>{/if}
               {#if focused?.update_available}<span class="chip warn">Update available</span>{/if}
               {#if focused?.pending_upload}<span class="chip info">Pending upload</span>{/if}

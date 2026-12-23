@@ -2,13 +2,14 @@
   import { store } from "./store.svelte";
   import type { GameView } from "./types";
   import { platformGlyph, platformLabel } from "./icons";
-  import { isReady, statusLabel, statusMessage } from "./format";
+  import { isReady, statusMessage, unpackLabel, unpackProgress } from "./format";
   import Art from "./Art.svelte";
 
   let { game, selected, onselect }: { game: GameView; selected: boolean; onselect: () => void } = $props();
   const info = $derived(game.info);
   const act = $derived(store.activity[info.id]);
   const st = $derived(info.source?.status ?? "ready");
+  const unpacking = $derived(unpackProgress(info));
 
   function hue(s: string) {
     let h = 0;
@@ -30,10 +31,11 @@
     {#if !isReady(game)}
       <div class="status {st}" title={statusMessage(game)}>
         {#if st === "unpacking" || st === "pending"}<span class="spin" aria-hidden="true"></span>{:else}<span class="ico" aria-hidden="true">{st === "failed" ? "✕" : "!"}</span>{/if}
-        <span class="sl">{statusLabel(st)}</span>
+        <span class="sl">{unpackLabel(info)}</span>
         {#if st === "failed" || st === "unsupported"}<span class="sm">{statusMessage(game)}</span>{/if}
       </div>
     {/if}
+    {#if unpacking?.percent != null}<div class="bar"><div style:width="{unpacking.percent}%"></div></div>{/if}
     {#if act?.kind === "installing"}
       <div class="bar"><div style:width="{act.progress && act.progress.bytes_total ? (act.progress.bytes_done / act.progress.bytes_total) * 100 : 0}%"></div></div>
     {/if}

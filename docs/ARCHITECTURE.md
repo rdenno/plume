@@ -71,7 +71,9 @@ staging directory and an atomic rename. In-process extractors handle zip, 7z, ta
 MojoSetup zip embedded in GOG `.sh` files; `innoextract`, `7z` and `unrar` are external tools. All
 extractors reject `..`/absolute paths, skip links and honour `max_unpack_bytes`. The scanner then
 treats the unpacked directory as the game root; `plume.toml` and `.plume/` are still read from
-`<library>/<slug>/`. Until `ready`, the game is listed with `GameInfo.source.status` and
+`<library>/<slug>/`. `unpack::progress` measures the directory being filled while a job
+runs, against the archive's listed size or the store's (`sizes`, cached in `game_sizes`). Until
+`ready`, the game is listed with `GameInfo.source.status` and
 manifest/file routes return `409 not_ready`. User guide: [LIBRARY.md](LIBRARY.md); operation:
 [SELF_HOSTING.md](SELF_HOSTING.md#archives-and-installers).
 

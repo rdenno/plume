@@ -15,7 +15,10 @@ use crate::discover::annotate::Annotator;
 use crate::discover::cache::NotFound;
 use crate::discover::{self, BadRequest, Discover};
 use crate::error::{AppError, AppResult};
-use crate::{db, AppState};
+use crate::{db, sizes, AppState};
+
+/// How long a store page waits for the game's size before it is sent without one.
+const SIZE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn service(state: &AppState) -> AppResult<&Arc<Discover>> {
     state
@@ -35,7 +38,11 @@ fn map_err(e: anyhow::Error) -> AppError {
 
 pub async fn home(State(state): State<AppState>) -> AppResult<Json<DiscoverHome>> {
     let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
-    let home = service(&state)?.home(&ann).await.map_err(map_err)?;
+    let mut home = service(&state)?.home(&ann).await.map_err(map_err)?;
+    let sizes = sizes::all(state.db()).await?;
+    for s in &mut home.sections {
+        sizes.apply(&mut s.items);
+    }
     Ok(Json(home))
 }
 
@@ -47,6 +54,7 @@ pub async fn browse(
     let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
     let searching = q.q.as_deref().is_some_and(|s| !s.trim().is_empty());
     discover::annotate_page(&ann, &mut page, searching);
+    sizes::all(state.db()).await?.apply(&mut page.items);
     Ok(Json(page))
 }
 
@@ -61,9 +69,30 @@ pub async fn item(
     let mut d = service(&state)?.detail(&key).await.map_err(map_err)?;
     let ann = Annotator::load(state.db(), state.enrichment_active()).await?;
     discover::annotate_detail(&ann, &mut d);
-    if let Some(appid) = d.item.steam_appid {
-        d.linux_compat = state.compat_for(appid).await;
-    }
+    let compat = async {
+        match d.item.steam_appid {
+            Some(appid) => state.compat_for(appid).await,
+            None => None,
+        }
+    };
+    // The size lookup may take two slow services in turn: the page waits a little for it, and
+    // a lookup that takes longer still finishes and is kept for the next visit.
+    let lookup = {
+        let st = state.clone();
+        let (steam, gog) = (d.item.steam_appid, d.item.gog_id);
+        tokio::spawn(async move { st.size_for(steam, gog).await })
+    };
+    let size = async {
+        tokio::time::timeout(SIZE_WAIT, lookup)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten()
+    };
+    let (compat, size) = tokio::join!(compat, size);
+    d.linux_compat = compat;
+    d.item.size = size;
+    sizes::all(state.db()).await?.apply(&mut d.similar);
     Ok(Json(d))
 }
 
@@ -114,7 +143,10 @@ pub async fn wishlist(
     let row = db::get_wishlist(state.db(), id)
         .await?
         .ok_or_else(|| AppError::Internal(anyhow::anyhow!("inserted wishlist row vanished")))?;
-    let out: WishlistItem = row.into();
+    let mut out: WishlistItem = row.into();
+    out.size = sizes::all(state.db())
+        .await?
+        .get(out.steam_appid, out.gog_id);
     state.webhooks().fire(events::WISHLIST_ADDED, json!(out));
     Ok((StatusCode::CREATED, Json(out)))
 }

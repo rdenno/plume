@@ -2,12 +2,13 @@
   import { store } from "./store.svelte";
   import Art from "./Art.svelte";
   import type { GameView } from "./types";
-  import { isReady, statusLabel } from "./format";
+  import { isReady, unpackLabel, unpackProgress } from "./format";
 
   let { game, onopen }: { game: GameView; onopen: (id: string) => void } = $props();
   const info = $derived(game.info);
   const act = $derived(store.activity[info.id]);
   const st = $derived(info.source?.status ?? "ready");
+  const unpacking = $derived(unpackProgress(info));
 
   function hue(s: string) {
     let h = 0;
@@ -38,13 +39,14 @@
     {#if !isReady(game)}
       <div class="status {st}">
         {#if st === "unpacking" || st === "pending"}<span class="spin" aria-hidden="true"></span>{:else}<span class="ico" aria-hidden="true">{st === "failed" ? "✕" : "!"}</span>{/if}
-        <span>{statusLabel(st)}</span>
+        <span>{unpackLabel(info)}</span>
       </div>
     {:else if !game.install}
       <span class="dl" title="Not installed" aria-label="Not installed">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
       </span>
     {/if}
+    {#if unpacking?.percent != null}<div class="bar"><div style:width="{unpacking.percent}%"></div></div>{/if}
     {#if act?.kind === "installing"}<div class="bar"><div style:width="{pct}%"></div></div>{/if}
     {#if act?.kind === "running"}<span class="running">Running</span>{/if}
   </div>

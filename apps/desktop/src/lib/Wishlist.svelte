@@ -3,7 +3,7 @@
   import { api, openExternal } from "./api";
   import { store } from "./store.svelte";
   import Select from "./Select.svelte";
-  import { ago } from "./format";
+  import { ago, sizeLabel, sizeTitle } from "./format";
   import type { WishlistItem } from "./types";
   import RImg from "./RImg.svelte";
   import Progress from "./Progress.svelte";
@@ -98,7 +98,7 @@
         <div class="winfo">
           <span class="t">{it.title}</span>
           <span class="muted sub">
-            {#if it.platform}{it.platform}{" · "}{/if}{#if it.igdb_id}IGDB {it.igdb_id}{" · "}{/if}{#if it.steam_appid}Steam {it.steam_appid}{" · "}{/if}added {ago(it.created_at)}
+            {#if it.platform}{it.platform}{" · "}{/if}{#if it.igdb_id}IGDB {it.igdb_id}{" · "}{/if}{#if it.steam_appid}Steam {it.steam_appid}{" · "}{/if}{#if it.size}<span title={sizeTitle(it.size)}>{sizeLabel(it.size)}</span>{" · "}{/if}added {ago(it.created_at)}
           </span>
           {#if it.progress}<Progress p={it.progress} />{/if}
           {#if it.store_url}

@@ -32,7 +32,7 @@ export function duration(secs: number): string {
 
 export const short = (rev: string | null | undefined) => (rev ? rev.slice(0, 8) : "none");
 
-import type { AcquisitionProgress, GameInfo, ArtKind, SavePathSource, LaunchSource, Platform, GameView, UnpackStatus } from "./types";
+import type { AcquisitionProgress, GameInfo, ArtKind, SavePathSource, LaunchSource, Platform, GameView, UnpackStatus, UnpackProgress, GameSize } from "./types";
 
 export function hasArt(info: GameInfo, kind: ArtKind): boolean {
   return info.art?.[kind] ?? (kind === "cover" && info.has_cover);
@@ -54,6 +54,40 @@ export function sourceLabel(s: string): string {
 export function isReady(g: { info: GameInfo }): boolean {
   return (g.info.source?.status ?? "ready") === "ready";
 }
+/** The unpack job's progress, while one runs. */
+export function unpackProgress(info: GameInfo): UnpackProgress | null {
+  return info.source?.status === "unpacking" ? (info.source.progress ?? null) : null;
+}
+/** "Installing 43%" */
+export function unpackLabel(info: GameInfo): string {
+  const p = unpackProgress(info);
+  if (!p) return statusLabel(info.source?.status ?? "ready");
+  const verb = p.phase === "installing" ? "Installing" : "Unpacking";
+  return p.percent != null ? `${verb} ${p.percent}%` : `${verb}…`;
+}
+/** "21.5 GB of about 50.0 GB" */
+export function unpackAmount(p: UnpackProgress): string {
+  if (!p.bytes_total) return `${bytes(p.bytes_done)} so far`;
+  return `${bytes(p.bytes_done)} of ${p.estimated ? "about " : ""}${bytes(p.bytes_total)}`;
+}
+/** "52.3 GB installed", "107 GB download", "about 60 GB" */
+export function sizeLabel(s: GameSize): string {
+  const b = bytes(s.bytes);
+  return s.kind === "stated" ? `about ${b}` : `${b} ${s.kind === "installed" ? "installed" : "download"}`;
+}
+/** Where a size comes from and what it leaves out. */
+export function sizeTitle(s: GameSize): string {
+  const from = {
+    installed: "Files on disk, according to Steam",
+    download: "Size of GOG's installer; the installed game is usually larger",
+    stated: "Disk space the Steam page asks for",
+  }[s.kind];
+  const more = [
+    s.download_bytes ? `${bytes(s.download_bytes)} download on Steam` : "",
+    s.dlc_bytes ? `DLC adds up to ${bytes(s.dlc_bytes)}` : "",
+  ].filter(Boolean);
+  return [from, ...more].join(". ") + ".";
+}
 export function statusLabel(st: UnpackStatus): string {
   switch (st) {
     case "pending": return "Queued";
@@ -70,7 +104,7 @@ export function statusMessage(g: GameView | { info: GameInfo }): string {
   const kind = s.kind === "installer" ? "installer" : "archive";
   switch (s.status) {
     case "pending": return `Waiting to unpack the ${kind} on the server…`;
-    case "unpacking": return s.message ?? `The server is unpacking this ${kind}…`;
+    case "unpacking": return s.progress?.phase === "installing" ? "The server is running this game's installer. This can take a while." : `The server is unpacking this ${kind}…`;
     case "failed": return s.message ?? `Unpacking the ${kind} failed.`;
     case "unsupported": return s.message ?? `The server can't unpack this ${kind}.`;
     default: return "";

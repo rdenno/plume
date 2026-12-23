@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use plume_core::achievements::AchievementSummary;
-use plume_core::api::{GameArt, GameInfo, GameMetadata, SaveRevision, ART_KINDS};
+use plume_core::api::{GameArt, GameInfo, GameMetadata, SaveRevision, UnpackStatus, ART_KINDS};
 use plume_core::meta::{GameMeta, META_DIR};
 use plume_core::playtime::PlaytimeSummary;
 
@@ -171,6 +171,10 @@ fn build(
     let linux_compat = meta
         .steam_appid
         .and_then(|id| extra.compat.and_then(|m| m.get(&id)).cloned());
+    let mut source = extra.job.map(JobRow::to_source).unwrap_or_default();
+    if source.status == UnpackStatus::Unpacking {
+        source.progress = state.unpack().progress(&row.id);
+    }
     Ok(GameInfo {
         id: row.id,
         title,
@@ -190,7 +194,7 @@ fn build(
         metadata: md,
         save_paths,
         launch_sources,
-        source: extra.job.map(JobRow::to_source).unwrap_or_default(),
+        source,
         playtime: extra.playtime.unwrap_or_default(),
         achievements: extra.achievements.unwrap_or_default(),
         acquisition: extra.acquisition,
