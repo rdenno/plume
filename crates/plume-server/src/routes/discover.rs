@@ -17,6 +17,9 @@ use crate::discover::{self, BadRequest, Discover};
 use crate::error::{AppError, AppResult};
 use crate::{db, sizes, AppState};
 
+/// How long a store page waits for the game's size before it is sent without one.
+const SIZE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 fn service(state: &AppState) -> AppResult<&Arc<Discover>> {
     state
         .discover()
@@ -72,7 +75,21 @@ pub async fn item(
             None => None,
         }
     };
-    let (compat, size) = tokio::join!(compat, state.size_for(d.item.steam_appid, d.item.gog_id));
+    // The size lookup may take two slow services in turn: the page waits a little for it, and
+    // a lookup that takes longer still finishes and is kept for the next visit.
+    let lookup = {
+        let st = state.clone();
+        let (steam, gog) = (d.item.steam_appid, d.item.gog_id);
+        tokio::spawn(async move { st.size_for(steam, gog).await })
+    };
+    let size = async {
+        tokio::time::timeout(SIZE_WAIT, lookup)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten()
+    };
+    let (compat, size) = tokio::join!(compat, size);
     d.linux_compat = compat;
     d.item.size = size;
     sizes::all(state.db()).await?.apply(&mut d.similar);

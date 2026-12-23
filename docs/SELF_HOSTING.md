@@ -48,7 +48,8 @@ tables also accept undocumented endpoint overrides (`igdb_base_url`, `twitch_tok
 
 Both features work with no configuration. The server needs outbound HTTPS to
 `raw.githubusercontent.com` (Ludusavi manifest), `store.steampowered.com` and Steam's CDN, and
-optionally `api.igdb.com`, `id.twitch.tv` and `images.igdb.com`. Everything is fetched by the
+optionally `api.igdb.com`, `id.twitch.tv` and `images.igdb.com`, and for
+[expected game sizes](#expected-game-sizes) `api.steamcmd.net` and `api.gog.com`. Everything is fetched by the
 server; clients never contact these services. Nothing blocks startup or scans if they are
 unreachable.
 
