@@ -117,7 +117,7 @@ fn stamp_of(path: &Path, sha256: String) -> Result<FileStamp> {
 }
 
 /// Hash (or reuse cached hashes for) the local files that the manifest cares about.
-fn hash_local(
+pub(crate) fn hash_local(
     dir: &Path,
     wanted: &HashSet<&str>,
     previous: &BTreeMap<String, FileStamp>,

@@ -94,6 +94,11 @@ class PlumePlugin(private val activity: Activity) : Plugin(activity) {
     val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
     info.put("downloadsDir", downloads.absolutePath)
     info.put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+    // Unlike anything Plume stores itself, this survives a reinstall of the app.
+    info.put(
+      "androidId",
+      Settings.Secure.getString(activity.contentResolver, Settings.Secure.ANDROID_ID),
+    )
     invoke.resolve(info)
   }
 

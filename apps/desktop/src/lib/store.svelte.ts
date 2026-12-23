@@ -134,6 +134,8 @@ class Store {
       if (cur?.kind === "installing") this.activity[p.game_id] = { ...cur, progress: p };
     });
     await listen<DeviceCommand>("remote-command", (e) => this.remoteCommand(e.payload));
+    await listen<string>("device-id", (e) => { if (this.config) this.config.device_id = e.payload; });
+    await listen<string[]>("games-found", (e) => void this.gamesFound(e.payload));
     await listen<ConflictEvent>("sync-conflict", (e) => (this.conflict = e.payload));
     await listen<OfflineEvent>("sync-offline", (e) => (this.offline = e.payload));
     await listen<AchievementNotice>("achievement-unlocked", (e) => {
@@ -283,6 +285,13 @@ class Store {
     } catch (e) {
       this.fail(e);
     }
+  }
+
+  /** Games found on this phone that a reinstall of Plume had forgotten. */
+  private async gamesFound(ids: string[]) {
+    for (const id of ids) await this.reloadGame(id);
+    const titles = ids.map((id) => this.games.find((g) => g.info.id === id)?.info.title ?? id);
+    this.toast("success", `Already on this device: ${titles.join(", ")}`);
   }
 
   /** Another device's install/uninstall started or stopped on this machine. */
