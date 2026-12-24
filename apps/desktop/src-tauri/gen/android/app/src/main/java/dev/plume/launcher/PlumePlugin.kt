@@ -21,6 +21,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import com.winlator.plume.PlumeLog
 import com.winlator.plume.PlumeRuntime
 import java.io.File
 import kotlin.concurrent.thread
@@ -369,6 +370,32 @@ class PlumePlugin(private val activity: Activity) : Plugin(activity) {
       } catch (e: Exception) {
         invoke.reject("Could not start the game: ${e.message}")
       }
+    }
+  }
+
+  /**
+   * What went on in the last game: the game process's own record (command, Wine and Box64
+   * output, how it ended, any crash) and Android's log of Plume's processes (apps may read
+   * their own), which also holds crashes of the game process.
+   */
+  @Command
+  fun runtimeLog(invoke: Invoke) {
+    thread {
+      val text = StringBuilder()
+      val game = PlumeLog.file(activity)
+      text.append("===== Last game (").append(game.path).append(") =====\n")
+      text.append(if (game.isFile) game.readText().takeLast(3_000_000) else "(none)\n")
+      text.append("\n===== Android log of Plume =====\n")
+      try {
+        val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "threadtime", "-t", "4000"))
+        text.append(p.inputStream.bufferedReader().readText().takeLast(1_000_000))
+        p.waitFor()
+      } catch (e: Exception) {
+        text.append("(could not read: ${e.message})\n")
+      }
+      val result = JSObject()
+      result.put("text", text.toString())
+      invoke.resolve(result)
     }
   }
 

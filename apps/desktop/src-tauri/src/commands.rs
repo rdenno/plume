@@ -329,8 +329,8 @@ pub async fn play(
                 post_sync,
                 achievements_unlocked: Vec::new(),
             },
-            // The built-in runtime is watched like a desktop game: no hand-off message.
-            handoff: (!watched).then_some(played.message),
+            // The built-in runtime is watched like a desktop game: a message only on trouble.
+            handoff: (!watched || !played.message.is_empty()).then_some(played.message),
         });
     }
     let ui = Arc::new(TauriSyncUi::new(app));
@@ -872,6 +872,15 @@ pub async fn android_request_install_permission(app: AppHandle) -> CmdResult<()>
 #[tauri::command]
 pub async fn android_prepare_runtime(app: AppHandle) -> CmdResult<android::RuntimeStatus> {
     android::prepare_runtime(&app).await
+}
+
+/// Send the log of the last game run by the built-in runtime to the server.
+#[tauri::command]
+pub async fn android_send_runtime_log(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<String> {
+    android::send_runtime_log(&app, &state.plume()?, "manual").await
 }
 
 /// Winlator's own settings screens (graphics driver, DXVK, Box64, input controls).

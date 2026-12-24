@@ -228,6 +228,33 @@ pub async fn open_runtime_settings(app: &AppHandle) -> Result<(), String> {
     run(app, "openRuntimeSettings", json!({})).await
 }
 
+#[derive(Deserialize)]
+struct RuntimeLog {
+    text: String,
+}
+
+/// Send the record of the last game run by the built-in runtime (and Android's log of Plume)
+/// to the Plume server, where it lands in `device-logs/`. Returns the name it got there.
+pub async fn send_runtime_log(
+    app: &AppHandle,
+    plume: &Plume,
+    about: &str,
+) -> Result<String, String> {
+    let log: RuntimeLog = call(app, "runtimeLog", json!({})).await?;
+    plume
+        .upload_log(about, log.text)
+        .await
+        .map_err(|e| format!("could not send the log to the server: {e}"))
+}
+
+/// After a game that failed: send its log, and say so (or why not) in one sentence.
+async fn report_failure(app: &AppHandle, plume: &Plume, about: &str) -> String {
+    match send_runtime_log(app, plume, about).await {
+        Ok(name) => format!(" A log of it was sent to your Plume server (device-logs/…/{name})."),
+        Err(e) => format!(" Its log could not be sent: {e}."),
+    }
+}
+
 fn show_status(app: &AppHandle, game_id: &str, message: &str) {
     let _ = app.emit(
         "sync-status",
@@ -358,8 +385,8 @@ pub async fn uninstall_package(app: &AppHandle, package: &str) -> Result<(), Str
 pub struct Played {
     pub pre_sync: SyncOutcome,
     pub command: Vec<String>,
-    /// Shown to the user when the game was handed to another app, which Plume cannot watch.
-    /// Empty when Plume ran the game itself and waited for it ([`Played::session`]).
+    /// Shown to the user: what happened when the game was handed to another app, which Plume
+    /// cannot watch, or a problem with a game Plume ran itself (empty when there was none).
     pub message: String,
     /// The game ran in the built-in runtime and has ended: seconds played and the upload of
     /// its saves afterwards.
@@ -546,11 +573,8 @@ async fn play_builtin(
     }
     if !started {
         plume.mark_played(id).map_err(|e| e.to_string())?;
-        return Err(
-            "The game did not start. Try again; if it keeps failing, open the Windows \
-                    runtime settings under Settings → This Android device."
-                .into(),
-        );
+        let sent = report_failure(app, plume, &format!("{id}-did-not-start")).await;
+        return Err(format!("The game did not start.{sent}"));
     }
 
     let session = plume
@@ -574,6 +598,13 @@ async fn play_builtin(
         }
     }
     let secs = session.finish().await.map_err(|e| e.to_string())?;
+    // Gone within a minute: most likely it failed to start properly.
+    let message = if secs < 60 {
+        let sent = report_failure(app, plume, &format!("{id}-ended-early")).await;
+        format!("The game closed after {secs} seconds.{sent}")
+    } else {
+        String::new()
+    };
 
     let post_sync = if sync {
         show_status(app, id, "Syncing saves...");
@@ -591,7 +622,7 @@ async fn play_builtin(
     Ok(Played {
         pre_sync,
         command: vec![launch.exe_path],
-        message: String::new(),
+        message,
         session: Some((secs, post_sync)),
     })
 }

@@ -293,6 +293,29 @@ impl ApiClient {
         Ok(())
     }
 
+    /// Send a diagnostic log of this device to the server; returns the name it was stored as.
+    pub async fn upload_device_log(
+        &self,
+        device_id: &str,
+        name: &str,
+        text: String,
+    ) -> Result<String> {
+        let mut url = self.url(&["api", "v1", "devices", device_id, "logs"])?;
+        url.query_pairs_mut().append_pair("name", name);
+        let resp = self
+            .send(
+                self.req(Method::POST, url)
+                    .timeout(JSON_TIMEOUT)
+                    .header(reqwest::header::CONTENT_TYPE, "text/plain; charset=utf-8")
+                    .body(text),
+            )
+            .await?;
+        let v: serde_json::Value = resp.json().await.map_err(|e| {
+            Error::Http(format!("invalid response from server: {}", error_chain(&e)))
+        })?;
+        Ok(v["name"].as_str().unwrap_or_default().to_string())
+    }
+
     pub async fn delete_now_playing(&self, id: &str) -> Result<()> {
         let url = self.url(&["api", "v1", "games", id, "playtime", "now"])?;
         self.send(

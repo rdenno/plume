@@ -289,6 +289,7 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
     case "platform_info": return { android };
     case "android_status": return androidStatus;
     case "android_request_storage": case "android_request_install_permission": case "android_open_runtime_settings": return null;
+    case "android_send_runtime_log": return "20261224-201500-manual.log";
     case "android_prepare_runtime": return { ...androidStatus.runtime, preparing: true, stage: "download", error: null };
     case "save_reach": return a.id === "nebula-drifter" ? "sandboxed" : "reachable";
     case "get_launch_args":

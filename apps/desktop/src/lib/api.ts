@@ -15,6 +15,7 @@ export const api = {
   androidRequestInstallPermission: () => invoke<void>("android_request_install_permission"),
   androidPrepareRuntime: () => invoke<RuntimeStatus>("android_prepare_runtime"),
   androidOpenRuntimeSettings: () => invoke<void>("android_open_runtime_settings"),
+  androidSendRuntimeLog: () => invoke<string>("android_send_runtime_log"),
   getConfig: () => invoke<Config>("get_config"),
   saveConfig: (config: Config) => invoke<ServerInfo>("save_config", { config }),
   testConnection: (config: Config) => invoke<ServerInfo>("test_connection", { config }),

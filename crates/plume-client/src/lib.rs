@@ -531,6 +531,16 @@ impl Plume {
         })
     }
 
+    /// Send a diagnostic log of this device to the server (kept there for whoever runs it), for
+    /// example the record of a game that would not run. Returns the name it was stored as.
+    pub async fn upload_log(&self, name: &str, text: String) -> Result<String> {
+        let device_id = self.inner.cfg().device_id;
+        self.inner
+            .api()
+            .upload_device_log(&device_id, name, text)
+            .await
+    }
+
     /// Start counting play time for a game that runs outside Plume's own launcher (Android's
     /// built-in runtime runs it in another process): call this once the game has started and
     /// [`ExternalSession::finish`] once it has gone. The game counts as busy meanwhile. If

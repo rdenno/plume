@@ -106,6 +106,8 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         if (!shmDir.isDirectory()) shmDir.mkdirs();
 
         String command = rootDir+"/usr/local/bin/box64 "+guestExecutable;
+        com.winlator.plume.PlumeLog.line("Running: "+command);
+        com.winlator.plume.PlumeLog.line("Environment: "+envVars);
 
         return ProcessHelper.exec(command, envVars, rootDir, (status) -> {
             synchronized (lock) {

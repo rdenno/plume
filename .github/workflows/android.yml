@@ -107,6 +107,9 @@ jobs:
           sha256sum out/plume-arm64.apk | tee out/plume-arm64.apk.sha256
       - name: Check the built-in Windows runtime is packaged
         run: |
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging out/plume-arm64.apk \
+            | grep -E "^(package|sdkVersion|targetSdkVersion|uses-permission)" | tee out/badging.txt
+          grep -q "targetSdkVersion:'28'" out/badging.txt || { echo "::error::the APK must target API 28"; exit 1; }
           unzip -l out/plume-arm64.apk 'lib/arm64-v8a/*' | tee out/native-libs.txt
           for lib in winlator vortekrenderer virglrenderer gladiorenderer midihandler pulseaudio \
                      main_hook hook_impl file_redirect_hook gsl_alloc_hook c++_shared; do

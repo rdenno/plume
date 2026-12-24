@@ -32,6 +32,15 @@
     }
   }
 
+  async function sendLog() {
+    try {
+      const name = await api.androidSendRuntimeLog();
+      store.toast("success", `Log sent to your Plume server as ${name}`);
+    } catch (e) {
+      store.fail(e);
+    }
+  }
+
   async function setUp() {
     await grant(api.androidPrepareRuntime);
     await refresh();
@@ -106,7 +115,10 @@
           </span>
         </span>
         {#if runtime.supported && runtime.ready}
-          <button type="button" class="btn" onclick={() => grant(api.androidOpenRuntimeSettings)}>Settings</button>
+          <span class="buttons">
+            <button type="button" class="btn" onclick={sendLog} title="Send the record of the last Windows game run here to your Plume server">Send log</button>
+            <button type="button" class="btn" onclick={() => grant(api.androidOpenRuntimeSettings)}>Settings</button>
+          </span>
         {:else if runtime.supported && !runtime.preparing}
           <button type="button" class="btn" onclick={setUp}>{runtime.error ? "Try again" : "Set up now"}</button>
         {/if}
@@ -135,6 +147,7 @@
   legend { padding: 0 8px; color: var(--accent); font-weight: 600; }
   .row { display: flex; gap: 14px; align-items: center; justify-content: space-between; }
   .row .hint { display: block; }
+  .buttons { display: flex; gap: 8px; flex: none; }
   p { margin: 0; }
   .note { font-size: 12px; color: var(--muted); }
   progress { width: 100%; height: 6px; accent-color: var(--accent); }

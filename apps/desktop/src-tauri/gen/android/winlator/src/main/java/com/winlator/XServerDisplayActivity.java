@@ -159,6 +159,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         ProcessHelper.removeAllDebugCallbacks();
         boolean enableLogs = preferences.getBoolean("enable_wine_debug", false) || preferences.getInt("box64_logs", 0) >= 1;
         if (enableLogs) ProcessHelper.addDebugCallback(debugDialog = new DebugDialog(this));
+        if (getIntent().hasExtra("plume_game_id")) {
+            // Plume: keep a record of this game's run, which Plume reads if it will not start.
+            com.winlator.plume.PlumeLog.start(this, getIntent().getStringExtra("plume_game_id")+": "+getIntent().getStringExtra("exec_path")
+                +" "+getIntent().getStringExtra("plume_exec_args"));
+            ProcessHelper.addDebugCallback(com.winlator.plume.PlumeLog::line);
+        }
         Menu menu = navigationView.getMenu();
         menu.findItem(R.id.menu_item_logs).setVisible(enableLogs);
         navigationView.setNavigationItemSelectedListener(this);
@@ -268,11 +274,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         setupUI();
 
         Executors.newSingleThreadExecutor().execute(() -> {
+            com.winlator.plume.PlumeLog.line("Preparing: graphics driver "+String.join(",", this.graphicsDriver)+", DX wrapper "+this.dxwrapper+", audio "+audioDriver+", screen "+screenInfo);
             if (!isGenerateWineprefix()) {
                 setupWineSystemFiles();
                 extractGraphicsDriverFiles();
                 changeWineAudioDriver();
             }
+            com.winlator.plume.PlumeLog.line("Starting the X environment");
             setupXEnvironment();
         });
     }
@@ -500,6 +508,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         boolean enableWineDebug = preferences.getBoolean("enable_wine_debug", false);
         String wineDebugChannels = preferences.getString("wine_debug_channels", SettingsFragment.DEFAULT_WINE_DEBUG_CHANNELS);
         envVars.put("WINEDEBUG", enableWineDebug && !wineDebugChannels.isEmpty() ? "+"+wineDebugChannels.replace(",", ",+") : "-all");
+        // Plume: keep Wine's error messages for the game log.
+        if (!enableWineDebug && getIntent().hasExtra("plume_game_id")) envVars.put("WINEDEBUG", "fixme-all");
 
         FileUtils.clear(rootFS.getTmpDir());
 
@@ -554,7 +564,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         guestProgramLauncherComponent.setEnvVars(envVars);
-        guestProgramLauncherComponent.setTerminationCallback((status) -> exit());
+        guestProgramLauncherComponent.setTerminationCallback((status) -> {
+            com.winlator.plume.PlumeLog.line("Guest program exited with status "+status);
+            exit();
+        });
         environment.addComponent(guestProgramLauncherComponent);
 
         if (isGenerateWineprefix()) {
