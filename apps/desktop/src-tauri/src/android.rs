@@ -557,7 +557,12 @@ async fn play_builtin(
     run(
         app,
         "launchRuntime",
-        json!({ "exePath": launch.exe_path, "args": launch.args, "gameId": id }),
+        json!({
+            "exePath": launch.exe_path,
+            "args": launch.args,
+            "gameId": id,
+            "box64Preset": launch.box64_preset,
+        }),
     )
     .await?;
 

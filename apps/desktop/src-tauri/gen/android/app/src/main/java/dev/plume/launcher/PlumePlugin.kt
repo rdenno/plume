@@ -72,6 +72,7 @@ class RuntimeLaunchArgs {
   lateinit var exePath: String
   var args: String = ""
   lateinit var gameId: String
+  var box64Preset: String? = null
 }
 
 @InvokeArg
@@ -362,7 +363,7 @@ class PlumePlugin(private val activity: Activity) : Plugin(activity) {
     val args = invoke.parseArgs(RuntimeLaunchArgs::class.java)
     thread {
       try {
-        val intent = PlumeRuntime.launchIntent(activity, args.exePath, args.args, args.gameId)
+        val intent = PlumeRuntime.launchIntent(activity, args.exePath, args.args, args.gameId, args.box64Preset)
         // A leftover game process carries Winlator's state from last time: start afresh.
         if (PlumeRuntime.stopIdleGameProcess(activity)) Thread.sleep(500)
         activity.startActivity(intent)
@@ -385,6 +386,23 @@ class PlumePlugin(private val activity: Activity) : Plugin(activity) {
       val game = PlumeLog.file(activity)
       text.append("===== Last game (").append(game.path).append(") =====\n")
       text.append(if (game.isFile) game.readText().takeLast(3_000_000) else "(none)\n")
+      // Unity writes what went wrong (graphics device, crashes) to Player.log in the Windows
+      // environment's AppData\LocalLow\<company>\<game>.
+      // Listed level by level: the Windows drives are links to all of storage, never walked.
+      val home = File(activity.dataDir, "rootfs/home")
+      val recent = System.currentTimeMillis() - 3 * 3600 * 1000L
+      fun dirs(of: List<File>) = of.flatMap { it.listFiles()?.filter { f -> f.isDirectory }.orEmpty() }
+      val users = (home.listFiles()?.filter { it.name.startsWith("xuser-") }.orEmpty())
+        .map { File(it, ".wine/drive_c/users") }
+      val gameDirs = dirs(dirs(dirs(users).map { File(it, "AppData/LocalLow") }))
+      gameDirs.flatMap { it.listFiles()?.toList().orEmpty() }
+        .filter { it.isFile && it.name.startsWith("Player") && it.name.endsWith(".log") && it.lastModified() > recent }
+        .sortedByDescending { it.lastModified() }
+        .take(2)
+        .forEach { f ->
+          text.append("\n===== ").append(f.path).append(" =====\n")
+          text.append(f.readText().takeLast(400_000))
+        }
       text.append("\n===== Android log of Plume =====\n")
       try {
         val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "threadtime", "-t", "4000"))

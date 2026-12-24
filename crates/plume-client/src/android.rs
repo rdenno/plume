@@ -149,6 +149,14 @@ pub struct BuiltinLaunch {
     pub exe_path: String,
     /// The arguments, joined into the command line Winlator appends to the executable.
     pub args: String,
+    /// Box64 preset to run with instead of the container's (`STABILITY` for Unity games).
+    pub box64_preset: Option<&'static str>,
+}
+
+/// Unity's Windows player sits next to the game's executable.
+fn is_unity(exe: &Path) -> bool {
+    exe.parent()
+        .is_some_and(|dir| dir.join("UnityPlayer.dll").is_file())
 }
 
 /// Check the game can be started by the built-in runtime and say how.
@@ -171,9 +179,17 @@ pub fn builtin_launch(game: &WindowsGame<'_>, downloads_dir: &Path) -> Result<Bu
         .to_str()
         .ok_or_else(|| Error::Config(format!("{} is not valid UTF-8", exe.display())))?
         .to_string();
+    // Unity games are the usual trouble under Box64's default (fastest) preset: Winlator's
+    // advice is its Stability preset and `-force-gfx-direct` (no separate render thread).
+    let unity = is_unity(&exe);
+    let mut args = game.target.args.clone();
+    if unity && !args.iter().any(|a| a.eq_ignore_ascii_case("-force-gfx-direct")) {
+        args.push("-force-gfx-direct".into());
+    }
     Ok(BuiltinLaunch {
         exe_path,
-        args: winlator_args(&game.target.args),
+        args: winlator_args(&args),
+        box64_preset: unity.then_some("STABILITY"),
     })
 }
 
@@ -808,6 +824,16 @@ mod tests {
             dir.join("game").join("TowersOfBabble.exe")
         );
         assert_eq!(l.args, "-windowed --name \"Two words\" \"say hi\"");
+        assert_eq!(l.box64_preset, None);
+
+        // A Unity game gets the settings it needs.
+        std::fs::write(dir.join("game/UnityPlayer.dll"), b"MZ").unwrap();
+        let l = builtin_launch(&game, downloads.path()).unwrap();
+        assert_eq!(
+            l.args,
+            "-windowed --name \"Two words\" \"say hi\" -force-gfx-direct"
+        );
+        assert_eq!(l.box64_preset, Some("STABILITY"));
 
         let elsewhere = tempfile::tempdir().unwrap();
         let err = builtin_launch(&game, elsewhere.path()).unwrap_err();

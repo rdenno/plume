@@ -526,7 +526,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (shortcut != null) envVars.putAll(shortcut.getExtra("envVars"));
             if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1");
 
-            guestProgramLauncherComponent.setBox64Preset(shortcut != null ? shortcut.getExtra("box64Preset", container.getBox64Preset()) : container.getBox64Preset());
+            String box64Preset = shortcut != null ? shortcut.getExtra("box64Preset", container.getBox64Preset()) : container.getBox64Preset();
+            // Plume: a preset chosen for this game (Stability for Unity games).
+            if (getIntent().hasExtra("plume_box64_preset")) box64Preset = getIntent().getStringExtra("plume_box64_preset");
+            com.winlator.plume.PlumeLog.line("Box64 preset: "+box64Preset);
+            guestProgramLauncherComponent.setBox64Preset(box64Preset);
         }
 
         environment = new XEnvironment(this, rootFS);

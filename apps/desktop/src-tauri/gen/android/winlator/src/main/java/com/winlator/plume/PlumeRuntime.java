@@ -107,7 +107,7 @@ public final class PlumeRuntime {
      * The intent that runs {@code exePath} (an absolute path below the Download folder, which
      * Winlator maps to D:) with {@code args} appended to its command line as they are.
      */
-    public static Intent launchIntent(Context context, String exePath, String args, String gameId) throws IOException {
+    public static Intent launchIntent(Context context, String exePath, String args, String gameId, String box64Preset) throws IOException {
         Container container = container(context, new ContainerManager(context));
         if (container == null) throw new IOException("The built-in Windows runtime is not set up yet.");
         if (isRunning(context)) throw new IOException("A Windows game or the runtime settings are still open. Close them, then press Play again.");
@@ -116,6 +116,7 @@ public final class PlumeRuntime {
         intent.putExtra("exec_path", exePath);
         if (args != null && !args.isEmpty()) intent.putExtra("plume_exec_args", args);
         intent.putExtra("plume_game_id", gameId);
+        if (box64Preset != null && !box64Preset.isEmpty()) intent.putExtra("plume_box64_preset", box64Preset);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         return intent;
     }
