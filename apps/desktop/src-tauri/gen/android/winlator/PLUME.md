@@ -45,6 +45,12 @@ Everything else in `assets/` is in the APK.
 - **Library build.** A library's resource ids are not compile-time constants, so the nine
   `switch` statements on `R.id.*` (menus and buttons) are written as `if`/`else if` chains
   with the same branches. The native code is built with NDK 24.0.8215888, as upstream does.
+- **Android 17.** `cpp/libadrenotools/lib/linkernsbypass/android_linker_ns.cpp` found the
+  linker's `__loader_dlopen` by scanning `dlopen`'s machine code for its first `BL`. On
+  Android 17 that lands elsewhere and loading `libvortekrenderer.so` crashes the game process
+  (SIGILL). It now reads the address from the linker's symbol table and gives up cleanly if it
+  is not there. Its `mprotect` of a stack page (meant for the function) is removed: Android
+  refuses executable stacks.
 - **Added** `plume/` (`PlumeRuntime`, `RuntimePack`, `PathPatcher`), `consumer-rules.pro`
   (keep rules for Plume's minified release build) and `res/raw/winlator_keep.xml`.
 
