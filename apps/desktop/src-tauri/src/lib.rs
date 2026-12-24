@@ -22,6 +22,8 @@ pub fn run() {
             // The short-lived `--play` screen must not install or remove anything.
             if commands::get_launch_args().play.is_none() {
                 remote::spawn(app.handle().clone());
+                // Installs the app was closed in the middle of carry on where they stopped.
+                tauri::async_runtime::spawn(commands::resume_interrupted(app.handle().clone()));
             }
             Ok(())
         })
@@ -34,6 +36,7 @@ pub fn run() {
             commands::game,
             commands::install,
             commands::verify,
+            commands::active_installs,
             commands::uninstall,
             commands::play,
             commands::sync_saves,
