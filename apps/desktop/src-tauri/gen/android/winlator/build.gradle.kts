@@ -9,7 +9,8 @@ plugins {
 android {
     namespace = "com.winlator"
     compileSdk = 37
-    ndkVersion = "28.2.13676358"
+    // The NDK upstream builds with: its C code relies on what NDK 24's clang allows.
+    ndkVersion = "24.0.8215888"
 
     defaultConfig {
         minSdk = 26
@@ -20,8 +21,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
     }
 
     externalNativeBuild {

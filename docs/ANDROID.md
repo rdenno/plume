@@ -192,9 +192,10 @@ npm run tauri android build -- --apk --target aarch64
 
 `npm run tauri android dev` runs it on a connected device with hot reload. The Android project
 in `apps/desktop/src-tauri/gen/android` is checked in; the plugin is `PlumePlugin.kt` there.
-Winlator is the `winlator` module next to the app, with CMake 3.22.1 (`cmake;3.22.1` in the
-SDK manager) for its native code; its [PLUME.md](../apps/desktop/src-tauri/gen/android/winlator/PLUME.md)
-lists what Plume changed and how to update it.
+Winlator is the `winlator` module next to the app. Its native code needs NDK 24.0.8215888 and
+CMake 3.22.1 as well (`ndk;24.0.8215888` and `cmake;3.22.1` in the SDK manager). Its
+[PLUME.md](../apps/desktop/src-tauri/gen/android/winlator/PLUME.md) lists what Plume changed and
+how to update it.
 
 ### Signing
 
