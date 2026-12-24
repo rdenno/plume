@@ -272,7 +272,13 @@
     </dl>
 
     {#if store.android && game.install}
-      <p class="muted untracked">Play time and achievements are not recorded for games run on this device.</p>
+      {@const runner = store.config?.android_compat_app}
+      {@const builtin = info.platforms.includes("windows") && (!runner || runner === "builtin")}
+      <p class="muted untracked">
+        {builtin
+          ? "Achievements are not recorded for games run on this device."
+          : "Play time and achievements are not recorded for games run on this device."}
+      </p>
     {/if}
 
     <Achievements {info} />

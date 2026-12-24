@@ -147,7 +147,17 @@ public class XServer {
 
     public void injectPointerMove(int x, int y) {
         try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+            int dx = x - pointer.getX();
+            int dy = y - pointer.getY();
             pointer.setPosition(x, y);
+
+            // Plume: an absolute move is device motion too. Wine takes raw mouse input from
+            // XInput2 raw motion, so without this, games that read raw input (Unity 6) never see
+            // the cursor move and click where it was before.
+            if (dx != 0 || dy != 0) {
+                XInputExtension xInputExtension = getExtension(XInputExtension.class);
+                if (xInputExtension != null) xInputExtension.sendRawMotion(dx, dy);
+            }
         }
     }
 

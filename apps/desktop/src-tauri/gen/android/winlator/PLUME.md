@@ -47,6 +47,10 @@ Everything else in `assets/` is in the APK.
   button goes down where a finger touches and comes up where it lifts, so dragging works; a
   second finger tapping makes a right click. Upstream clicked only on a quick tap, at the
   cursor's old position.
+- **Raw mouse motion.** `XServer.injectPointerMove` (absolute moves: direct touch, a mouse)
+  also sends XInput2 raw motion, as `injectPointerMoveDelta` already did. Wine builds Windows
+  raw input from it; without it, games that read raw input (Unity 6) never saw the cursor
+  move, and their clicks landed where it used to be.
 - **Library build.** A library's resource ids are not compile-time constants, so the nine
   `switch` statements on `R.id.*` (menus and buttons) are written as `if`/`else if` chains
   with the same branches. The native code is built with NDK 24.0.8215888, as upstream does.
