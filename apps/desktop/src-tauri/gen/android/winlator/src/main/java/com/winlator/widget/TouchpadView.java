@@ -136,12 +136,65 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
         }
     }
 
+    // Plume: direct touch, like a touchscreen. The first finger is the mouse: the left button
+    // goes down where it touches, follows it, and comes up where it lifts, so buttons work
+    // however long the touch and dragging works too. A second finger tapping while the first
+    // is down makes a right click instead.
+    private int directPointerId = -1;
+    private boolean directRightClick = false;
+
+    private void directMove(MotionEvent event, int index) {
+        float[] p = XForm.transformPoint(xform, event.getX(index), event.getY(index));
+        xServer.injectPointerMove((int)p[0], (int)p[1]);
+    }
+
+    private boolean handleDirectTouch(MotionEvent event) {
+        int actionIndex = event.getActionIndex();
+        int pointerId = event.getPointerId(actionIndex);
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                directPointerId = pointerId;
+                directRightClick = false;
+                directMove(event, actionIndex);
+                if (pointerButtonLeftEnabled) xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT);
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (!directRightClick && xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_LEFT)) {
+                    xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+                }
+                directRightClick = true;
+                break;
+            case MotionEvent.ACTION_MOVE: {
+                int index = event.findPointerIndex(directPointerId);
+                if (index >= 0 && !directRightClick) directMove(event, index);
+                break;
+            }
+            case MotionEvent.ACTION_POINTER_UP:
+                if (directRightClick && pointerId != directPointerId && pointerButtonRightEnabled) {
+                    xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT);
+                    postDelayed(() -> xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_RIGHT), 50);
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (!directRightClick) directMove(event, actionIndex);
+                if (xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_LEFT)) {
+                    xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
+                }
+                directPointerId = -1;
+                directRightClick = false;
+                break;
+        }
+        return true;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         int actionIndex = event.getActionIndex();
         int pointerId = event.getPointerId(actionIndex);
         int actionMasked = event.getActionMasked();
         if (pointerId >= MAX_FINGERS) return true;
+        if (moveCursorToTouchpoint && isEnabled() && !event.isFromSource(InputDevice.SOURCE_MOUSE)) return handleDirectTouch(event);
 
         switch (actionMasked) {
             case MotionEvent.ACTION_DOWN:
