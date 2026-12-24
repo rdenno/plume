@@ -423,6 +423,42 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         return preferences;
     }
 
+    /**
+     * Plume: Unity 6 reads the mouse only as pointer messages, which this Wine (10.10) does not
+     * produce, so clicks never registered. Put the pointer fix (unity6-ptrfix/PLUME.md) next to
+     * the game's executable as its version.dll and make Wine load it, unless the game ships a
+     * version.dll of its own.
+     */
+    private void installUnity6PointerFix() {
+        String asset = "plume/unity6-ptrfix/version.dll";
+        byte[] fix = FileUtils.read(this, asset);
+        if (fix == null) {
+            com.winlator.plume.PlumeLog.line("Unity 6 pointer fix: not in this build");
+            return;
+        }
+        File exe = new File(getIntent().getStringExtra("exec_path"));
+        File target = new File(exe.getParentFile(), "version.dll");
+        if (target.isFile()) {
+            byte[] current = FileUtils.read(target);
+            if (current == null || !java.util.Arrays.equals(current, fix)) {
+                com.winlator.plume.PlumeLog.line("Unity 6 pointer fix: the game has its own version.dll, left alone");
+                return;
+            }
+        }
+        else {
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(target)) {
+                out.write(fix);
+            }
+            catch (java.io.IOException e) {
+                com.winlator.plume.PlumeLog.line("Unity 6 pointer fix: cannot write "+target+": "+e);
+                return;
+            }
+        }
+        String overrides = envVars.get("WINEDLLOVERRIDES");
+        envVars.put("WINEDLLOVERRIDES", overrides == null || overrides.isEmpty() ? "version=n,b" : overrides+";version=n,b");
+        com.winlator.plume.PlumeLog.line("Unity 6 pointer fix: "+target);
+    }
+
     private void exit() {
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
@@ -524,6 +560,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             envVars.putAll(container.getEnvVars());
             if (shortcut != null) envVars.putAll(shortcut.getExtra("envVars"));
+            if (getIntent().getBooleanExtra("plume_unity6_ptrfix", false)) installUnity6PointerFix();
             if (getIntent().hasExtra("plume_game_id")) {
                 // Plume: DXVK's warnings go to the game log (not to files in the game's folder),
                 // unless the container sets them.

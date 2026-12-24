@@ -91,6 +91,15 @@ jobs:
             exit 1
           fi
 
+      - name: Build the Unity 6 pointer fix (a Windows DLL the runtime puts next to Unity 6 games)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gcc-mingw-w64-x86-64 >/dev/null
+          w=apps/desktop/src-tauri/gen/android/winlator
+          make -C $w/unity6-ptrfix
+          mkdir -p $w/src/main/assets/plume/unity6-ptrfix
+          cp $w/unity6-ptrfix/version.dll $w/src/main/assets/plume/unity6-ptrfix/version.dll
+          sha256sum $w/src/main/assets/plume/unity6-ptrfix/version.dll
       - name: Build APK
         working-directory: apps/desktop
         env:
@@ -110,6 +119,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging out/plume-arm64.apk \
             | grep -E "^(package|sdkVersion|targetSdkVersion|uses-permission)" | tee out/badging.txt
           grep -q "targetSdkVersion:'28'" out/badging.txt || { echo "::error::the APK must target API 28"; exit 1; }
+          unzip -l out/plume-arm64.apk 'assets/plume/unity6-ptrfix/version.dll' || { echo "::error::the Unity 6 pointer fix is missing"; exit 1; }
           unzip -l out/plume-arm64.apk 'lib/arm64-v8a/*' | tee out/native-libs.txt
           for lib in winlator vortekrenderer virglrenderer gladiorenderer midihandler pulseaudio \
                      main_hook hook_impl file_redirect_hook gsl_alloc_hook c++_shared; do

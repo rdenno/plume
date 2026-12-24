@@ -151,6 +151,58 @@ pub struct BuiltinLaunch {
     pub args: String,
     /// Box64 preset to run with instead of the container's (`STABILITY` for Unity games).
     pub box64_preset: Option<&'static str>,
+    /// A Unity 6 game: needs the pointer fix for its clicks to register (the runtime's Wine
+    /// lacks `EnableMouseInPointer`; see `winlator/unity6-ptrfix`).
+    pub unity6_pointer_fix: bool,
+}
+
+/// The Unity version a game was built with (`6000.3.10f1`), read from the start of its
+/// `<exe>_Data/globalgamemanagers` (or `data.unity3d`), where Unity writes it.
+pub fn unity_version(exe: &Path) -> Option<String> {
+    use std::io::Read;
+    let dir = exe.parent()?;
+    let data = dir.join(format!("{}_Data", exe.file_stem()?.to_str()?));
+    ["globalgamemanagers", "data.unity3d", "mainData"]
+        .iter()
+        .find_map(|name| {
+            let mut head = Vec::with_capacity(8192);
+            std::fs::File::open(data.join(name))
+                .ok()?
+                .take(8192)
+                .read_to_end(&mut head)
+                .ok()?;
+            find_unity_version(&head)
+        })
+}
+
+/// The first `YYYY.N.Nx N` version string in `bytes` (x is a, b, f, p or x).
+fn find_unity_version(bytes: &[u8]) -> Option<String> {
+    let digits = |s: &[u8], at: usize| s[at..].iter().take_while(|b| b.is_ascii_digit()).count();
+    (0..bytes.len()).find_map(|start| {
+        if start > 0 && bytes[start - 1].is_ascii_digit() {
+            return None;
+        }
+        let mut at = start;
+        if digits(bytes, at) != 4 {
+            return None;
+        }
+        at += 4;
+        for _ in 0..2 {
+            if bytes.get(at) != Some(&b'.') || digits(bytes, at + 1) == 0 {
+                return None;
+            }
+            at += 1 + digits(bytes, at + 1);
+        }
+        if !matches!(bytes.get(at), Some(b'a' | b'b' | b'f' | b'p' | b'x'))
+            || digits(bytes, at + 1) == 0
+        {
+            return None;
+        }
+        at += 1 + digits(bytes, at + 1);
+        std::str::from_utf8(&bytes[start..at])
+            .ok()
+            .map(str::to_string)
+    })
 }
 
 /// Unity's Windows player sits next to the game's executable.
@@ -190,10 +242,15 @@ pub fn builtin_launch(game: &WindowsGame<'_>, downloads_dir: &Path) -> Result<Bu
     {
         args.push("-force-gfx-direct".into());
     }
+    let unity6 = unity
+        && unity_version(&exe)
+            .and_then(|v| v.split('.').next()?.parse::<u32>().ok())
+            .is_some_and(|major| major >= 6000);
     Ok(BuiltinLaunch {
         exe_path,
         args: winlator_args(&args),
         box64_preset: unity.then_some("STABILITY"),
+        unity6_pointer_fix: unity6,
     })
 }
 
@@ -807,6 +864,20 @@ mod tests {
     }
 
     #[test]
+    fn unity_versions_are_found_in_binary_data() {
+        assert_eq!(
+            find_unity_version(b"\0\0\x0c6000.3.10f1\0").as_deref(),
+            Some("6000.3.10f1")
+        );
+        assert_eq!(
+            find_unity_version(b"xx2022.3.62f2\0").as_deref(),
+            Some("2022.3.62f2")
+        );
+        assert_eq!(find_unity_version(b"12345.1.1f1"), None);
+        assert_eq!(find_unity_version(b"2022.3f1 2021.1.1"), None);
+    }
+
+    #[test]
     fn builtin_launch_passes_the_exe_below_download_and_quotes_arguments() {
         let downloads = tempfile::tempdir().unwrap();
         let dir = downloads.path().join("Plume").join("towers-of-babble");
@@ -838,6 +909,25 @@ mod tests {
             "-windowed --name \"Two words\" \"say hi\" -force-gfx-direct"
         );
         assert_eq!(l.box64_preset, Some("STABILITY"));
+        assert!(!l.unity6_pointer_fix, "no data folder: version unknown");
+
+        // Unity 6 (a 6000.x engine) also gets the pointer fix; 2023.x does not.
+        let data = dir.join("game/TowersOfBabble_Data");
+        std::fs::create_dir_all(&data).unwrap();
+        let mut ggm = vec![0u8; 20];
+        ggm.extend_from_slice(b"6000.3.10f1\0\0rest");
+        std::fs::write(data.join("globalgamemanagers"), &ggm).unwrap();
+        assert!(
+            builtin_launch(&game, downloads.path())
+                .unwrap()
+                .unity6_pointer_fix
+        );
+        std::fs::write(data.join("globalgamemanagers"), b"\0\x152023.2.20f1\0").unwrap();
+        assert!(
+            !builtin_launch(&game, downloads.path())
+                .unwrap()
+                .unity6_pointer_fix
+        );
 
         let elsewhere = tempfile::tempdir().unwrap();
         let err = builtin_launch(&game, elsewhere.path()).unwrap_err();

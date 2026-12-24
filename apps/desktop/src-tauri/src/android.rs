@@ -562,6 +562,7 @@ async fn play_builtin(
             "args": launch.args,
             "gameId": id,
             "box64Preset": launch.box64_preset,
+            "unity6PointerFix": launch.unity6_pointer_fix,
         }),
     )
     .await?;

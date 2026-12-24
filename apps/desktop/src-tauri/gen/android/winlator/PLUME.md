@@ -63,6 +63,10 @@ Everything else in `assets/` is in the APK.
   using it: GameNative's patch `0002-hook-impl-check-linkernsbypass-before-use.patch`
   ([utkarshdalal/GameNative](https://github.com/utkarshdalal/GameNative), GPL-3.0), which
   fixed the same Android 17 crash its own way.
+- **Unity 6 clicks.** Unity 6 reads the mouse only as `WM_POINTER` messages, which Wine
+  10.10 never sends (`EnableMouseInPointer` is a stub until Wine 11.3), so its clicks never
+  registered. For Unity 6 games `XServerDisplayActivity.installUnity6PointerFix` puts the
+  MIT-licensed pointer fix from `unity6-ptrfix/` (see its PLUME.md) next to the executable.
 - **Added** `plume/` (`PlumeRuntime`, `RuntimePack`, `PathPatcher`), `consumer-rules.pro`
   (keep rules for Plume's minified release build) and `res/raw/winlator_keep.xml`.
 

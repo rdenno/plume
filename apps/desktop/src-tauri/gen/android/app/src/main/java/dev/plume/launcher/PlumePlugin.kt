@@ -73,6 +73,7 @@ class RuntimeLaunchArgs {
   var args: String = ""
   lateinit var gameId: String
   var box64Preset: String? = null
+  var unity6PointerFix: Boolean = false
 }
 
 @InvokeArg
@@ -363,7 +364,7 @@ class PlumePlugin(private val activity: Activity) : Plugin(activity) {
     val args = invoke.parseArgs(RuntimeLaunchArgs::class.java)
     thread {
       try {
-        val intent = PlumeRuntime.launchIntent(activity, args.exePath, args.args, args.gameId, args.box64Preset)
+        val intent = PlumeRuntime.launchIntent(activity, args.exePath, args.args, args.gameId, args.box64Preset, args.unity6PointerFix)
         // A leftover game process carries Winlator's state from last time: start afresh.
         if (PlumeRuntime.stopIdleGameProcess(activity)) Thread.sleep(500)
         activity.startActivity(intent)
