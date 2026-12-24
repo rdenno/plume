@@ -377,11 +377,13 @@
   .link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: 12.5px; margin-left: auto; }
   .link:hover { text-decoration: underline; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  .progress { display: grid; gap: 6px; }
+  /* minmax(0, 1fr): a long file name must not widen the column past the page (phones). */
+  .progress { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .track { height: 8px; background: var(--bg-deep); border-radius: var(--r-pill); overflow: hidden; border: 1px solid var(--line); }
   .fill { height: 100%; background: linear-gradient(90deg, var(--accent-dim), var(--accent)); transition: width .2s; }
   .pinfo { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
-  .pinfo span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pinfo span:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pinfo span:last-child { flex: none; white-space: nowrap; }
   .confirm { background: var(--danger-bg); border: 1px solid var(--danger-line); border-radius: calc(10px * var(--rs)); padding: 12px; display: grid; gap: 10px; }
   .confirm p { margin: 0; }
   .check { display: flex; align-items: center; gap: 8px; }
