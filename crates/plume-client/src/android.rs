@@ -183,7 +183,11 @@ pub fn builtin_launch(game: &WindowsGame<'_>, downloads_dir: &Path) -> Result<Bu
     // advice is its Stability preset and `-force-gfx-direct` (no separate render thread).
     let unity = is_unity(&exe);
     let mut args = game.target.args.clone();
-    if unity && !args.iter().any(|a| a.eq_ignore_ascii_case("-force-gfx-direct")) {
+    if unity
+        && !args
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case("-force-gfx-direct"))
+    {
         args.push("-force-gfx-direct".into());
     }
     Ok(BuiltinLaunch {
