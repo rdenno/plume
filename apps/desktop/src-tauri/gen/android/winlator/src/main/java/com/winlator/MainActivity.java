@@ -185,24 +185,18 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             fragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
         }
 
-        switch (item.getItemId()) {
-            case R.id.menu_item_shortcuts:
-                preferences.edit().putBoolean("show_shortcuts_first", true).apply();
-                showFragment(new ShortcutsFragment());
-                break;
-            case R.id.menu_item_containers:
-                preferences.edit().putBoolean("show_shortcuts_first", false).apply();
-                showFragment(new ContainersFragment());
-                break;
-            case R.id.menu_item_input_controls:
-                showFragment(new InputControlsFragment(selectedProfileId));
-                break;
-            case R.id.menu_item_settings:
-                showFragment(new SettingsFragment());
-                break;
-            case R.id.menu_item_about:
-                (new AboutDialog(this)).show();
-                break;
+        if (item.getItemId() == R.id.menu_item_shortcuts) {
+            preferences.edit().putBoolean("show_shortcuts_first", true).apply();
+            showFragment(new ShortcutsFragment());
+        } else if (item.getItemId() == R.id.menu_item_containers) {
+            preferences.edit().putBoolean("show_shortcuts_first", false).apply();
+            showFragment(new ContainersFragment());
+        } else if (item.getItemId() == R.id.menu_item_input_controls) {
+            showFragment(new InputControlsFragment(selectedProfileId));
+        } else if (item.getItemId() == R.id.menu_item_settings) {
+            showFragment(new SettingsFragment());
+        } else if (item.getItemId() == R.id.menu_item_about) {
+            (new AboutDialog(this)).show();
         }
         return true;
     }
