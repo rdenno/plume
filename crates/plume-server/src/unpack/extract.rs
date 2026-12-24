@@ -737,10 +737,10 @@ fn run_installer(file: &Path, out: &Path, cfg: &UnpackConfig) -> Res<()> {
     }
     let tmp = out.with_extension("installed");
     let _ = fs::remove_dir_all(&tmp);
-    fs::rename(&installed, &tmp)?;
+    move_path(&installed, &tmp)?;
     reset_dir(out)?;
     fs::remove_dir(out)?;
-    fs::rename(&tmp, out)?;
+    move_path(&tmp, out)?;
     Ok(())
 }
 
@@ -1290,6 +1290,45 @@ fn is_disc_extra(name: &str, is_dir: bool) -> bool {
     is_dir || name.eq_ignore_ascii_case("autorun.inf")
 }
 
+/// Rename `from` to `to`, retrying for a while when the move is refused as "permission
+/// denied" or "busy". On a Windows host (Docker Desktop) a folder or file that another program
+/// has open cannot be moved: an antivirus or the search indexer looking at files just written,
+/// or this server measuring progress. The error names both paths.
+pub(super) fn move_path(from: &Path, to: &Path) -> Res<()> {
+    let mut wait = std::time::Duration::from_millis(250);
+    let mut waited = std::time::Duration::ZERO;
+    loop {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy
+                ) && waited < MOVE_PATIENCE =>
+            {
+                std::thread::sleep(wait);
+                waited += wait;
+                wait = (wait * 2).min(std::time::Duration::from_secs(4));
+            }
+            Err(e) => {
+                return Err(UnpackError::failed(format!(
+                    "moving {} to {}: {e}{}",
+                    from.display(),
+                    to.display(),
+                    if e.kind() == std::io::ErrorKind::PermissionDenied {
+                        " (another program kept it open, or the folder is not writable)"
+                    } else {
+                        ""
+                    }
+                )))
+            }
+        }
+    }
+}
+
+/// How long [`move_path`] keeps trying.
+const MOVE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// If `dir` contains exactly one directory (ignoring macOS junk), return it.
 fn single_subdir(dir: &Path) -> Option<PathBuf> {
     let mut only = None;
@@ -1353,7 +1392,7 @@ fn is_empty_dir(dir: &Path) -> bool {
 }
 
 /// Move the contents of `src` into `dst`, merging directories and replacing files.
-fn merge_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+fn merge_dir(src: &Path, dst: &Path) -> Res<()> {
     fs::create_dir_all(dst)?;
     for e in fs::read_dir(src)? {
         let e = e?;
@@ -1367,9 +1406,9 @@ fn merge_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
                 } else {
                     fs::remove_file(&to)?;
                 }
-                fs::rename(e.path(), &to)?;
+                move_path(&e.path(), &to)?;
             }
-            Err(_) => fs::rename(e.path(), &to)?,
+            Err(_) => move_path(&e.path(), &to)?,
         }
     }
     Ok(())
@@ -1400,17 +1439,18 @@ pub fn unpack_game(
     let staging = staging_root.join(format!("{slug}-{nanos}"));
     fs::create_dir_all(&staging)?;
     let result = unpack_into(cfg, sources, &staging, watch).and_then(|merged| {
+        watch.pause();
         let stats = count_files(&merged.0);
         let final_dir = unpack_dir.join(slug);
         let old = staging.join("old");
         if final_dir.exists() {
-            fs::rename(&final_dir, &old)?;
+            move_path(&final_dir, &old)?;
         }
-        if let Err(e) = fs::rename(&merged.0, &final_dir) {
+        if let Err(e) = move_path(&merged.0, &final_dir) {
             if old.exists() {
-                let _ = fs::rename(&old, &final_dir);
+                let _ = move_path(&old, &final_dir);
             }
-            return Err(e.into());
+            return Err(e);
         }
         Ok(Unpacked {
             files: stats,
@@ -1476,7 +1516,8 @@ fn unpack_into(
             watch.begin(&part, UnpackPhase::Unpacking, total);
             copy_tree(src, &part, i == 0, &mut budget)?;
             if i == 0 && !merged.exists() {
-                fs::rename(&part, &merged)?;
+                watch.pause();
+                move_path(&part, &merged)?;
             } else {
                 merge_dir(&part, &merged)?;
             }
@@ -1509,8 +1550,9 @@ fn unpack_into(
                 "{name}: no files were extracted"
             )));
         }
+        watch.pause();
         if i == 0 && !merged.exists() {
-            fs::rename(&root, &merged)?;
+            move_path(&root, &merged)?;
         } else {
             merge_dir(&root, &merged)?;
         }
@@ -1706,7 +1748,7 @@ fn unpack_nested(
             )));
         }
         if !merged.exists() {
-            fs::rename(&r, &merged)?;
+            move_path(&r, &merged)?;
         } else {
             merge_dir(&r, &merged)?;
         }
@@ -1894,5 +1936,42 @@ mod helper_tests {
         fs::write(tmp.path().join("outside.txt"), b"x").unwrap();
         list(&format!("{} *..\\..\\..\\outside.txt\r\n", good("x")));
         assert!(verify_md5_lists(&root.join("_Redist"), &root).is_err());
+    }
+}
+
+#[cfg(test)]
+mod move_tests {
+    use super::*;
+
+    /// A folder that cannot be moved for a moment (on Linux: no write permission on it, which
+    /// moving it to another parent needs) is moved once it can be.
+    #[cfg(unix)]
+    #[test]
+    fn a_move_refused_for_a_moment_is_retried() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let held = tmp.path().join("a/game");
+        fs::create_dir_all(&held).unwrap();
+        fs::write(held.join("Game.exe"), b"x").unwrap();
+        fs::create_dir_all(tmp.path().join("b")).unwrap();
+        fs::set_permissions(&held, fs::Permissions::from_mode(0o555)).unwrap();
+        let release = {
+            let held = held.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                fs::set_permissions(&held, fs::Permissions::from_mode(0o755)).unwrap();
+            })
+        };
+        let to = tmp.path().join("b/game");
+        move_path(&held, &to).unwrap();
+        release.join().unwrap();
+        assert!(to.join("Game.exe").is_file());
+    }
+
+    #[test]
+    fn a_failed_move_names_both_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let e = move_path(&tmp.path().join("missing"), &tmp.path().join("to")).unwrap_err();
+        assert!(matches!(&e, UnpackError::Failed(m) if m.contains("missing") && m.contains("to")));
     }
 }
