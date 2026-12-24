@@ -73,6 +73,11 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    lint {
+        // Plume is installed from its releases, not Google Play, whose target-level rule is
+        // what this check enforces. See targetSdk above for why it is 28.
+        disable += "ExpiredTargetSdkVersion"
+    }
     packaging {
         // Winlator starts some of its native libraries as programs (PulseAudio), so they must
         // be extracted to disk on install rather than read from inside the APK.
