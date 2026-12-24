@@ -42,6 +42,8 @@ Everything else in `assets/` is in the APK.
   arguments come from `plume_exec_args` and the file name is never split at a space, and
   when the game ends the activity closes and its process exits instead of restarting into
   Winlator's file manager, which returns the user to Plume.
+- **Touch.** "Move cursor to touchpoint" is on by default (`XServerDisplayActivity`,
+  `SettingsFragment`): a tap clicks where it lands, instead of where the cursor was.
 - **Library build.** A library's resource ids are not compile-time constants, so the nine
   `switch` statements on `R.id.*` (menus and buttons) are written as `if`/`else if` chains
   with the same branches. The native code is built with NDK 24.0.8215888, as upstream does.
