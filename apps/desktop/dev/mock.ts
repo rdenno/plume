@@ -365,7 +365,7 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
     case "install": case "verify": {
       // Report part of an install and stay there, so the progress UI can be looked at.
       await sleep(100);
-      emit("install-progress", { game_id: a.id, phase: "downloading", files_done: 712, files_total: 1842, bytes_done: 1.4e9, bytes_total: 3.4e9, current_file: "data/sectors/outer_rim.pak" });
+      emit("install-progress", { game_id: a.id, phase: "downloading", files_done: 712, files_total: 1842, bytes_done: 1.4e9, bytes_total: 3.4e9, current_file: "game/NebulaDrifter_Data/Managed/Unity.RenderPipelines.Universal.Runtime.dll" });
       await sleep(600000);
       return null;
     }
