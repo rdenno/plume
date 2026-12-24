@@ -46,23 +46,44 @@ struct Step {
 
 /// What the extractors are doing; shared between a job and the task measuring it.
 #[derive(Debug, Default)]
-pub struct Watch(Mutex<Option<Step>>);
+pub struct Watch {
+    step: Mutex<Option<Step>>,
+    seq: std::sync::atomic::AtomicU64,
+    /// Held while a directory is being measured. A directory being walked is open, and on a
+    /// Windows host (Docker Desktop) an open directory cannot be renamed: the job waits for
+    /// the walk before moving what it unpacked.
+    walk: Mutex<()>,
+}
 
 impl Watch {
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<Step>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.step.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// A step starts filling `dir`.
     pub fn begin(&self, dir: &Path, phase: UnpackPhase, total: Total) {
-        let mut g = self.lock();
-        let seq = g.as_ref().map_or(0, |s| s.seq + 1);
-        *g = Some(Step {
+        let seq = self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        *self.lock() = Some(Step {
             seq,
             dir: dir.to_path_buf(),
             phase,
             total,
         });
+    }
+
+    /// Stop measuring until the next step, once a walk under way has finished: the job is about
+    /// to move the directory. The last progress stays shown.
+    pub fn pause(&self) {
+        let _walk = self.walk.lock().unwrap_or_else(|e| e.into_inner());
+        *self.lock() = None;
+    }
+
+    /// Measure the current step's directory (blocking), unless the job paused.
+    fn measure_now(&self) -> Option<(Step, u64)> {
+        let _walk = self.walk.lock().unwrap_or_else(|e| e.into_inner());
+        let step = self.lock().clone()?;
+        let size = tree_size(&step.dir);
+        Some((step, size))
     }
 }
 
@@ -108,7 +129,7 @@ impl AppState {
         let size: OnceLock<GameSize> = OnceLock::new();
         futures::join!(
             self.find_size(&slug, &size),
-            self.measure(&slug, &watch, &size)
+            self.measure(&slug, watch.clone(), &size)
         );
     }
 
@@ -124,18 +145,18 @@ impl AppState {
         }
     }
 
-    async fn measure(&self, slug: &str, watch: &Watch, size: &OnceLock<GameSize>) {
+    async fn measure(&self, slug: &str, watch: Arc<Watch>, size: &OnceLock<GameSize>) {
         // The step measured last and the most it had: installers delete temporary files and
         // finished steps are moved away, but progress never goes back.
         let mut high = (u64::MAX, 0u64);
         loop {
-            let step = watch.lock().clone();
             let started = Instant::now();
-            if let Some(step) = step {
-                let dir = step.dir.clone();
-                let now = tokio::task::spawn_blocking(move || tree_size(&dir))
-                    .await
-                    .unwrap_or(0);
+            let w = watch.clone();
+            let measured = tokio::task::spawn_blocking(move || w.measure_now())
+                .await
+                .ok()
+                .flatten();
+            if let Some((step, now)) = measured {
                 if high.0 != step.seq {
                     high = (step.seq, 0);
                 }
@@ -201,6 +222,19 @@ mod tests {
         assert_eq!(expected_total(&s(Some(10)), 120), None);
         let gog = size(SizeKind::Download, 100, None);
         assert_eq!(expected_total(&gog, 120), Some(120));
+    }
+
+    #[test]
+    fn a_paused_job_is_not_measured() {
+        let tmp = tempfile::tempdir().unwrap();
+        let w = Watch::default();
+        w.begin(tmp.path(), UnpackPhase::Unpacking, Total::Unknown);
+        assert_eq!(w.measure_now().map(|(s, _)| s.seq), Some(0));
+        w.pause();
+        assert!(w.measure_now().is_none());
+        // Steps keep counting up after a pause, so progress of the next one starts afresh.
+        w.begin(tmp.path(), UnpackPhase::Unpacking, Total::Unknown);
+        assert_eq!(w.measure_now().map(|(s, _)| s.seq), Some(1));
     }
 
     #[test]
