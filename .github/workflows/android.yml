@@ -5,6 +5,11 @@ name: Android
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build as (MAJOR.MINOR.PATCH). A test build must be newer than the installed app to install over it.
+        type: string
+        default: ""
   workflow_call:
     inputs:
       version:
