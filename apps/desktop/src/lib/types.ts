@@ -413,6 +413,23 @@ export interface AndroidStatus {
   can_install_packages: boolean;
   library_dir: string;
   apps: { id: string; name: string; installed: boolean; direct: boolean }[];
+  runtime: RuntimeStatus;
+}
+
+/** The Windows runtime built into the Android app (Winlator). */
+export interface RuntimeStatus {
+  supported: boolean;
+  unsupported_reason: string | null;
+  /** Setting up in the background. */
+  preparing: boolean;
+  ready: boolean;
+  /** `download`, `verify`, `unpack`, `system` or `container`. */
+  stage: string;
+  done: number;
+  total: number;
+  /** Why the last setup failed. */
+  error: string | null;
+  running: boolean;
 }
 
 export type WishlistStatus = "wanted" | "downloading" | "available";

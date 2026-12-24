@@ -75,6 +75,8 @@
     try {
       const info = await api.saveConfig(build());
       store.config = await saved();
+      // "Play on this device": start downloading what Windows games need right away.
+      store.prepareWindowsRuntime();
       result = { ok: true, text: describe(info) };
       store.toast("success", "Settings saved");
       store.view = store.home;

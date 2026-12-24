@@ -335,6 +335,32 @@ struct BusyGuard {
     lock: Option<std::fs::File>,
 }
 
+/// A game session counted by Plume but run elsewhere; see [`Plume::start_external_session`].
+pub struct ExternalSession {
+    inner: Arc<Inner>,
+    tracker: playtime::Tracker,
+    started: std::time::Instant,
+    game_id: String,
+    _guard: BusyGuard,
+}
+
+impl ExternalSession {
+    /// The game has gone: record the session (and upload it when possible). Returns the
+    /// seconds played.
+    pub async fn finish(self) -> Result<u64> {
+        let secs = self.started.elapsed().as_secs();
+        self.tracker.finish(secs).await;
+        let finished = now_secs();
+        self.inner.with_state(|s| {
+            if let Some(r) = s.games.get_mut(&self.game_id) {
+                r.last_played_at = Some(finished);
+                r.playtime_secs += secs;
+            }
+        })?;
+        Ok(secs)
+    }
+}
+
 impl BusyGuard {
     fn acquire(inner: &Arc<Inner>, id: &str) -> Result<Self> {
         let mut set = inner.busy.lock().unwrap_or_else(|e| e.into_inner());
@@ -502,6 +528,24 @@ impl Plume {
             if let Some(r) = s.games.get_mut(id) {
                 r.last_played_at = Some(now_secs());
             }
+        })
+    }
+
+    /// Start counting play time for a game that runs outside Plume's own launcher (Android's
+    /// built-in runtime runs it in another process): call this once the game has started and
+    /// [`ExternalSession::finish`] once it has gone. The game counts as busy meanwhile. If
+    /// Plume is killed first, the session is recovered from its checkpoint like a desktop one.
+    pub fn start_external_session(&self, id: &str) -> Result<ExternalSession> {
+        let guard = BusyGuard::acquire(&self.inner, id)?;
+        // Windows games under Wine: the closest platform the server knows.
+        let mut tracker = playtime::Tracker::new(self.inner.clone(), id, launch::RunMode::Proton);
+        tracker.started();
+        Ok(ExternalSession {
+            inner: self.inner.clone(),
+            tracker,
+            started: std::time::Instant::now(),
+            game_id: id.to_string(),
+            _guard: guard,
         })
     }
 

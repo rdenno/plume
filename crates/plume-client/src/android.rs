@@ -1,16 +1,18 @@
 //! Running games on an Android device.
 //!
-//! Android has no Wine of its own that another app can call into, so Plume knows two runners:
+//! Plume knows these runners on Android:
 //!
 //! * **APK**: a native Android game (`.apk` files in the game's library folder), installed with
 //!   Android's package installer and started by package name.
-//! * **Windows via a compatibility app**: the files are downloaded into shared storage and an
-//!   installed app that bundles Wine + Box64/FEXCore (GameNative, Winlator and forks, GameHub)
-//!   is asked to run them, or at least opened.
+//! * **Windows, built in**: Winlator (Wine + Box64), built into the app. The game's files stay
+//!   in shared storage, which Winlator maps to drive `D:`. The default.
+//! * **Windows via a compatibility app**: an installed app that bundles Wine + Box64/FEXCore
+//!   (GameNative, Winlator and forks, GameHub) is asked to run the files, or at least opened.
+//!   Used when the user picks one.
 //!
 //! This module is pure logic plus the small helper files those apps read; it builds on every
 //! platform so it can be tested on a desktop. The Android calls themselves (installing,
-//! starting activities) live in the app's Kotlin plugin.
+//! starting activities, the built-in runtime) live in the app's Kotlin plugin.
 //!
 //! What each compatibility app accepts was taken from its source code; see `docs/ANDROID.md`.
 
@@ -114,27 +116,82 @@ pub fn compat_app(id: &str) -> Option<&'static CompatApp> {
     COMPAT_APPS.iter().find(|a| a.id == id)
 }
 
-/// Which installed app to use: the user's choice when installed, otherwise the first installed
-/// one that can be launched directly, otherwise the first installed one.
+/// [`crate::Config::android_compat_app`] for the built-in runtime (also what `None` means).
+pub const BUILTIN_RUNTIME: &str = "builtin";
+
+/// What runs a Windows game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowsRunner {
+    /// Winlator, built into Plume.
+    Builtin,
+    /// An installed compatibility app, and whether it can be asked to start the game directly.
+    App(&'static CompatApp, bool),
+}
+
+/// The built-in runtime, unless the user picked an app that is installed.
 ///
 /// `installed` holds `(id, can_launch_directly)` as reported by the device.
-pub fn pick_compat_app(
-    preferred: Option<&str>,
-    installed: &[(String, bool)],
-) -> Option<(&'static CompatApp, bool)> {
-    let find = |id: &str| {
-        installed
-            .iter()
-            .find(|(i, _)| i == id)
-            .and_then(|(_, direct)| compat_app(id).map(|a| (a, *direct)))
-    };
-    if let Some(hit) = preferred.and_then(find) {
-        return Some(hit);
+pub fn choose_runner(preferred: Option<&str>, installed: &[(String, bool)]) -> WindowsRunner {
+    let picked = preferred
+        .filter(|id| *id != BUILTIN_RUNTIME)
+        .and_then(|id| installed.iter().find(|(i, _)| i == id))
+        .and_then(|(id, direct)| compat_app(id).map(|a| (a, *direct)));
+    match picked {
+        Some((app, direct)) => WindowsRunner::App(app, direct),
+        None => WindowsRunner::Builtin,
     }
-    let in_order = || COMPAT_APPS.iter().filter_map(|a| find(a.id));
-    in_order()
-        .find(|(a, direct)| *direct && a.launch != CompatLaunch::OpenOnly)
-        .or_else(|| in_order().next())
+}
+
+/// A Windows game as the built-in runtime starts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuiltinLaunch {
+    /// Absolute path of the executable, below the `Download` folder (drive `D:`).
+    pub exe_path: String,
+    /// The arguments, joined into the command line Winlator appends to the executable.
+    pub args: String,
+}
+
+/// Check the game can be started by the built-in runtime and say how.
+pub fn builtin_launch(game: &WindowsGame<'_>, downloads_dir: &Path) -> Result<BuiltinLaunch> {
+    let exe = safe_join(game.install_dir, &game.target.exe)?;
+    if !exe.is_file() {
+        return Err(Error::NoLaunchTarget(format!(
+            "'{}' is not in the installed files; reinstall or pick another launch target",
+            game.target.exe
+        )));
+    }
+    if exe.strip_prefix(downloads_dir).is_err() {
+        return Err(Error::Config(format!(
+            "the built-in Windows runtime runs games from the Download folder (drive D:), but \
+             this one is installed in {}",
+            game.install_dir.display()
+        )));
+    }
+    let exe_path = exe
+        .to_str()
+        .ok_or_else(|| Error::Config(format!("{} is not valid UTF-8", exe.display())))?
+        .to_string();
+    Ok(BuiltinLaunch {
+        exe_path,
+        args: winlator_args(&game.target.args),
+    })
+}
+
+/// Arguments as Winlator's command splitter reads them: separated by spaces, with one that
+/// holds a space wrapped in double quotes (which it cannot escape, so they are dropped).
+fn winlator_args(args: &[String]) -> String {
+    args.iter()
+        .map(|a| a.replace('"', ""))
+        .filter(|a| !a.is_empty())
+        .map(|a| {
+            if a.contains(char::is_whitespace) {
+                format!("\"{a}\"")
+            } else {
+                a
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// An Android intent, as data. With neither `activity` nor `action` the app's normal launcher
@@ -703,31 +760,65 @@ mod tests {
     }
 
     #[test]
-    fn picks_preferred_then_direct_then_any() {
+    fn the_built_in_runtime_runs_games_unless_an_installed_app_is_picked() {
         let installed = vec![
             ("gamehub".to_string(), false),
             ("gamenative".to_string(), true),
         ];
+        assert_eq!(choose_runner(None, &installed), WindowsRunner::Builtin);
         assert_eq!(
-            pick_compat_app(None, &installed).unwrap().0.id,
-            "gamenative"
+            choose_runner(Some(BUILTIN_RUNTIME), &installed),
+            WindowsRunner::Builtin
         );
         assert_eq!(
-            pick_compat_app(Some("gamehub"), &installed).unwrap().0.id,
-            "gamehub"
+            choose_runner(Some("gamenative"), &installed),
+            WindowsRunner::App(compat_app("gamenative").unwrap(), true)
         );
         assert_eq!(
-            pick_compat_app(Some("winlator-cmod"), &installed)
-                .unwrap()
-                .0
-                .id,
-            "gamenative"
+            choose_runner(Some("gamehub"), &installed),
+            WindowsRunner::App(compat_app("gamehub").unwrap(), false)
         );
+        // Picked but since uninstalled: back to the built-in one.
         assert_eq!(
-            pick_compat_app(None, &installed[..1]).unwrap().0.id,
-            "gamehub"
+            choose_runner(Some("winlator-cmod"), &installed),
+            WindowsRunner::Builtin
         );
-        assert!(pick_compat_app(None, &[]).is_none());
+        assert_eq!(choose_runner(Some("nonsense"), &[]), WindowsRunner::Builtin);
+    }
+
+    #[test]
+    fn builtin_launch_passes_the_exe_below_download_and_quotes_arguments() {
+        let downloads = tempfile::tempdir().unwrap();
+        let dir = downloads.path().join("Plume").join("towers-of-babble");
+        std::fs::create_dir_all(dir.join("game")).unwrap();
+        std::fs::write(dir.join("game/TowersOfBabble.exe"), b"MZ").unwrap();
+        let t = target(
+            "game/TowersOfBabble.exe",
+            &["-windowed", "", "--name", "Two words", "say \"hi\""],
+        );
+        let game = WindowsGame {
+            id: "towers-of-babble",
+            title: "Towers of Babble",
+            install_dir: &dir,
+            target: &t,
+        };
+        let l = builtin_launch(&game, downloads.path()).unwrap();
+        assert_eq!(
+            PathBuf::from(&l.exe_path),
+            dir.join("game").join("TowersOfBabble.exe")
+        );
+        assert_eq!(l.args, "-windowed --name \"Two words\" \"say hi\"");
+
+        let elsewhere = tempfile::tempdir().unwrap();
+        let err = builtin_launch(&game, elsewhere.path()).unwrap_err();
+        assert!(err.to_string().contains("Download folder"), "{err}");
+
+        let missing = target("game/Missing.exe", &[]);
+        let game = WindowsGame {
+            target: &missing,
+            ..game
+        };
+        assert!(builtin_launch(&game, downloads.path()).is_err());
     }
 
     fn apk(path: &str, package: Option<&str>, version_code: i64) -> ApkInfo {

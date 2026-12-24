@@ -79,6 +79,8 @@ pub fn run() {
             commands::save_reach,
             commands::android_request_storage,
             commands::android_request_install_permission,
+            commands::android_prepare_runtime,
+            commands::android_open_runtime_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Plume");

@@ -20,8 +20,10 @@ android {
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "dev.plume.launcher"
-        minSdk = 24
-        targetSdk = 37
+        minSdk = 26
+        // Winlator runs programs (Box64, Wine) that it unpacks into the app's own storage.
+        // Android allows that only to apps that target API 28 or lower, as Winlator itself does.
+        targetSdk = 28
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
@@ -71,6 +73,11 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    packaging {
+        // Winlator starts some of its native libraries as programs (PulseAudio), so they must
+        // be extracted to disk on install rather than read from inside the APK.
+        jniLibs.useLegacyPackaging = true
+    }
 }
 
 kotlin {
@@ -84,6 +91,7 @@ rust {
 }
 
 dependencies {
+    implementation(project(":winlator"))
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")

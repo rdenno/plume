@@ -1,0 +1,62 @@
+# Winlator in Plume
+
+This module is [Winlator](https://github.com/brunodev85/winlator) 11.3 by BrunoSX, built into
+Plume's Android app as a library so that Plume can run Windows games itself. It is licensed
+under the GNU LGPL 2.1 (see [LICENSE](LICENSE)); Plume's changes to it are under the same
+licence and are listed below.
+
+Source: `brunodev85/winlator-app` at commit `d8a1a25084afa1530e76cf2739b8aa730624b7f3`
+("app: Bump version code to 34"), the commit the `v11.3.0` release of `brunodev85/winlator`
+pins. `src/main/{java,cpp,res,jniLibs}` and the small assets are copied unchanged except
+where noted here.
+
+## Where the large archives come from
+
+Winlator's `.tzst` assets (Wine and its system files, Box64, graphics drivers, DXVK/VKD3D,
+Windows components: about 150 MB) are not in this repository or in Plume's APK. The first
+time they are needed, `com.winlator.plume.RuntimePack` downloads the official
+`Winlator_11.3.apk` from the `v11.3.0` release on GitHub, checks it against the pinned
+SHA-256 (`5593adf0…30dc`), and copies its `assets/**.tzst` into `files/winlator-pack/`. Those
+files are byte for byte the ones in the source tree above (checked when this was set up).
+Everything else in `assets/` is in the APK.
+
+## Changes from upstream
+
+- **Package and paths.** Winlator's system files are compiled for
+  `/data/data/com.winlator/files/rootfs`: the ELF interpreter, library paths, fontconfig and
+  more name it (454 places, all with that exact prefix). Plume keeps them at
+  `/data/data/dev.plume.launcher/rootfs`, which has the same length, and
+  `plume/PathPatcher` rewrites the prefix byte for byte while archives are unpacked (file
+  contents and symbolic link targets). `RootFS.find`, `AppUtils.INTERNAL_STORAGE` and the
+  three paths in `cpp/*/include/{gladio,vortek,winlator}.h` point at Plume's package. This
+  only works in an app with the id `dev.plume.launcher`; `PlumeRuntime` refuses otherwise.
+- **Archives** are read through `RuntimePack.open` (`TarCompressorUtils`, `FileUtils`), which
+  prefers the downloaded pack and falls back to the APK's assets.
+- **Manifest.** A library manifest: no launcher entry, every component in a separate `:game`
+  process and task, the `FileProvider` renamed to `core/WinlatorFileProvider` with authority
+  `<applicationId>.winlator.FileProvider` (so it cannot clash with Plume's provider or an
+  installed Winlator), `res/xml/file_paths.xml` renamed to `winlator_file_paths.xml`.
+- **Headless setup.** `RootFSInstaller.installSync` (the system files without the progress
+  dialog) and a public `ContainerManager.createContainer`, used by `plume/PlumeRuntime`.
+- **Starting a game from Plume** (`XServerDisplayActivity`, intent extra `plume_game_id`): the
+  arguments come from `plume_exec_args` and the file name is never split at a space, and
+  when the game ends the activity closes and its process exits instead of restarting into
+  Winlator's file manager, which returns the user to Plume.
+- **Added** `plume/` (`PlumeRuntime`, `RuntimePack`, `PathPatcher`), `consumer-rules.pro`
+  (keep rules for Plume's minified release build) and `res/raw/winlator_keep.xml`.
+
+## Why Plume targets API 28
+
+Winlator runs Box64 and Wine from the files it unpacks into app storage. Android forbids
+executing app-private files for apps that target API 29 or later, so Winlator targets 28, and
+so does Plume's app (`app/build.gradle.kts`). Plume's own code does not depend on newer
+target behaviour; shared storage access uses the storage permission accordingly.
+
+## Updating to a newer Winlator
+
+1. Copy the new `app/src/main` over `src/main` (leave out `assets/**.tzst`) and re-apply the
+   changes above (search for `Plume` in the sources).
+2. Check that every compiled-in path still has the form `/data/data/com.winlator/files/rootfs`
+   (unpack the `.tzst` files and grep for `com.winlator`).
+3. Update `RuntimePack.VERSION`, `URL`, `SHA256` and `SIZE`. A new `VERSION` downloads the new
+   pack, and `RootFSInstaller.LATEST_VERSION` decides whether the system files are reinstalled.

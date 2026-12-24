@@ -270,6 +270,13 @@ const androidStatus = {
     { id: "gamenative", name: "GameNative", installed: true, direct: true },
     { id: "gamehub", name: "GameHub", installed: true, direct: false },
   ],
+  // `?runtime=ready|preparing|failed`: the built-in Windows runtime's state.
+  runtime: {
+    supported: true, unsupported_reason: null,
+    preparing: q.get("runtime") === "preparing", ready: q.get("runtime") === "ready",
+    stage: q.get("runtime") === "preparing" ? "download" : "", done: 61 * 1024 * 1024, total: 157728899,
+    error: q.get("runtime") === "failed" ? "Downloading Winlator 11.3 failed: HTTP 503" : null, running: false,
+  },
 };
 
 async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
@@ -281,7 +288,8 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
   switch (cmd) {
     case "platform_info": return { android };
     case "android_status": return androidStatus;
-    case "android_request_storage": case "android_request_install_permission": return null;
+    case "android_request_storage": case "android_request_install_permission": case "android_open_runtime_settings": return null;
+    case "android_prepare_runtime": return { ...androidStatus.runtime, preparing: true, stage: "download", error: null };
     case "save_reach": return a.id === "nebula-drifter" ? "sandboxed" : "reachable";
     case "get_launch_args":
       return { big_picture: q.has("bp"), forced: q.has("bp"), play: q.get("play") };
