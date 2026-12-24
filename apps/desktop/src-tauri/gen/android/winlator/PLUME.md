@@ -59,7 +59,10 @@ Everything else in `assets/` is in the APK.
   Android 17 that lands elsewhere and loading `libvortekrenderer.so` crashes the game process
   (SIGILL). It now reads the address from the linker's symbol table and gives up cleanly if it
   is not there. Its `mprotect` of a stack page (meant for the function) is removed: Android
-  refuses executable stacks.
+  refuses executable stacks. `src/hook/hook_impl.cpp` checks that the bypass loaded before
+  using it: GameNative's patch `0002-hook-impl-check-linkernsbypass-before-use.patch`
+  ([utkarshdalal/GameNative](https://github.com/utkarshdalal/GameNative), GPL-3.0), which
+  fixed the same Android 17 crash its own way.
 - **Added** `plume/` (`PlumeRuntime`, `RuntimePack`, `PathPatcher`), `consumer-rules.pro`
   (keep rules for Plume's minified release build) and `res/raw/winlator_keep.xml`.
 

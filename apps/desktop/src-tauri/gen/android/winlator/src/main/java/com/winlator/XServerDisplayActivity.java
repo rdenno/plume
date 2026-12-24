@@ -524,6 +524,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             envVars.putAll(container.getEnvVars());
             if (shortcut != null) envVars.putAll(shortcut.getExtra("envVars"));
+            if (getIntent().hasExtra("plume_game_id")) {
+                // Plume: DXVK's warnings go to the game log (not to files in the game's folder),
+                // unless the container sets them.
+                EnvVars containerEnvVars = new EnvVars(container.getEnvVars());
+                if (!containerEnvVars.has("DXVK_LOG_LEVEL")) envVars.put("DXVK_LOG_LEVEL", "warn");
+                if (!containerEnvVars.has("DXVK_LOG_PATH")) envVars.put("DXVK_LOG_PATH", "none");
+            }
             if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1");
 
             String box64Preset = shortcut != null ? shortcut.getExtra("box64Preset", container.getBox64Preset()) : container.getBox64Preset();
