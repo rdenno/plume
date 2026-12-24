@@ -65,6 +65,14 @@ class UrlArgs {
   lateinit var url: String
 }
 
+@InvokeArg
+class KeepInstallingArgs {
+  var active: Boolean = false
+  var title: String? = null
+  var text: String? = null
+  var percent: Int = -1
+}
+
 /**
  * The Android side of Plume: package installs, compatibility app detection and launch, and
  * storage permissions. Called from Rust only (see `src/android.rs`).
@@ -84,6 +92,34 @@ class PlumePlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun canInstallPackages(): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packages.canRequestPackageInstalls()
+
+  private var askedNotifications = false
+
+  /** Keep the process alive (with a progress notification) while games install. */
+  @Command
+  fun keepInstalling(invoke: Invoke) {
+    val args = invoke.parseArgs(KeepInstallingArgs::class.java)
+    if (args.active) {
+      // Android 13+: the notification needs permission; installs carry on without it.
+      if (Build.VERSION.SDK_INT >= 33 && !askedNotifications &&
+        ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+      ) {
+        askedNotifications = true
+        ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7302)
+      }
+      try {
+        InstallService.show(activity, args.title, args.text, args.percent)
+      } catch (e: Exception) {
+        // Starting it is refused while Plume is in the background: the install goes on as
+        // long as the system lets it.
+        invoke.reject("could not keep installing in the background: ${e.message}")
+        return
+      }
+    } else {
+      InstallService.stop(activity)
+    }
+    invoke.resolve()
+  }
 
   @Command
   fun deviceInfo(invoke: Invoke) {

@@ -725,7 +725,54 @@ impl Plume {
         force_rehash: bool,
     ) -> Result<InstallReport> {
         let _guard = BusyGuard::acquire(&self.inner, id)?;
-        self.install_locked(id, progress, force_rehash).await
+        // Remembered until it ends, so an install cut short by closing the app (or the phone
+        // stopping it) is picked up again next time, with the files already downloaded.
+        self.inner.with_state(|s| {
+            s.installing.insert(
+                id.to_string(),
+                state::PendingInstall {
+                    verify: force_rehash,
+                    started_at: now_secs(),
+                },
+            );
+        })?;
+        let result = self.install_locked(id, progress, force_rehash).await;
+        // A lost connection is an interruption like any other; anything else (the game is
+        // gone, the disk is full) would only fail again.
+        let interrupted = matches!(&result, Err(Error::Unreachable(_) | Error::Http(_)));
+        if !interrupted {
+            self.inner.with_state(|s| {
+                s.installing.remove(id);
+            })?;
+        }
+        result
+    }
+
+    /// Installs that were started and did not finish, with whether each was a verify, oldest
+    /// first. Ones running now are left out.
+    pub fn interrupted_installs(&self) -> Vec<(String, bool)> {
+        let busy = self
+            .inner
+            .busy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut v: Vec<(String, bool, i64)> = self.inner.read_state(|s| {
+            s.installing
+                .iter()
+                .filter(|(id, _)| !busy.contains(*id))
+                .map(|(id, p)| (id.clone(), p.verify, p.started_at))
+                .collect()
+        });
+        v.sort_by_key(|(_, _, t)| *t);
+        v.into_iter().map(|(id, verify, _)| (id, verify)).collect()
+    }
+
+    /// Stop resuming an interrupted install (the user gave up on it).
+    pub fn forget_interrupted_install(&self, id: &str) -> Result<()> {
+        self.inner.with_state(|s| {
+            s.installing.remove(id);
+        })
     }
 
     /// [`Plume::install_impl`] for a caller that already holds the game's [`BusyGuard`].
@@ -842,6 +889,7 @@ impl Plume {
         self.inner.with_state(|s| {
             s.games.remove(id);
             s.files.remove(id);
+            s.installing.remove(id);
         })
     }
 

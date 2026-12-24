@@ -324,6 +324,23 @@ export interface GameView {
 
 export type InstallPhase = "planning" | "downloading" | "finalizing" | "done";
 
+/** An install running in this app (`active_installs`). */
+export interface ActiveInstall {
+  game_id: string;
+  title: string;
+  verify: boolean;
+  progress: InstallProgress | null;
+}
+
+/** An install starting or ending, also one this page did not start (a resumed one). */
+export interface InstallStateEvent {
+  game_id: string;
+  title: string;
+  verify: boolean;
+  state: "started" | "done" | "failed";
+  message: string | null;
+}
+
 export interface InstallProgress {
   game_id: string;
   phase: InstallPhase;

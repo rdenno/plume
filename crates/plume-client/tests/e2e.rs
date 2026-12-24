@@ -1345,3 +1345,45 @@ async fn goldberg_achievements_follow_the_player() {
     assert!(r.achievements_unlocked.is_empty());
     assert!(ui.0.lock().unwrap().is_empty());
 }
+
+/// An install cut short (here: the server went away) is remembered and picked up again; one
+/// that fails for good is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_interrupted_install_is_remembered_until_it_finishes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let library = make_library(tmp.path());
+    let data = tmp.path().join("sd");
+    let mut server = TestServer::start(&library, &data, 0);
+    let port = server.port;
+    let a = Device::new(tmp.path(), "a", &server.url());
+    assert!(a.plume.interrupted_installs().is_empty());
+
+    server.stop();
+    let e = a
+        .plume
+        .install(GAME, NullProgress::arc())
+        .await
+        .unwrap_err();
+    assert!(e.is_unreachable(), "{e}");
+    assert_eq!(
+        a.plume.interrupted_installs(),
+        vec![(GAME.to_string(), false)]
+    );
+
+    // As after an app restart: the server is back, the interrupted install runs again.
+    let _server = TestServer::start(&library, &data, port);
+    for (id, verify) in a.plume.interrupted_installs() {
+        assert!(!verify);
+        a.plume.install(&id, NullProgress::arc()).await.unwrap();
+    }
+    assert!(a.plume.interrupted_installs().is_empty());
+    assert_eq!(a.plume.installed().len(), 1);
+
+    // Failing for good (no such game) leaves nothing to resume.
+    assert!(a
+        .plume
+        .install("no-such-game", NullProgress::arc())
+        .await
+        .is_err());
+    assert!(a.plume.interrupted_installs().is_empty());
+}

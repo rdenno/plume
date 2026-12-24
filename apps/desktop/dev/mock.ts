@@ -362,6 +362,7 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
       wishlistItems.push(w);
       return w;
     }
+    case "active_installs": return [];
     case "install": case "verify": {
       // Report part of an install and stay there, so the progress UI can be looked at.
       await sleep(100);

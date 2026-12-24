@@ -42,6 +42,18 @@ pub(crate) struct State {
     /// Finished play sessions not uploaded yet, per game id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pending_sessions: BTreeMap<String, Vec<plume_core::playtime::PlaySession>>,
+    /// Installs started and not finished, by game id: the app was closed or lost the server
+    /// part-way. They are resumed with what is already on disk.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub installing: BTreeMap<String, PendingInstall>,
+}
+
+/// An install or verify under way.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct PendingInstall {
+    #[serde(default)]
+    pub verify: bool,
+    pub started_at: i64,
 }
 
 /// `State` plus its file location.
