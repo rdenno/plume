@@ -38,6 +38,7 @@ file, built-in defaults.
 | `[unpack] run_installers` | n/a | n/a | `false` | Install [repacks](#repacks) by running their installer (under Wine on Linux) |
 | `[unpack] wine` / `xvfb_run` | n/a | n/a | `wine` / `xvfb-run` | Wine, and the virtual display it runs installers in (not used when `DISPLAY` is set) |
 | `[unpack] installer_timeout_secs` | n/a | n/a | `14400` (4 h) | How long one installer may run |
+| `[unpack] installer_stall_secs` | n/a | n/a | `1800` (30 min) | Stop an installer that has written nothing for this long (`0`: never) |
 
 A commented example is in [`examples/server/plume-server.toml`](../examples/server/plume-server.toml).
 Generate a token with `openssl rand -hex 24`. The `[metadata]`, `[ludusavi]` and `[discover]`
@@ -48,7 +49,8 @@ tables also accept undocumented endpoint overrides (`igdb_base_url`, `twitch_tok
 
 Both features work with no configuration. The server needs outbound HTTPS to
 `raw.githubusercontent.com` (Ludusavi manifest), `store.steampowered.com` and Steam's CDN, and
-optionally `api.igdb.com`, `id.twitch.tv` and `images.igdb.com`. Everything is fetched by the
+optionally `api.igdb.com`, `id.twitch.tv` and `images.igdb.com`, and for
+[expected game sizes](#expected-game-sizes) `api.steamcmd.net` and `api.gog.com`. Everything is fetched by the
 server; clients never contact these services. Nothing blocks startup or scans if they are
 unreachable.
 
@@ -184,7 +186,18 @@ in it belongs to the source.
 With `[unpack] run_installers = true` the unpack worker runs the installer unattended with its
 default choices (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /SP- /DIR=...`), waits for it
 (at most `installer_timeout_secs`), and the installed folder becomes the game, minus the
-uninstaller. A non-zero exit code or an empty install marks the game `failed`. On Linux this runs
+uninstaller. A non-zero exit code or an empty install marks the game `failed`, and so does an installer
+that writes nothing for `installer_stall_secs`: a repack's own error box (a damaged download, a
+full disk) waits for a click that never comes. Wine runs with a UTF-8 locale, so files with
+non-ASCII names can be created.
+
+After unpacking, a repack often starts helpers that wait for a click: QuickSFV, which checks the
+installed files against the repack's `.md5` list, and redistributable installers (DirectX, Visual
+C++, .NET). Plume watches the processes of the installer's own Wine prefix: when QuickSFV starts it
+checks the `.md5` list itself and ends QuickSFV (a file that does not match fails the game with its
+name), and it ends redistributable installers, which would only install into the throwaway
+prefix. The installer then finishes and the game is added. (Linux only; a Windows server runs the
+installer directly.) On Linux this runs
 under Wine in a virtual display (`xvfb-run`): build the image with
 `docker build --build-arg WINE=true` (about 2 GB more: 32-bit Wine, which Inno Setup installers
 need, and Xvfb). Each install gets a new Wine prefix, deleted afterwards. On a Windows server the
@@ -216,7 +229,7 @@ Status (`GameInfo.source.status`, shown by `plume games` and the apps):
 | Status | Meaning |
 | --- | --- |
 | `pending` | queued |
-| `unpacking` | being extracted |
+| `unpacking` | being extracted or installed; `source.progress` says how far it is |
 | `failed` | extraction error (`source.message`); retried after a server restart or when the files change |
 | `unsupported` | format recognised but the tool is missing (message says which) |
 | `ready` | installable |
@@ -396,6 +409,33 @@ refresh_days = 14
 
 Neither ProtonDB nor the Deck report has a documented API (they are what those sites' own pages
 use), so a change on their side can stop the lookups; a source that fails keeps its last answer.
+
+## Expected game sizes
+
+Discover pages and the wishlist show how big a game is before you add or download it. The server
+looks it up by store id, with no key, and says where the number comes from:
+
+| Shown as | Source |
+| --- | --- |
+| `52.3 GB installed` | Steam's own file lists, through [steamcmd.net](https://www.steamcmd.net) (a community service) |
+| `about 60 GB` | the "Storage" line of the Steam page's system requirements, when the first has no answer |
+| `107 GB download` | GOG's Windows installer, for games not on Steam |
+
+Sizes are for the Windows build in English; DLC is listed apart. A size is looked up when a store
+page is opened, and for wishlist items in the background; it is kept and looked up again after
+`refresh_days`. Browsing sends no size requests: lists show only sizes already known.
+
+The same number drives the progress bar of a game being installed from a repack or a GOG installer,
+which do not say how much they will write. It is an estimate (a repack may hold DLC or leave
+languages out), so it stops at 99 % until the installer is done. Zip and 7z archives list their
+contents, so their progress is exact; for `.rar` and compressed `.tar` files only the amount written
+so far is shown.
+
+```toml
+[sizes]
+enabled = true      # look up expected sizes
+refresh_days = 30
+```
 
 ## Library layout
 

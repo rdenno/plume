@@ -89,6 +89,21 @@ pub async fn request_install_permission(app: &AppHandle) -> Result<(), String> {
     run(app, "requestInstallPermission", json!({})).await
 }
 
+/// Keep Plume running in the background while games install (a foreground service with a
+/// progress notification), or let it go when `what` is `None`. `percent` < 0: not known yet.
+pub async fn keep_installing(
+    app: &AppHandle,
+    what: Option<(&str, &str, i32)>,
+) -> Result<(), String> {
+    let args = match what {
+        Some((title, text, percent)) => json!({
+            "active": true, "title": title, "text": text, "percent": percent,
+        }),
+        None => json!({ "active": false }),
+    };
+    run(app, "keepInstalling", args).await
+}
+
 pub async fn open_url(app: &AppHandle, url: &str) -> Result<(), String> {
     run(app, "openUrl", json!({ "url": url })).await
 }

@@ -1511,6 +1511,7 @@ fn fake_wine(dir: &Path, exit: u8) -> (String, String) {
             r#"d="$WINEPREFIX/dosdevices"
 if [ "$1" = wineboot ]; then mkdir -p "$d" && ln -sfn / "$d/z:"; exit 0; fi
 [ -e "$d/z:" ] && {{ echo "z: still mapped" >&2; exit 9; }}
+[ "$LC_ALL" = C.UTF-8 ] || {{ echo "not UTF-8" >&2; exit 6; }}
 [ -f "$d/d:/fitgirl-01.bin" ] || {{ echo "no d:" >&2; exit 8; }}
 for a in "$@"; do case "$a" in /DIR=E:\\*) sub="${{a#/DIR=E:\\}}";; esac; done
 [ -n "$sub" ] || exit 7
@@ -1578,4 +1579,213 @@ async fn a_failing_repack_installer_marks_the_game_failed() {
     let g = &games[0];
     assert_eq!(g.source.status, UnpackStatus::Failed);
     assert!(g.source.message.as_deref().unwrap().contains("exit code 2"));
+}
+
+/// While a repack's installer runs, the game shows how much of its expected size is there. The
+/// size comes from its store ids, here those of the wish with its title.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_running_installer_reports_its_progress() {
+    use axum::{routing::get, Json, Router};
+    let store = common::spawn_router(Router::new().route(
+        "/v1/info/77",
+        get(|| async {
+            Json(
+                serde_json::json!({"data": {"77": {"depots": {"78": {"manifests":
+                {"public": {"size": "4000"}}}}}}}),
+            )
+        }),
+    ))
+    .await;
+    let tools = tempfile::tempdir().unwrap();
+    let go = tools.path().join("go");
+    let wine = tools.path().join("wine");
+    script(
+        &wine,
+        &format!(
+            r#"d="$WINEPREFIX/dosdevices"
+if [ "$1" = wineboot ]; then mkdir -p "$d"; exit 0; fi
+mkdir -p "$d/e:/game" && head -c 1000 /dev/zero > "$d/e:/game/a.pak"
+n=0; while [ ! -e '{go}' ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done
+echo game > "$d/e:/game/Game.exe""#,
+            go = go.display()
+        ),
+    );
+    let xvfb = tools.path().join("xvfb-run");
+    script(&xvfb, "[ \"$1\" = -a ] && shift\nexec \"$@\"");
+    let (wine, xvfb) = (wine.display().to_string(), xvfb.display().to_string());
+    let s = TestServer::start_full(
+        |_| {},
+        |_| {},
+        |c| {
+            c.unpack.run_installers = true;
+            c.unpack.wine = wine.clone();
+            c.unpack.xvfb_run = xvfb.clone();
+            c.sizes.enabled = true;
+            c.sizes.steamcmd_base_url = Some(store.clone());
+        },
+    )
+    .await;
+    s.client
+        .post(s.url("/wishlist"))
+        .json(&serde_json::json!({"title": "Snufkin", "steam_appid": 77}))
+        .send()
+        .await
+        .unwrap();
+    write_repack(&s.library, "Snufkin [FitGirl Repack]");
+    s.state.scan().await.unwrap();
+
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    let id = games[0].id.clone();
+    let mut seen = None;
+    for _ in 0..100 {
+        let p = info(&s, &id).await.source.progress;
+        if p.as_ref().is_some_and(|p| p.percent.is_some()) {
+            seen = p;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    std::fs::write(&go, b"").unwrap();
+    assert_eq!(
+        seen,
+        Some(UnpackProgress {
+            phase: UnpackPhase::Installing,
+            percent: Some(25),
+            estimated: true,
+            bytes_done: 1000,
+            bytes_total: Some(4000),
+        })
+    );
+    idle(&s).await;
+    let g = info(&s, &id).await;
+    assert_eq!(g.source.status, UnpackStatus::Ready);
+    assert_eq!(g.source.progress, None);
+}
+
+/// An installer that writes a little and then waits on an error box nobody can click.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stalled_repack_installer_is_stopped() {
+    let tools = tempfile::tempdir().unwrap();
+    let wine = tools.path().join("wine");
+    script(
+        &wine,
+        r#"d="$WINEPREFIX/dosdevices"
+if [ "$1" = wineboot ]; then mkdir -p "$d"; exit 0; fi
+mkdir -p "$d/e:/game" && echo part > "$d/e:/game/half.pak"
+exec sleep 60"#,
+    );
+    let xvfb = tools.path().join("xvfb-run");
+    script(&xvfb, "[ \"$1\" = -a ] && shift\nexec \"$@\"");
+    let started = std::time::Instant::now();
+    let s = TestServer::start_full(
+        |lib| write_repack(lib, "Stuck [FitGirl Repack]"),
+        |_| {},
+        |c| {
+            c.unpack.run_installers = true;
+            c.unpack.wine = wine.to_string_lossy().into_owned();
+            c.unpack.xvfb_run = xvfb.to_string_lossy().into_owned();
+            c.unpack.installer_stall_secs = 2;
+        },
+    )
+    .await;
+    idle(&s).await;
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    let g = &games[0];
+    assert_eq!(g.source.status, UnpackStatus::Failed);
+    assert!(
+        g.source
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("wrote nothing"),
+        "{:?}",
+        g.source.message
+    );
+}
+
+/// Fake Wine for a FitGirl-style install: unpacks a game with its checksum list, then starts
+/// QuickSFV and the DirectX web installer, which (like the real ones) wait for a click.
+#[cfg(target_os = "linux")]
+fn fake_wine_with_helpers(dir: &Path, damaged: bool) -> (String, String) {
+    let wine = dir.join("wine");
+    let sum = if damaged {
+        "00000000000000000000000000000000"
+    } else {
+        "$(md5sum \"$g/Game.exe\" | cut -d' ' -f1)"
+    };
+    std::fs::write(
+        &wine,
+        format!(
+            r#"#!/bin/bash
+d="$WINEPREFIX/dosdevices"
+if [ "$1" = wineboot ]; then mkdir -p "$d"; exit 0; fi
+g="$d/e:/game"; mkdir -p "$g/_Redist"; echo game > "$g/Game.exe"
+printf '%s *..\\Game.exe\r\n' "{sum}" > "$g/_Redist/fitgirl.md5"
+(exec -a 'E:\game\_Redist\QuickSFV.exe' sleep 300) & wait $!
+(exec -a 'C:\users\plume\Temp\dx\dxwebsetup.exe' sleep 300) & wait $!
+exit 0
+"#
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&wine, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let xvfb = dir.join("xvfb-run");
+    script(&xvfb, "[ \"$1\" = -a ] && shift\nexec \"$@\"");
+    (
+        wine.to_string_lossy().into_owned(),
+        xvfb.to_string_lossy().into_owned(),
+    )
+}
+
+#[cfg(target_os = "linux")]
+async fn install_with_helpers(damaged: bool) -> (GameInfo, Vec<String>, Duration) {
+    let tools = tempfile::tempdir().unwrap();
+    let (wine, xvfb) = fake_wine_with_helpers(tools.path(), damaged);
+    let started = std::time::Instant::now();
+    let s = TestServer::start_full(
+        |lib| write_repack(lib, "Helpers [FitGirl Repack]"),
+        |_| {},
+        |c| {
+            c.unpack.run_installers = true;
+            c.unpack.wine = wine.clone();
+            c.unpack.xvfb_run = xvfb.clone();
+        },
+    )
+    .await;
+    idle(&s).await;
+    let games: Vec<GameInfo> = s.get("/games").send().await.unwrap().json().await.unwrap();
+    let g = games.into_iter().next().unwrap();
+    let paths = if g.source.status == UnpackStatus::Ready {
+        manifest_paths(&s, &g.id).await
+    } else {
+        Vec::new()
+    };
+    (g, paths, started.elapsed())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_repacks_checks_and_redistributables_do_not_hold_up_the_install() {
+    let (g, paths, took) = install_with_helpers(false).await;
+    assert_eq!(
+        g.source.status,
+        UnpackStatus::Ready,
+        "{:?}",
+        g.source.message
+    );
+    assert!(paths.contains(&"Game.exe".to_string()), "{paths:?}");
+    assert!(took < Duration::from_secs(25), "{took:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_damaged_repack_install_fails_its_checksums() {
+    let (g, _, _) = install_with_helpers(true).await;
+    assert_eq!(g.source.status, UnpackStatus::Failed);
+    let m = g.source.message.unwrap_or_default();
+    assert!(m.contains("do not match") && m.contains("Game.exe"), "{m}");
 }

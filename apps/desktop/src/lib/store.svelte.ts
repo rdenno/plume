@@ -6,7 +6,7 @@ import { enableBack } from "./back";
 import { prefs } from "./prefs.svelte";
 import { hostPlatform } from "./format";
 import type {
-  Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, LaunchArgs,
+  Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, InstallStateEvent, LaunchArgs,
   LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem, AchievementNotice,
   DeviceCommand,
 } from "./types";
@@ -133,6 +133,13 @@ class Store {
       const cur = this.activity[p.game_id];
       if (cur?.kind === "installing") this.activity[p.game_id] = { ...cur, progress: p };
     });
+    // Installs this page did not start itself: resumed after the app was closed part-way.
+    await listen<InstallStateEvent>("install-state", (e) => void this.installState(e.payload));
+    try {
+      for (const a of await api.activeInstalls()) {
+        this.activity[a.game_id] = { kind: "installing", progress: a.progress, verify: a.verify };
+      }
+    } catch { /* an older shell, or no server yet */ }
     await listen<DeviceCommand>("remote-command", (e) => this.remoteCommand(e.payload));
     await listen<string>("device-id", (e) => { if (this.config) this.config.device_id = e.payload; });
     await listen<string[]>("games-found", (e) => void this.gamesFound(e.payload));
@@ -202,6 +209,12 @@ class Store {
       if (document.visibilityState !== "visible" || this.setupPending || this.loading) return;
       void this.quietRefresh();
     }, 60_000);
+    // Follow a running unpack job more closely, so its progress moves.
+    setInterval(() => {
+      if (document.visibilityState !== "visible" || this.setupPending || this.loading) return;
+      if (!this.games.some((g) => ["pending", "unpacking"].includes(g.info.source?.status ?? "ready"))) return;
+      api.listGames().then((g) => (this.games = g)).catch(() => {});
+    }, 5_000);
   }
 
   /** Whether installed games update by themselves (default: yes, except on Android). */
@@ -417,6 +430,22 @@ class Store {
     }
   }
 
+  /** Games whose install this page started and is waiting for (it reports those itself). */
+  private ownInstalls = new Set<string>();
+
+  private async installState(ev: InstallStateEvent) {
+    const id = ev.game_id;
+    if (ev.state === "started") {
+      if (!this.activity[id]) this.activity[id] = { kind: "installing", progress: null, verify: ev.verify };
+      return;
+    }
+    if (this.ownInstalls.has(id)) return;
+    delete this.activity[id];
+    if (ev.state === "done") this.toast("success", `${ev.title}: ${ev.verify ? "verification" : "install"} complete`);
+    else this.toast("error", `${ev.title}: ${ev.message ?? "install failed"}`);
+    await this.reloadGame(id);
+  }
+
   async install(id: string, verify = false) {
     const st = this.games.find((g) => g.info.id === id)?.info.source;
     if (st && st.status !== "ready") {
@@ -424,6 +453,7 @@ class Store {
       return;
     }
     this.activity[id] = { kind: "installing", progress: null, verify };
+    this.ownInstalls.add(id);
     try {
       await (verify ? api.verify(id) : api.install(id));
       delete this.updateFailures[id];
@@ -431,6 +461,7 @@ class Store {
     } catch (e) {
       this.fail(e);
     } finally {
+      this.ownInstalls.delete(id);
       delete this.activity[id];
       await this.reloadGame(id);
     }

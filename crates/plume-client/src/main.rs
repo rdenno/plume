@@ -508,6 +508,14 @@ fn game_state(g: &GameView) -> String {
     let src = &g.info.source;
     if src.status != UnpackStatus::Ready {
         let label = format!("{:?}", src.status).to_lowercase();
+        if let Some(p) = &src.progress {
+            let phase = format!("{:?}", p.phase).to_lowercase();
+            return match p.percent {
+                Some(n) if p.estimated => format!("{phase}: about {n}%"),
+                Some(n) => format!("{phase}: {n}%"),
+                None => phase,
+            };
+        }
         return match &src.message {
             Some(m) if !m.is_empty() => format!("{label}: {m}"),
             _ => label,

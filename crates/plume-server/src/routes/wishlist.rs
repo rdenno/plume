@@ -7,16 +7,18 @@ use plume_core::api::{events, NewWishlistItem, WishlistItem, WishlistPatch};
 use serde_json::json;
 
 use crate::error::{AppError, AppResult};
-use crate::{db, AppState};
+use crate::{db, sizes, AppState};
 
 pub async fn list(State(state): State<AppState>) -> AppResult<Json<Vec<WishlistItem>>> {
     let rows = db::list_wishlist(state.db()).await?;
     let mut progress = db::list_progress(state.db(), chrono::Utc::now().timestamp()).await?;
+    let sizes = sizes::all(state.db()).await?;
     Ok(Json(
         rows.into_iter()
             .map(|r| {
                 let mut item: WishlistItem = r.into();
                 item.progress = with_progress(&item, &mut progress);
+                item.size = sizes.get(item.steam_appid, item.gog_id);
                 item
             })
             .collect(),
@@ -48,6 +50,7 @@ pub async fn create(
         .ok_or_else(|| AppError::Internal(anyhow::anyhow!("inserted wishlist row vanished")))?
         .into();
     state.webhooks().fire(events::WISHLIST_ADDED, json!(item));
+    state.sizes().wake();
     Ok((StatusCode::CREATED, Json(item)))
 }
 

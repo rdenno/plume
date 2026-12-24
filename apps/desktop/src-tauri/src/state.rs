@@ -21,6 +21,17 @@ pub struct AppState {
     pub art: Mutex<ArtCache>,
     /// Wakes the remote management task (after settings changed).
     pub sync_now: Notify,
+    /// Installs running in this app, with their title and latest progress, so a page opened
+    /// (or reloaded) in the middle of one can show it.
+    pub installs: Mutex<HashMap<String, ActiveInstall>>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ActiveInstall {
+    pub game_id: String,
+    pub title: String,
+    pub verify: bool,
+    pub progress: Option<plume_client::InstallProgress>,
 }
 
 impl AppState {
@@ -65,6 +76,7 @@ impl AppState {
             request_seq: AtomicU64::new(1),
             art: Mutex::new(ArtCache::new(256, 96 * 1024 * 1024)),
             sync_now: Notify::new(),
+            installs: Mutex::new(HashMap::new()),
         }
     }
 

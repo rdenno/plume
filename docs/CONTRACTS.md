@@ -397,6 +397,11 @@ root. Guard against zip-slip/absolute paths/symlinks out of root, and cap total 
 size (config `max_unpack_bytes`, default 512 GiB). Config `[unpack] enabled = true`,
 `dir` (default `<data_dir>/unpacked`), `delete_source_after = false`, tool paths
 `innoextract = "innoextract"`, `sevenzip = "7z"`, `unrar = "unrar"`.
+While a job runs, `GameSource.progress: Option<UnpackProgress>` (`phase: UnpackPhase`
+`unpacking` | `installing`, `percent: Option<u8>` capped at 99, `estimated`, `bytes_done`,
+`bytes_total: Option<u64>`) says how far its current step is. The step's directory is measured
+every few seconds; the total is the archive's own listing (zip, 7z), the source's size (iso, tar),
+or for the game's installer the size its store gives (§5.4), else unknown.
 The scanner then treats the unpacked dir as the game root (manifest, files, cover lookup
 in the original dir's `.plume/` still works).
 Dockerfile: install `innoextract p7zip-full` (and `unrar-free` if available) in runtime.
@@ -452,6 +457,13 @@ title, ids, cover_url, store_url) — idempotent (returns existing).
 Config `[discover] enabled = true, country = "US", locale = "en-US",
 gog = true, steam = true, gog_catalog_base_url, gog_api_base_url` (+ steam bases reuse).
 Wishlist fulfilment also matches `gog_id`.
+Expected sizes: `DiscoverItem.size` / `WishlistItem.size: Option<GameSize>` (`kind: SizeKind`
+`installed` | `download` | `stated`, `bytes`, `download_bytes`, `dlc_bytes`, `checked_at`), kept in
+`game_sizes`. Sources in order: `https://api.steamcmd.net/v1/info/<appid>` (public depots; Windows,
+English, DLC apart), the "Storage" line of `appdetails`, then for games without a Steam size
+`https://api.gog.com/products/<id>?expand=downloads`. Only the detail route, a background pass over
+the wishlist and a running unpack job look sizes up; lists show what is kept. Config `[sizes]
+enabled = true, refresh_days = 30` (+ base URLs).
 
 ### 5.5 Client facade additions
 ```rust

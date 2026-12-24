@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  Config, ServerInfo, GameView, SaveRevision, WishlistItem, NewWishlistItem,
+  ActiveInstall, Config, ServerInfo, GameView, SaveRevision, WishlistItem, NewWishlistItem,
   ScanReport, ConflictChoice, PlayReport, SyncOutcome, ArtKind, GameInfo, MetadataCandidate,
   MetadataMatchRequest, SavePathReport, SteamStatus, SteamShortcutResult, LaunchArgs,
   AndroidStatus, SaveReach, BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
@@ -21,6 +21,7 @@ export const api = {
   game: (id: string) => invoke<GameView>("game", { id }),
   install: (id: string) => invoke<void>("install", { id }),
   verify: (id: string) => invoke<void>("verify", { id }),
+  activeInstalls: () => invoke<ActiveInstall[]>("active_installs"),
   uninstall: (id: string, removePrefix: boolean) => invoke<void>("uninstall", { id, removePrefix }),
   play: (id: string, skipSync = false) => invoke<PlayReport>("play", { id, skipSync }),
   syncSaves: (id: string) => invoke<SyncOutcome>("sync_saves", { id }),

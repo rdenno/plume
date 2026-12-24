@@ -59,6 +59,36 @@ pub struct Config {
     pub achievements: AchievementsConfig,
     /// ProtonDB / Steam Deck ratings.
     pub compat: CompatConfig,
+    /// Expected game sizes.
+    pub sizes: SizesConfig,
+}
+
+/// `[sizes]`: how big a game is before it is downloaded, by Steam app id or GOG id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SizesConfig {
+    pub enabled: bool,
+    /// Days before a size is looked up again.
+    pub refresh_days: u64,
+    /// Steam depot sizes. `None` = `https://api.steamcmd.net`.
+    pub steamcmd_base_url: Option<String>,
+    /// Override for tests. `None` = `[metadata] steam_store_base_url`, else
+    /// `https://store.steampowered.com`.
+    pub steam_store_base_url: Option<String>,
+    /// Override for tests. `None` = `[discover] gog_api_base_url`, else `https://api.gog.com`.
+    pub gog_api_base_url: Option<String>,
+}
+
+impl Default for SizesConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            refresh_days: 30,
+            steamcmd_base_url: None,
+            steam_store_base_url: None,
+            gog_api_base_url: None,
+        }
+    }
 }
 
 /// `[compat]`: Linux compatibility ratings (ProtonDB tier, Steam Deck review) by Steam app id.
@@ -237,6 +267,7 @@ impl Default for Config {
             unpack: UnpackConfig::default(),
             achievements: AchievementsConfig::default(),
             compat: CompatConfig::default(),
+            sizes: SizesConfig::default(),
         }
     }
 }
@@ -266,6 +297,9 @@ pub struct UnpackConfig {
     pub xvfb_run: String,
     /// How long one installer may run.
     pub installer_timeout_secs: u64,
+    /// Give up on an installer that has written nothing for this long: it is almost always
+    /// showing an error box nobody can click. 0 = never.
+    pub installer_stall_secs: u64,
 }
 
 impl Default for UnpackConfig {
@@ -282,6 +316,7 @@ impl Default for UnpackConfig {
             wine: "wine".into(),
             xvfb_run: "xvfb-run".into(),
             installer_timeout_secs: 4 * 3600,
+            installer_stall_secs: 30 * 60,
         }
     }
 }
@@ -317,6 +352,10 @@ impl Config {
             compat: CompatConfig {
                 enabled: false,
                 ..CompatConfig::default()
+            },
+            sizes: SizesConfig {
+                enabled: false,
+                ..SizesConfig::default()
             },
             ..Self::default()
         }

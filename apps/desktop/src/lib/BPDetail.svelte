@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { store } from "./store.svelte";
-  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, statusLabel, statusMessage } from "./format";
+  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, statusLabel, statusMessage, unpackLabel, unpackProgress } from "./format";
+  import UnpackBar from "./UnpackBar.svelte";
   import { pushLayer } from "./nav";
   import Art from "./Art.svelte";
   import type { ArtKind } from "./types";
@@ -14,6 +15,7 @@
   const ready = $derived(game ? isReady(game) : true);
   const gone = $derived(!!game?.removed_from_server);
   const st = $derived(info?.source?.status ?? "ready");
+  const unpacking = $derived(info ? unpackProgress(info) : null);
   const target = $derived(info ? launchTargetFor(info) : null);
   const busy = $derived(!!act || (!!game && !game.install && !ready));
   const md = $derived(info?.metadata ?? null);
@@ -86,7 +88,8 @@
           {#if info.achievements?.total}<span>🏆 {info.achievements.unlocked}/{info.achievements.total}</span>{/if}
         </p>
         {#if summary}<p class="summary">{summary}</p>{/if}
-        {#if !ready}<p class="notice {st}"><b>{statusLabel(st)}</b> {statusMessage(game)}</p>{/if}
+        {#if !ready}<p class="notice {st}"><b>{unpackLabel(info)}</b> {statusMessage(game)}</p>{/if}
+        {#if unpacking}<div class="unpacking"><UnpackBar p={unpacking} /></div>{/if}
         {#if target}<p class="launch">Launches <b>{target.exe.split("/").pop()}</b> · {launchSourceLabel(target.source)}</p>{/if}
         <p class="saves" class:auto={info.save_paths?.source && info.save_paths.source !== "none"}><span class="dot"></span>{saveStatus(info.save_paths?.source)}</p>
 
@@ -145,6 +148,7 @@
   .btn.big { padding: 16px 34px; font-size: 22px; border-radius: calc(14px * var(--rs)); transition: transform .14s, box-shadow .14s; }
   .play { min-width: 230px; }
   .btn:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / .4), 0 0 30px rgb(var(--accent-rgb) / .54117647); transform: scale(1.06); }
+  .unpacking { max-width: 560px; }
   .track { height: 10px; background: var(--bg); border-radius: var(--r-pill); overflow: hidden; border: 1px solid var(--line); max-width: 560px; }
   .fill { height: 100%; background: linear-gradient(90deg, var(--accent-dim), var(--accent)); }
   .shots { position: relative; display: flex; gap: 12px; flex: none; }

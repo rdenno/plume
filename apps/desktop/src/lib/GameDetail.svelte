@@ -2,7 +2,7 @@
   import { api } from "./api";
   import { store } from "./store.svelte";
   import type { GameView, SaveReach, SaveRevision, SavePathReport } from "./types";
-  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, short, statusLabel, statusMessage, when } from "./format";
+  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, short, statusLabel, statusMessage, unpackLabel, unpackProgress, when } from "./format";
   import { platformLabel } from "./icons";
   import Art from "./Art.svelte";
   import { theme } from "./theme.svelte";
@@ -10,6 +10,7 @@
   import { prefs } from "./prefs.svelte";
   import { backLayer } from "./back";
   import RemoteInstall from "./RemoteInstall.svelte";
+  import UnpackBar from "./UnpackBar.svelte";
   import Progress from "./Progress.svelte";
   import CompatChips from "./CompatChips.svelte";
 
@@ -20,6 +21,7 @@
   /** Deleted from the server but still installed here: only Uninstall works. */
   const gone = $derived(!!game.removed_from_server);
   const st = $derived(info.source?.status ?? "ready");
+  const unpacking = $derived(unpackProgress(info));
   const target = $derived(launchTargetFor(info));
   const busy = $derived(!!act || (!game.install && !ready));
   const md = $derived(info.metadata ?? null);
@@ -192,8 +194,9 @@
       <div class="notice {st}" role="status">
         {#if st === "unpacking" || st === "pending"}<span class="spin" aria-hidden="true"></span>{:else}<span class="ico" aria-hidden="true">{st === "failed" ? "✕" : "!"}</span>{/if}
         <div>
-          <strong>{statusLabel(st)}</strong>
+          <strong>{unpackLabel(info)}</strong>
           <p>{statusMessage(game)}</p>
+          {#if unpacking}<UnpackBar p={unpacking} />{/if}
           {#if info.source?.files?.length}<p class="muted files">{info.source.kind === "installer" ? "Installer" : "Archive"}: {info.source.files.join(", ")}</p>{/if}
         </div>
       </div>
@@ -374,11 +377,13 @@
   .link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: 12.5px; margin-left: auto; }
   .link:hover { text-decoration: underline; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  .progress { display: grid; gap: 6px; }
+  /* minmax(0, 1fr): a long file name must not widen the column past the page (phones). */
+  .progress { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .track { height: 8px; background: var(--bg-deep); border-radius: var(--r-pill); overflow: hidden; border: 1px solid var(--line); }
   .fill { height: 100%; background: linear-gradient(90deg, var(--accent-dim), var(--accent)); transition: width .2s; }
   .pinfo { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
-  .pinfo span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pinfo span:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pinfo span:last-child { flex: none; white-space: nowrap; }
   .confirm { background: var(--danger-bg); border: 1px solid var(--danger-line); border-radius: calc(10px * var(--rs)); padding: 12px; display: grid; gap: 10px; }
   .confirm p { margin: 0; }
   .check { display: flex; align-items: center; gap: 8px; }

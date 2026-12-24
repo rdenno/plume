@@ -11,6 +11,9 @@ use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+use plume_core::api::UnpackPhase;
+
+use super::progress::{Total, Watch};
 use crate::config::UnpackConfig;
 
 #[derive(Debug)]
@@ -707,7 +710,7 @@ fn run_installer(file: &Path, out: &Path, cfg: &UnpackConfig) -> Res<()> {
         if let Some(dir) = file.parent() {
             cmd.current_dir(dir);
         }
-        wait_with_timeout(cmd, timeout, &name, None)?
+        wait_with_timeout(cmd, timeout, &name, None, stall_watch(out, cfg), None)?
     } else {
         wine_install(file, out, cfg, timeout, &name)?
     };
@@ -734,10 +737,10 @@ fn run_installer(file: &Path, out: &Path, cfg: &UnpackConfig) -> Res<()> {
     }
     let tmp = out.with_extension("installed");
     let _ = fs::remove_dir_all(&tmp);
-    fs::rename(&installed, &tmp)?;
+    move_path(&installed, &tmp)?;
     reset_dir(out)?;
     fs::remove_dir(out)?;
-    fs::rename(&tmp, out)?;
+    move_path(&tmp, out)?;
     Ok(())
 }
 
@@ -787,6 +790,10 @@ fn wine_install(
         let base = |mut c: Command| {
             c.env("WINEPREFIX", &prefix)
                 .env("WINEDEBUG", "-all")
+                // Wine names files in the Unix locale's charset: without UTF-8, a file whose
+                // name is not ASCII ("Sigur Rós.mp3") cannot be created and the install fails.
+                .env("LANG", "C.UTF-8")
+                .env("LC_ALL", "C.UTF-8")
                 // No Mono / Gecko download prompts, no desktop menu entries.
                 .env("WINEDLLOVERRIDES", "mscoree,mshtml=;winemenubuilder.exe=d")
                 .env("XDG_CACHE_HOME", prefix.join(".cache"))
@@ -805,7 +812,14 @@ fn wine_install(
         };
         let mut init = wrap(&wine);
         init.arg("wineboot").arg("--init");
-        wait_with_timeout(init, std::time::Duration::from_secs(600), "wineboot", None)?;
+        wait_with_timeout(
+            init,
+            std::time::Duration::from_secs(600),
+            "wineboot",
+            None,
+            None,
+            None,
+        )?;
         // Only the installer's folder and the staging directory are visible as drives.
         let dosdevices = prefix.join("dosdevices");
         for d in ["z:", "d:", "e:"] {
@@ -820,7 +834,18 @@ fn wine_install(
             .arg(format!("/DIR=E:\\{INSTALL_SUBDIR}"))
             .current_dir(src);
         let log = prefix.join("installer.log");
-        wait_with_timeout(cmd, timeout, name, Some(&log))
+        let helpers = Helpers {
+            prefix: &prefix,
+            drives: [('d', src), ('e', out)],
+        };
+        wait_with_timeout(
+            cmd,
+            timeout,
+            name,
+            Some(&log),
+            stall_watch(out, cfg),
+            Some(&helpers),
+        )
     })();
     // Installers leave helpers running (wineserver, services): stop them, then drop the prefix.
     let mut kill = Command::new(&wine);
@@ -848,13 +873,235 @@ fn link_dir(_target: &Path, _link: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other("Wine drives need symlinks"))
 }
 
+// ---- a repack's post-install helpers --------------------------------------------------------
+
+/// How often the processes of an installer's Wine prefix are looked at.
+const HELPERS_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Redistributable installers (DirectX, Visual C++, .NET, ...) a repack runs after it unpacked
+/// the game. They would only install into the throwaway prefix, and they wait for clicks.
+const REDIST_NAMES: &[&str] = &[
+    "dxwebsetup",
+    "dxwsetup",
+    "dxsetup",
+    "directx",
+    "vcredist",
+    "vc_redist",
+    "vc-redist",
+    "dotnetfx",
+    "ndp4",
+    "netfx",
+    "windowsdesktop-runtime",
+    "dotnet-runtime",
+    "oalinst",
+    "physx",
+    "xnafx",
+];
+
+/// What a process of the installer's prefix is, by its Windows path.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Helper {
+    /// QuickSFV checking the installed files against the repack's `.md5` list: done, it shows
+    /// its result in a window that waits for a click.
+    Verifier,
+    Redist,
+}
+
+pub(crate) fn classify_helper(argv0: &str) -> Option<Helper> {
+    let lower = argv0.to_ascii_lowercase().replace('/', "\\");
+    let base = lower.rsplit('\\').next().unwrap_or(&lower);
+    if !base.ends_with(".exe") {
+        return None;
+    }
+    if base == "quicksfv.exe" {
+        return Some(Helper::Verifier);
+    }
+    let in_redist = [
+        "\\_redist\\",
+        "\\__redist\\",
+        "\\redist\\",
+        "\\_commonredist\\",
+    ]
+    .iter()
+    .any(|d| lower.contains(d));
+    (in_redist || REDIST_NAMES.iter().any(|n| base.starts_with(n))).then_some(Helper::Redist)
+}
+
+/// The installer's Wine prefix and its drives, to find and judge the helpers it starts.
+struct Helpers<'a> {
+    prefix: &'a Path,
+    drives: [(char, &'a Path); 2],
+}
+
+impl Helpers<'_> {
+    /// A Windows path (`E:\game\_Redist`) as a path on the server, for the mapped drives.
+    fn unix_path(&self, win: &str) -> Option<PathBuf> {
+        let mut chars = win.chars();
+        let letter = chars.next()?.to_ascii_lowercase();
+        if chars.next() != Some(':') {
+            return None;
+        }
+        let (_, root) = self.drives.iter().find(|(l, _)| *l == letter)?;
+        let rest = &win[2..];
+        let mut p = root.to_path_buf();
+        for part in rest.split(['\\', '/']).filter(|s| !s.is_empty()) {
+            if part == ".." {
+                return None;
+            }
+            p.push(part);
+        }
+        Some(p)
+    }
+
+    /// End the helpers running now. `Ok(true)` when one was handled; `Err` when the repack's
+    /// checksums show a damaged install.
+    fn handle(&self, handled: &mut std::collections::HashSet<u32>) -> Res<bool> {
+        let mut any = false;
+        for (pid, argv0) in prefix_processes(self.prefix) {
+            if handled.contains(&pid) {
+                continue;
+            }
+            let Some(kind) = classify_helper(&argv0) else {
+                continue;
+            };
+            handled.insert(pid);
+            any = true;
+            if kind == Helper::Verifier {
+                let dir = argv0
+                    .rsplit_once(['\\', '/'])
+                    .and_then(|(d, _)| self.unix_path(d));
+                match dir.map(|d| verify_md5_lists(&d, self.drives[1].1)) {
+                    Some(Ok(0)) | None => {
+                        tracing::warn!("repack checksum list not found; its check is skipped")
+                    }
+                    Some(Ok(n)) => tracing::info!(files = n, "repack checksums verified"),
+                    Some(Err(e)) => return Err(e),
+                }
+            } else {
+                tracing::info!(helper = %argv0, "skipping a repack's redistributable installer");
+            }
+            end_process(pid);
+        }
+        Ok(any)
+    }
+}
+
+/// Processes running in `prefix` (by their `WINEPREFIX`), with their first argument: the
+/// Windows path of the program under Wine.
+#[cfg(target_os = "linux")]
+fn prefix_processes(prefix: &Path) -> Vec<(u32, String)> {
+    let want = format!("WINEPREFIX={}", prefix.display()).into_bytes();
+    let Ok(rd) = fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    rd.flatten()
+        .filter_map(|e| {
+            let pid: u32 = e.file_name().to_str()?.parse().ok()?;
+            let env = fs::read(e.path().join("environ")).ok()?;
+            if !env.split(|b| *b == 0).any(|v| v == want.as_slice()) {
+                return None;
+            }
+            let cmd = fs::read(e.path().join("cmdline")).ok()?;
+            let argv0 = cmd.split(|b| *b == 0).next()?;
+            Some((pid, String::from_utf8_lossy(argv0).into_owned()))
+        })
+        .collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn prefix_processes(_prefix: &Path) -> Vec<(u32, String)> {
+    Vec::new()
+}
+
+#[cfg(unix)]
+fn end_process(pid: u32) {
+    if let Ok(pid) = i32::try_from(pid) {
+        // SAFETY: kill(2) only sends a signal; the pid belongs to this installer's prefix.
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn end_process(_pid: u32) {}
+
+/// Check the files listed in every `.md5` file of `dir` (QuickSFV's lists: `<md5> *<path>`,
+/// paths relative to the list, Windows separators). Files must lie inside `root`. Returns how
+/// many were checked.
+pub(crate) fn verify_md5_lists(dir: &Path, root: &Path) -> Res<usize> {
+    use md5::{Digest, Md5};
+    let root = root.canonicalize()?;
+    let mut checked = 0;
+    let mut bad: Vec<String> = Vec::new();
+    let lists = fs::read_dir(dir)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("md5")));
+    for list in lists {
+        let text = String::from_utf8_lossy(&fs::read(&list)?).into_owned();
+        for line in text.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+                continue;
+            }
+            let Some((want, name)) = line.split_once(char::is_whitespace) else {
+                continue;
+            };
+            let name = name.trim_start().trim_start_matches('*').replace('\\', "/");
+            let path = dir.join(&name);
+            let ok = path
+                .canonicalize()
+                .ok()
+                .filter(|p| p.starts_with(&root))
+                .and_then(|p| {
+                    let mut f = File::open(p).ok()?;
+                    let mut h = Md5::new();
+                    std::io::copy(&mut f, &mut h).ok()?;
+                    Some(hex::encode(h.finalize()))
+                })
+                .is_some_and(|got| got.eq_ignore_ascii_case(want));
+            checked += 1;
+            if !ok {
+                bad.push(name);
+            }
+        }
+    }
+    if bad.is_empty() {
+        return Ok(checked);
+    }
+    let shown: Vec<&str> = bad.iter().take(3).map(String::as_str).collect();
+    Err(UnpackError::failed(format!(
+        "{} of {checked} installed files do not match the repack's checksums ({}{}): the \
+         download is damaged",
+        bad.len(),
+        shown.join(", "),
+        if bad.len() > 3 { ", ..." } else { "" }
+    )))
+}
+
+/// A directory an installer should keep writing to, and how long it may stay unchanged.
+struct Stall<'a> {
+    dir: &'a Path,
+    after: std::time::Duration,
+}
+
+fn stall_watch<'a>(out: &'a Path, cfg: &UnpackConfig) -> Option<Stall<'a>> {
+    (cfg.installer_stall_secs > 0).then(|| Stall {
+        dir: out,
+        after: std::time::Duration::from_secs(cfg.installer_stall_secs),
+    })
+}
+
 /// Run `cmd` to the end or until `timeout`. `Ok(None)` on success, `Ok(Some(code))` when it
-/// exited with an error; output goes to `log` (its tail is in the error), else nowhere.
+/// exited with an error; output goes to `log` (its tail is in the error), else nowhere. With
+/// `stall`, it is also stopped once its directory has not changed for that long.
 fn wait_with_timeout(
     mut cmd: Command,
     timeout: std::time::Duration,
     what: &str,
     log: Option<&Path>,
+    stall: Option<Stall<'_>>,
+    helpers: Option<&Helpers<'_>>,
 ) -> Res<Option<i32>> {
     use std::process::Stdio;
     match log {
@@ -871,9 +1118,50 @@ fn wait_with_timeout(
         .spawn()
         .map_err(|e| UnpackError::failed(format!("running {what}: {e}")))?;
     let start = std::time::Instant::now();
+    // Measured now and then: a big tree takes a while to walk.
+    let check_every = stall
+        .as_ref()
+        .map(|s| (s.after / 4).min(std::time::Duration::from_secs(30)));
+    let mut seen = (stall.as_ref().map_or(0, |s| tree_size(s.dir)), start);
+    let mut checked = start;
+    let mut handled = std::collections::HashSet::new();
+    let mut helpers_checked = start;
     loop {
         if let Some(st) = child.try_wait()? {
             return Ok((!st.success()).then(|| st.code().unwrap_or(-1)));
+        }
+        if let Some(h) = helpers {
+            if helpers_checked.elapsed() >= HELPERS_EVERY {
+                match h.handle(&mut handled) {
+                    // Checking checksums writes nothing: that is not a stall.
+                    Ok(true) => seen.1 = std::time::Instant::now(),
+                    Ok(false) => {}
+                    Err(e) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(e);
+                    }
+                }
+                helpers_checked = std::time::Instant::now();
+            }
+        }
+        if let (Some(s), Some(every)) = (&stall, check_every) {
+            if checked.elapsed() >= every {
+                checked = std::time::Instant::now();
+                let size = tree_size(s.dir);
+                if size != seen.0 {
+                    seen = (size, checked);
+                } else if seen.1.elapsed() >= s.after {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(UnpackError::failed(format!(
+                        "{what} wrote nothing for {} minutes and was stopped: it is most likely \
+                         showing an error (a damaged download, a full disk, or a file it could \
+                         not create)",
+                        s.after.as_secs().div_ceil(60)
+                    )));
+                }
+            }
         }
         if start.elapsed() >= timeout {
             let _ = child.kill();
@@ -1002,6 +1290,45 @@ fn is_disc_extra(name: &str, is_dir: bool) -> bool {
     is_dir || name.eq_ignore_ascii_case("autorun.inf")
 }
 
+/// Rename `from` to `to`, retrying for a while when the move is refused as "permission
+/// denied" or "busy". On a Windows host (Docker Desktop) a folder or file that another program
+/// has open cannot be moved: an antivirus or the search indexer looking at files just written,
+/// or this server measuring progress. The error names both paths.
+pub(super) fn move_path(from: &Path, to: &Path) -> Res<()> {
+    let mut wait = std::time::Duration::from_millis(250);
+    let mut waited = std::time::Duration::ZERO;
+    loop {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy
+                ) && waited < MOVE_PATIENCE =>
+            {
+                std::thread::sleep(wait);
+                waited += wait;
+                wait = (wait * 2).min(std::time::Duration::from_secs(4));
+            }
+            Err(e) => {
+                return Err(UnpackError::failed(format!(
+                    "moving {} to {}: {e}{}",
+                    from.display(),
+                    to.display(),
+                    if e.kind() == std::io::ErrorKind::PermissionDenied {
+                        " (another program kept it open, or the folder is not writable)"
+                    } else {
+                        ""
+                    }
+                )))
+            }
+        }
+    }
+}
+
+/// How long [`move_path`] keeps trying.
+const MOVE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// If `dir` contains exactly one directory (ignoring macOS junk), return it.
 fn single_subdir(dir: &Path) -> Option<PathBuf> {
     let mut only = None;
@@ -1065,7 +1392,7 @@ fn is_empty_dir(dir: &Path) -> bool {
 }
 
 /// Move the contents of `src` into `dst`, merging directories and replacing files.
-fn merge_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+fn merge_dir(src: &Path, dst: &Path) -> Res<()> {
     fs::create_dir_all(dst)?;
     for e in fs::read_dir(src)? {
         let e = e?;
@@ -1079,9 +1406,9 @@ fn merge_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
                 } else {
                     fs::remove_file(&to)?;
                 }
-                fs::rename(e.path(), &to)?;
+                move_path(&e.path(), &to)?;
             }
-            Err(_) => fs::rename(e.path(), &to)?,
+            Err(_) => move_path(&e.path(), &to)?,
         }
     }
     Ok(())
@@ -1101,6 +1428,7 @@ pub fn unpack_game(
     slug: &str,
     sources: &[PathBuf],
     unpack_dir: &Path,
+    watch: &Watch,
 ) -> Res<Unpacked> {
     let staging_root = unpack_dir.join(".staging");
     fs::create_dir_all(&staging_root)?;
@@ -1110,18 +1438,19 @@ pub fn unpack_game(
         .unwrap_or(0);
     let staging = staging_root.join(format!("{slug}-{nanos}"));
     fs::create_dir_all(&staging)?;
-    let result = unpack_into(cfg, sources, &staging).and_then(|merged| {
+    let result = unpack_into(cfg, sources, &staging, watch).and_then(|merged| {
+        watch.pause();
         let stats = count_files(&merged.0);
         let final_dir = unpack_dir.join(slug);
         let old = staging.join("old");
         if final_dir.exists() {
-            fs::rename(&final_dir, &old)?;
+            move_path(&final_dir, &old)?;
         }
-        if let Err(e) = fs::rename(&merged.0, &final_dir) {
+        if let Err(e) = move_path(&merged.0, &final_dir) {
             if old.exists() {
-                let _ = fs::rename(&old, &final_dir);
+                let _ = move_path(&old, &final_dir);
             }
-            return Err(e.into());
+            return Err(e);
         }
         Ok(Unpacked {
             files: stats,
@@ -1172,15 +1501,23 @@ fn copy_tree(src: &Path, out: &Path, skip_addons: bool, budget: &mut Budget) -> 
     Ok(())
 }
 
-fn unpack_into(cfg: &UnpackConfig, sources: &[PathBuf], staging: &Path) -> Res<(PathBuf, usize)> {
+fn unpack_into(
+    cfg: &UnpackConfig,
+    sources: &[PathBuf],
+    staging: &Path,
+    watch: &Watch,
+) -> Res<(PathBuf, usize)> {
     let mut budget = Budget::new(cfg.max_unpack_bytes);
     let merged = staging.join("out");
     for (i, src) in sources.iter().enumerate() {
         if src.is_dir() {
             let part = staging.join(format!("part{i}"));
+            let total = Total::About(tree_size(src));
+            watch.begin(&part, UnpackPhase::Unpacking, total);
             copy_tree(src, &part, i == 0, &mut budget)?;
             if i == 0 && !merged.exists() {
-                fs::rename(&part, &merged)?;
+                watch.pause();
+                move_path(&part, &merged)?;
             } else {
                 merge_dir(&part, &merged)?;
             }
@@ -1194,21 +1531,28 @@ fn unpack_into(cfg: &UnpackConfig, sources: &[PathBuf], staging: &Path) -> Res<(
             .ok_or_else(|| UnpackError::failed(format!("unrecognised file type: {name}")))?;
         let part = staging.join(format!("part{i}"));
         fs::create_dir_all(&part)?;
+        announce(watch, format, src, &part, i == 0);
         extract_one(cfg, format, src, &part, &mut budget)?;
         // Native extractors already counted bytes; external tools are measured afterwards.
         sanitize_tree(&part, &mut budget, format.external())?;
         let mut root = finalize_root(format, &part);
         if format.is_archive() {
             let work = staging.join(format!("part{i}-nested"));
-            root = unpack_nested(cfg, root, &work, &mut budget, 1, format == Format::Iso)?;
+            let nest = Nest {
+                depth: 1,
+                disc: format == Format::Iso,
+                base: i == 0,
+            };
+            root = unpack_nested(cfg, root, &work, &mut budget, nest, watch)?;
         }
         if is_empty_dir(&root) {
             return Err(UnpackError::failed(format!(
                 "{name}: no files were extracted"
             )));
         }
+        watch.pause();
         if i == 0 && !merged.exists() {
-            fs::rename(&root, &merged)?;
+            move_path(&root, &merged)?;
         } else {
             merge_dir(&root, &merged)?;
         }
@@ -1261,7 +1605,7 @@ fn nested_sources(dir: &Path, disc: bool) -> Option<Vec<PathBuf>> {
     Some(primaries.into_iter().map(|p| dir.join(p)).collect())
 }
 
-fn tree_size(dir: &Path) -> u64 {
+pub(super) fn tree_size(dir: &Path) -> u64 {
     let mut n = 0;
     if let Ok(rd) = fs::read_dir(dir) {
         for e in rd.flatten() {
@@ -1275,6 +1619,73 @@ fn tree_size(dir: &Path) -> u64 {
     n
 }
 
+/// Tell `watch` what extracting `file` into `out` will take. `base`: this is the game itself,
+/// not an update or add-on laid over it, so an installer ends up with the size its store gives.
+fn announce(watch: &Watch, format: Format, file: &Path, out: &Path, base: bool) {
+    let len = |p: &Path| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let repack = format == Format::Exe && is_repack_installer(file);
+    let phase = if repack {
+        UnpackPhase::Installing
+    } else {
+        UnpackPhase::Unpacking
+    };
+    let listed = |n: Option<u64>| n.map_or(Total::Unknown, Total::Exact);
+    let total = match format {
+        Format::Zip => listed(zip_total(file)),
+        Format::SevenZ => listed(sevenz_total(file)),
+        // Neither is compressed.
+        Format::Iso | Format::Tar(TarComp::None) => Total::About(len(file)),
+        Format::Exe | Format::MojoSh if base => Total::Game {
+            packed: if repack { repack_len(file) } else { len(file) },
+        },
+        _ => Total::Unknown,
+    };
+    watch.begin(out, phase, total);
+}
+
+/// Extracted size of a zip, from its directory.
+fn zip_total(file: &Path) -> Option<u64> {
+    let mut zip = zip::ZipArchive::new(BufReader::new(File::open(file).ok()?)).ok()?;
+    let mut n = 0u64;
+    for i in 0..zip.len() {
+        n = n.saturating_add(zip.by_index_raw(i).ok()?.size());
+    }
+    Some(n)
+}
+
+/// Extracted size of a 7z archive, from its header.
+fn sevenz_total(file: &Path) -> Option<u64> {
+    let reader = sevenz_rust::SevenZReader::open(file, sevenz_rust::Password::empty()).ok()?;
+    let files = &reader.archive().files;
+    Some(files.iter().fold(0, |n, f| f.size().saturating_add(n)))
+}
+
+/// A repack's installer and the archives next to it.
+fn repack_len(setup: &Path) -> u64 {
+    let Some(rd) = setup.parent().and_then(|d| fs::read_dir(d).ok()) else {
+        return 0;
+    };
+    rd.flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+            n.ends_with(".bin") || n.ends_with(".exe")
+        })
+        .filter_map(|e| e.metadata().ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// Where an extracted archive stands, for [`unpack_nested`].
+#[derive(Clone, Copy)]
+struct Nest {
+    depth: usize,
+    /// It came out of a disc image.
+    disc: bool,
+    /// It is the game itself, not an update or add-on.
+    base: bool,
+}
+
 /// If the extracted archive at `root` holds only installers/archives ([`nested_sources`]),
 /// unpack those (in name order, later ones overlaying earlier ones) under `work` and return
 /// that tree instead. Otherwise `root` is the game and is returned unchanged.
@@ -1283,9 +1694,10 @@ fn unpack_nested(
     root: PathBuf,
     work: &Path,
     budget: &mut Budget,
-    depth: usize,
-    disc: bool,
+    nest: Nest,
+    watch: &Watch,
 ) -> Res<PathBuf> {
+    let Nest { depth, disc, base } = nest;
     if depth > MAX_NESTING {
         return Ok(root);
     }
@@ -1312,6 +1724,7 @@ fn unpack_nested(
         };
         let part = work.join(format!("p{j}"));
         fs::create_dir_all(&part)?;
+        announce(watch, format, src, &part, base && j == 0);
         extract_one(cfg, format, src, &part, budget)?;
         sanitize_tree(&part, budget, format.external())?;
         let mut r = finalize_root(format, &part);
@@ -1321,8 +1734,12 @@ fn unpack_nested(
                 r,
                 &work.join(format!("p{j}-nested")),
                 budget,
-                depth + 1,
-                format == Format::Iso,
+                Nest {
+                    depth: depth + 1,
+                    disc: format == Format::Iso,
+                    base: base && j == 0,
+                },
+                watch,
             )?;
         }
         if is_empty_dir(&r) {
@@ -1331,7 +1748,7 @@ fn unpack_nested(
             )));
         }
         if !merged.exists() {
-            fs::rename(&r, &merged)?;
+            move_path(&r, &merged)?;
         } else {
             merge_dir(&r, &merged)?;
         }
@@ -1406,5 +1823,155 @@ mod repack_tests {
             repack_setup(&names(&["setup-helper.exe", "Setup.exe"])).map(String::as_str),
             Some("Setup.exe")
         );
+    }
+}
+
+#[cfg(test)]
+mod total_tests {
+    use super::*;
+
+    #[test]
+    fn archives_list_their_extracted_size() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        fs::create_dir_all(src.join("data")).unwrap();
+        fs::write(src.join("game.exe"), vec![0u8; 5000]).unwrap();
+        fs::write(src.join("data/a.pak"), vec![1u8; 300]).unwrap();
+        let sz = tmp.path().join("a.7z");
+        sevenz_rust::compress_to_path(&src, &sz).unwrap();
+        assert_eq!(sevenz_total(&sz), Some(5300));
+
+        let zp = tmp.path().join("a.zip");
+        let mut w = zip::ZipWriter::new(File::create(&zp).unwrap());
+        w.start_file("game.exe", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        w.write_all(&vec![0u8; 5000]).unwrap();
+        w.finish().unwrap();
+        assert_eq!(zip_total(&zp), Some(5000));
+        assert_eq!(zip_total(&sz), None);
+        assert_eq!(tree_size(&src), 5300);
+    }
+
+    #[test]
+    fn a_repack_is_as_big_as_its_archives() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (n, len) in [
+            ("setup.exe", 10),
+            ("fitgirl-01.bin", 200),
+            ("readme.txt", 9),
+        ] {
+            fs::write(tmp.path().join(n), vec![0u8; len]).unwrap();
+        }
+        assert_eq!(repack_len(&tmp.path().join("setup.exe")), 210);
+    }
+}
+
+#[cfg(test)]
+mod helper_tests {
+    use super::*;
+
+    #[test]
+    fn post_install_helpers_are_recognised() {
+        assert_eq!(
+            classify_helper(r"E:\game\_Redist\QuickSFV.exe"),
+            Some(Helper::Verifier)
+        );
+        assert_eq!(
+            classify_helper(r"E:\game\_Redist\dxwebsetup.exe"),
+            Some(Helper::Redist)
+        );
+        assert_eq!(
+            classify_helper(r"C:\users\plume\Temp\IXP000.TMP\dxwsetup.exe"),
+            Some(Helper::Redist)
+        );
+        assert_eq!(
+            classify_helper(r"C:\ProgramData\Package Cache\x\VC_redist.x64.exe"),
+            Some(Helper::Redist)
+        );
+        // The installer itself, its decompressors and Wine's own programs are left alone.
+        for keep in [
+            r"D:\setup.exe",
+            r"C:\users\plume\Temp\is-L40D6.tmp\CLS-srep_x64.exe",
+            r"C:\windows\system32\services.exe",
+            "/usr/lib/wine/wineserver64",
+        ] {
+            assert_eq!(classify_helper(keep), None, "{keep}");
+        }
+    }
+
+    #[test]
+    fn repack_checksums() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("game");
+        fs::create_dir_all(root.join("_Redist")).unwrap();
+        fs::create_dir_all(root.join("Data")).unwrap();
+        fs::write(root.join("Game.exe"), b"game").unwrap();
+        fs::write(root.join("Data/a.pak"), b"pak").unwrap();
+        let list = |entries: &str| fs::write(root.join("_Redist/fitgirl.md5"), entries).unwrap();
+        let good = |s: &str| {
+            use md5::{Digest, Md5};
+            hex::encode(Md5::digest(s.as_bytes()))
+        };
+        // CRLF and a comment, as QuickSFV writes them.
+        list(&format!(
+            "; made by QuickSFV\r\n{} *..\\Game.exe\r\n{} *..\\Data\\a.pak\r\n",
+            good("game"),
+            good("pak")
+        ));
+        assert_eq!(
+            verify_md5_lists(&root.join("_Redist"), tmp.path()).unwrap(),
+            2
+        );
+        // A damaged file, and one outside the game, fail.
+        list(&format!(
+            "{} *..\\Game.exe\r\n{} *..\\Data\\a.pak\r\n",
+            good("game"),
+            good("other")
+        ));
+        let e = verify_md5_lists(&root.join("_Redist"), tmp.path()).unwrap_err();
+        assert!(
+            matches!(&e, UnpackError::Failed(m) if m.contains("Data/a.pak")),
+            "{e:?}"
+        );
+        fs::write(tmp.path().join("outside.txt"), b"x").unwrap();
+        list(&format!("{} *..\\..\\..\\outside.txt\r\n", good("x")));
+        assert!(verify_md5_lists(&root.join("_Redist"), &root).is_err());
+    }
+}
+
+#[cfg(test)]
+mod move_tests {
+    use super::*;
+
+    /// A folder that cannot be moved for a moment (on Linux: no write permission on it, which
+    /// moving it to another parent needs) is moved once it can be.
+    #[cfg(unix)]
+    #[test]
+    fn a_move_refused_for_a_moment_is_retried() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let held = tmp.path().join("a/game");
+        fs::create_dir_all(&held).unwrap();
+        fs::write(held.join("Game.exe"), b"x").unwrap();
+        fs::create_dir_all(tmp.path().join("b")).unwrap();
+        fs::set_permissions(&held, fs::Permissions::from_mode(0o555)).unwrap();
+        let release = {
+            let held = held.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                fs::set_permissions(&held, fs::Permissions::from_mode(0o755)).unwrap();
+            })
+        };
+        let to = tmp.path().join("b/game");
+        move_path(&held, &to).unwrap();
+        release.join().unwrap();
+        assert!(to.join("Game.exe").is_file());
+    }
+
+    #[test]
+    fn a_failed_move_names_both_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let e = move_path(&tmp.path().join("missing"), &tmp.path().join("to")).unwrap_err();
+        assert!(matches!(&e, UnpackError::Failed(m) if m.contains("missing") && m.contains("to")));
     }
 }

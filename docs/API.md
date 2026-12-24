@@ -122,9 +122,13 @@ null), `art`, `metadata`, `save_paths`, `launch_sources`, `source`, `updated_at`
   platform, so clients launch with no configuration. See
   [SELF_HOSTING.md](SELF_HOSTING.md#launch-detection).
 - `source`: how the game arrived: `{kind: "directory"|"archive"|"installer", files[], status:
-  "ready"|"pending"|"unpacking"|"failed"|"unsupported", message}`. `files` are the archive or
+  "ready"|"pending"|"unpacking"|"failed"|"unsupported", message, progress}`. `files` are the archive or
   installer files relative to the library root (empty for plain folders). Only `ready` games can
-  be installed; `manifest` and `files` answer `409 not_ready` otherwise.
+  be installed; `manifest` and `files` answer `409 not_ready` otherwise. `progress` is only there
+  while `unpacking`: `{phase: "unpacking"|"installing", percent, estimated, bytes_done,
+  bytes_total}`, for the current step. `percent` (0-99) and `bytes_total` are `null` when the
+  final size is not known; `estimated` means `bytes_total` was not read from the archive (for an
+  installer it is the size the game's store gives).
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/games/hello-plume
@@ -382,6 +386,12 @@ curl -G -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/browse --data-u
 `developers`, `publishers`, `tags`, `features`, `screenshots`, `videos` and `similar`. 404
 `not_found` for an unknown key or a disabled provider.
 
+`item.size` is the game's expected size, looked up when the page is opened: `{kind, bytes,
+download_bytes, dlc_bytes, checked_at}`, for the Windows build in English without DLC. `kind` is
+`installed` (Steam's files on disk), `stated` (the disk space the Steam page asks for) or `download`
+(GOG's installer). Items in lists carry `size` only when it is already known. See
+[SELF_HOSTING.md](SELF_HOSTING.md#expected-game-sizes).
+
 ```sh
 curl -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/items/gog:1207658924
 ```
@@ -399,7 +409,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" $PLUME/api/v1/discover/items/stea
 
 `WishlistItem`: `id`, `title`, `igdb_id`, `steam_appid`, `gog_id`, `platform`, `status`
 (`wanted` | `downloading` | `available`), `game_id`, `notes`, `cover_url` (remote portrait image),
-`store_url`, `created_at`, `updated_at`. `gog_id`, `cover_url` and `store_url` are set when an item
+`store_url`, `size` (expected size as on Discover items, once looked up), `created_at`,
+`updated_at`. `gog_id`, `cover_url` and `store_url` are set when an item
 is added from Discover.
 
 ```sh

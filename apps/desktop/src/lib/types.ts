@@ -83,6 +83,17 @@ export interface GameSource {
   files: string[];
   status: UnpackStatus;
   message: string | null;
+  /** Only while `unpacking`. */
+  progress?: UnpackProgress | null;
+}
+export interface UnpackProgress {
+  phase: "unpacking" | "installing";
+  /** 0-99; null when the final size is not known. */
+  percent: number | null;
+  /** `bytes_total` is the store's size of the game, not read from the source. */
+  estimated: boolean;
+  bytes_done: number;
+  bytes_total: number | null;
 }
 
 export interface GameArt {
@@ -313,6 +324,23 @@ export interface GameView {
 
 export type InstallPhase = "planning" | "downloading" | "finalizing" | "done";
 
+/** An install running in this app (`active_installs`). */
+export interface ActiveInstall {
+  game_id: string;
+  title: string;
+  verify: boolean;
+  progress: InstallProgress | null;
+}
+
+/** An install starting or ending, also one this page did not start (a resumed one). */
+export interface InstallStateEvent {
+  game_id: string;
+  title: string;
+  verify: boolean;
+  state: "started" | "done" | "failed";
+  message: string | null;
+}
+
 export interface InstallProgress {
   game_id: string;
   phase: InstallPhase;
@@ -403,6 +431,8 @@ export interface WishlistItem {
   store_url?: string | null;
   /** What the acquisition tool (Questarr) is doing for it. */
   progress?: AcquisitionProgress | null;
+  /** Expected size, once the server looked it up. */
+  size?: GameSize | null;
   created_at: number;
   updated_at: number;
 }
@@ -496,6 +526,19 @@ export interface DiscoverItem {
   reason?: string | null;
   /** Your Discover feedback on it. */
   feedback?: DiscoverFeedbackKind | null;
+  /** Expected size; in lists only when already known. */
+  size?: GameSize | null;
+}
+
+/** How big a game is before it is downloaded (Windows, English, without DLC). */
+export interface GameSize {
+  /** `installed`: Steam's files on disk; `download`: GOG's installer; `stated`: the store page's requirement. */
+  kind: "installed" | "download" | "stated";
+  bytes: number;
+  download_bytes?: number | null;
+  /** All DLC together, not part of `bytes`. */
+  dlc_bytes?: number | null;
+  checked_at: number;
 }
 export type SectionLayout = "hero" | "shelf" | "capsules";
 export interface BrowseQuery {

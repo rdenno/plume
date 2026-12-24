@@ -70,7 +70,7 @@ const seeds: Seed[] = [
   { id: "nebula-drifter", title: "Nebula Drifter", art: "full", installed: 24, played: 3600 * 3, src: "ludusavi" },
   { id: "ember-keep", title: "Ember Keep", art: "full", installed: 9, played: 86400 * 2, update: true, src: "ludusavi" },
   { id: "tidal-run", title: "Tidal Run", art: "full", installed: 3, played: 86400 * 6, pending: true, src: "detected" },
-  { id: "silent-harbor", title: "Silent Harbor", art: "cover", status: "unpacking", message: "Unpacking setup_silent_harbor_1.2.exe (41%)" },
+  { id: "silent-harbor", title: "Silent Harbor", art: "cover", status: "unpacking", message: "unpacking" },
   { id: "crimson-vale", title: "Crimson Vale", art: "none", status: "unsupported", message: "Can't unpack GOG installer: install innoextract on the server" },
   { id: "old-tome", title: "Old Tome", art: "none", status: "failed", message: "Archive is corrupt: unexpected end of file in old_tome.7z" },
   { id: "mossglade", title: "Mossglade", art: "cover", installed: 14, played: 86400 * 11, src: "manifest" },
@@ -95,7 +95,7 @@ function mkInfo(s: Seed): GameInfo {
   const full = s.art === "full";
   const hasMeta = s.art !== "none";
   return {
-    source: s.status ? { kind: "installer", files: [`setup_${s.id}_1.2.exe`, `setup_${s.id}_1.2-1.bin`], status: s.status, message: s.message ?? null } : { kind: "directory", files: [], status: "ready", message: null },
+    source: s.status ? { kind: "installer", files: [`setup_${s.id}_1.2.exe`, `setup_${s.id}_1.2-1.bin`], status: s.status, message: s.message ?? null, progress: s.status === "unpacking" ? { phase: "installing", percent: 41, estimated: true, bytes_done: 21.4e9, bytes_total: 52.1e9 } : null } : { kind: "directory", files: [], status: "ready", message: null },
     launch_sources: launchSrc(s) as GameInfo["launch_sources"],
     id: s.id, title: s.title, version: "1.4.2", total_size: 3.2e9 + s.title.length * 1e8, file_count: 1842, manifest_hash: "ab", has_cover: s.art !== "none",
     art: { cover: s.art !== "none", hero: full, logo: full, header: full, screenshots: full ? [1, 2, 3, 4].map((n) => shot(s.id, n)) : [] },
@@ -217,7 +217,7 @@ function detailFor(key: string): DiscoverDetail {
   const d = fx.details[key] ?? {};
   const similar = allItems.filter((i) => i.key !== key && i.genres?.some((g) => base.genres?.includes(g))).slice(0, 10).map(annotate);
   return {
-    item: annotate(base),
+    item: { ...annotate(base), size: { kind: "installed", bytes: 56.2e9, download_bytes: 54.8e9, dlc_bytes: 16.1e9, checked_at: now } },
     description: d.description ?? `${base.title} is a ${base.genres?.join(", ").toLowerCase() || "game"} available on the store.\n\nThis store page is generated from catalogue data, so there is no longer description for this item.`,
     developers: d.developers ?? [], publishers: d.publishers ?? [], tags: d.tags ?? [], features: d.features ?? [],
     screenshots: d.screenshots ?? [],
@@ -231,8 +231,8 @@ let wishlistItems: WishlistItem[] = [
     const it = allItems.find((i) => i.key === key)!;
     return { id, title: it.title, igdb_id: null, steam_appid: null, platform: null, status: "wanted" as const, game_id: null, notes: null, gog_id: it.gog_id ?? null, cover_url: it.cover_url ?? null, store_url: it.stores?.[0]?.url ?? null, created_at: now - 86400 * (id - 9), updated_at: now };
   }),
-  { id: 1, title: "Signal Fires", igdb_id: null, steam_appid: null, platform: "linux", status: "wanted", game_id: null, notes: null, created_at: now, updated_at: now },
-  { id: 2, title: "Lantern Deep", igdb_id: null, steam_appid: null, platform: null, status: "downloading", game_id: null, notes: null, created_at: now, updated_at: now },
+  { id: 1, size: { kind: "installed", bytes: 55e9, download_bytes: 51e9, dlc_bytes: 16e9, checked_at: now }, title: "Signal Fires", igdb_id: null, steam_appid: null, platform: "linux", status: "wanted", game_id: null, notes: null, created_at: now, updated_at: now },
+  { id: 2, size: { kind: "stated", bytes: 64.4e9, checked_at: now }, title: "Lantern Deep", igdb_id: null, steam_appid: null, platform: null, status: "downloading", game_id: null, notes: null, created_at: now, updated_at: now },
 ];
 let wishSeq = 100;
 let feedback: Record<string, string> = {};
@@ -362,10 +362,11 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
       wishlistItems.push(w);
       return w;
     }
+    case "active_installs": return [];
     case "install": case "verify": {
       // Report part of an install and stay there, so the progress UI can be looked at.
       await sleep(100);
-      emit("install-progress", { game_id: a.id, phase: "downloading", files_done: 712, files_total: 1842, bytes_done: 1.4e9, bytes_total: 3.4e9, current_file: "data/sectors/outer_rim.pak" });
+      emit("install-progress", { game_id: a.id, phase: "downloading", files_done: 712, files_total: 1842, bytes_done: 1.4e9, bytes_total: 3.4e9, current_file: "game/NebulaDrifter_Data/Managed/Unity.RenderPipelines.Universal.Runtime.dll" });
       await sleep(600000);
       return null;
     }

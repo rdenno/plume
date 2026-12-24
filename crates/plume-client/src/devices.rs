@@ -472,7 +472,7 @@ impl ProgressSink for Tee {
         let fraction = match p.phase {
             InstallPhase::Planning => None,
             InstallPhase::Done => Some(1.0),
-            _ => (p.bytes_total > 0).then(|| p.bytes_done as f64 / p.bytes_total as f64),
+            _ => (p.bytes_total > 0).then_some(p.bytes_done as f64 / p.bytes_total as f64),
         };
         if let Some(f) = fraction {
             *self.fraction.lock().unwrap_or_else(|e| e.into_inner()) = f.clamp(0.0, 1.0);

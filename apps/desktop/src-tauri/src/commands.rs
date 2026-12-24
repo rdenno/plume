@@ -14,10 +14,10 @@ use plume_client::{
 use plume_core::api::{NewWishlistItem, SaveRevision, ScanReport, ServerInfo, WishlistItem};
 use plume_core::sync::ConflictChoice;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::android;
-use crate::state::{AppState, PromptAnswer};
+use crate::state::{ActiveInstall, AppState, PromptAnswer};
 use crate::sync_ui::{self, TauriSyncUi};
 
 type CmdResult<T> = Result<T, String>;
@@ -31,7 +31,178 @@ struct EmitProgress(AppHandle);
 impl ProgressSink for EmitProgress {
     fn on_progress(&self, p: &InstallProgress) {
         let _ = self.0.emit("install-progress", p);
+        let state = self.0.state::<AppState>();
+        let mut installs = state.installs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(a) = installs.get_mut(&p.game_id) {
+            a.progress = Some(p.clone());
+        }
+        if ANDROID {
+            let note = notification(&installs);
+            drop(installs);
+            if let Some(note) = note.filter(|n| notify_due(n.2)) {
+                let app = self.0.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = android::keep_installing(&app, Some((&note.0, &note.1, note.2))).await;
+                });
+            }
+        }
     }
+}
+
+/// What the Android notification says about the installs running: title, text, percent.
+fn notification(
+    installs: &std::collections::HashMap<String, ActiveInstall>,
+) -> Option<(String, String, i32)> {
+    let mut all: Vec<&ActiveInstall> = installs.values().collect();
+    all.sort_by(|a, b| a.game_id.cmp(&b.game_id));
+    let first = all.first()?;
+    let percent = first
+        .progress
+        .as_ref()
+        .filter(|p| p.bytes_total > 0)
+        .map_or(-1, |p| {
+            (p.bytes_done.saturating_mul(100) / p.bytes_total) as i32
+        });
+    let verb = if first.verify {
+        "Verifying"
+    } else {
+        "Installing"
+    };
+    let text = match (all.len(), percent) {
+        (1, p) if p >= 0 => format!("{p} %"),
+        (1, _) => "Starting…".to_string(),
+        (n, p) if p >= 0 => format!("{p} % · {} more waiting", n - 1),
+        (n, _) => format!("{} more waiting", n - 1),
+    };
+    Some((format!("{verb} {}", first.title), text, percent))
+}
+
+/// Notification updates: when the percentage moves, at most once a second.
+fn notify_due(percent: i32) -> bool {
+    static LAST: std::sync::Mutex<Option<(i32, std::time::Instant)>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let due = match *last {
+        Some((p, at)) => p != percent && at.elapsed() >= std::time::Duration::from_secs(1),
+        None => true,
+    };
+    if due {
+        *last = Some((percent, std::time::Instant::now()));
+    }
+    due
+}
+
+/// What an install ended with, for pages that did not start it (a resumed one).
+#[derive(Debug, Clone, Serialize)]
+struct InstallState<'a> {
+    game_id: &'a str,
+    title: &'a str,
+    verify: bool,
+    /// `started`, `done` or `failed`.
+    state: &'a str,
+    message: Option<String>,
+}
+
+/// Install (or verify) `id`, telling every page about it and keeping the app alive in the
+/// background on Android while it runs.
+pub async fn run_install(app: &AppHandle, id: &str, verify: bool) -> CmdResult<()> {
+    let plume = app.state::<AppState>().plume()?;
+    if ANDROID {
+        android::require_storage(app).await?;
+        sync_ui::upload_pending_saves(app, &plume, id).await?;
+    }
+    let title = match plume.game(id).await {
+        Ok(v) => v.info.title,
+        Err(_) => id.to_string(),
+    };
+    {
+        let state = app.state::<AppState>();
+        let mut installs = state.installs.lock().unwrap_or_else(|e| e.into_inner());
+        installs.insert(
+            id.to_string(),
+            ActiveInstall {
+                game_id: id.to_string(),
+                title: title.clone(),
+                verify,
+                progress: None,
+            },
+        );
+    }
+    let _ = app.emit(
+        "install-state",
+        InstallState {
+            game_id: id,
+            title: &title,
+            verify,
+            state: "started",
+            message: None,
+        },
+    );
+    if ANDROID {
+        let note = notification(
+            &app.state::<AppState>()
+                .installs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+        if let Some(n) = note {
+            if let Err(e) = android::keep_installing(app, Some((&n.0, &n.1, n.2))).await {
+                eprintln!("plume: {e}");
+            }
+        }
+    }
+    let sink = Arc::new(EmitProgress(app.clone()));
+    let mut result = if verify {
+        plume.verify(id, sink).await.map(|_| ()).map_err(err)
+    } else {
+        plume.install(id, sink).await.map(|_| ()).map_err(err)
+    };
+    if ANDROID && result.is_ok() && !verify {
+        result = android::after_install(app, &plume, id).await;
+    }
+    let rest = {
+        let state = app.state::<AppState>();
+        let mut installs = state.installs.lock().unwrap_or_else(|e| e.into_inner());
+        installs.remove(id);
+        notification(&installs)
+    };
+    if ANDROID {
+        let _ = android::keep_installing(
+            app,
+            rest.as_ref().map(|n| (n.0.as_str(), n.1.as_str(), n.2)),
+        )
+        .await;
+    }
+    let _ = app.emit(
+        "install-state",
+        InstallState {
+            game_id: id,
+            title: &title,
+            verify,
+            state: if result.is_ok() { "done" } else { "failed" },
+            message: result.as_ref().err().cloned(),
+        },
+    );
+    result
+}
+
+/// Installs interrupted last time (the app was closed or stopped part-way), resumed with what
+/// is on disk already, one after the other.
+pub async fn resume_interrupted(app: AppHandle) {
+    let Ok(plume) = app.state::<AppState>().plume() else {
+        return;
+    };
+    for (id, verify) in plume.interrupted_installs() {
+        eprintln!("plume: resuming the interrupted install of {id}");
+        if let Err(e) = run_install(&app, &id, verify).await {
+            eprintln!("plume: resumed install of {id} failed: {e}");
+        }
+    }
+}
+
+#[tauri::command]
+pub fn active_installs(state: State<'_, AppState>) -> Vec<ActiveInstall> {
+    let installs = state.installs.lock().unwrap_or_else(|e| e.into_inner());
+    installs.values().cloned().collect()
 }
 
 #[tauri::command]
@@ -42,10 +213,7 @@ pub async fn get_config(state: State<'_, AppState>) -> CmdResult<Config> {
 /// Persists the config, then verifies the server connection. The config is saved even when
 /// the connection test fails (the error is returned so the UI can show it).
 #[tauri::command]
-pub async fn save_config(
-    state: State<'_, AppState>,
-    mut config: Config,
-) -> CmdResult<ServerInfo> {
+pub async fn save_config(state: State<'_, AppState>, mut config: Config) -> CmdResult<ServerInfo> {
     let plume = state.plume()?;
     // Not a setting: the form may have been opened before the id changed (Android).
     config.device_id = plume.config().device_id;
@@ -86,30 +254,13 @@ pub async fn game(state: State<'_, AppState>, id: String) -> CmdResult<GameView>
 const ANDROID: bool = cfg!(target_os = "android");
 
 #[tauri::command]
-pub async fn install(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    let plume = state.plume()?;
-    if ANDROID {
-        android::require_storage(&app).await?;
-        sync_ui::upload_pending_saves(&app, &plume, &id).await?;
-    }
-    let sink = Arc::new(EmitProgress(app.clone()));
-    plume.install(&id, sink).await.map_err(err)?;
-    if ANDROID {
-        android::after_install(&app, &plume, &id).await?;
-    }
-    Ok(())
+pub async fn install(app: AppHandle, id: String) -> CmdResult<()> {
+    run_install(&app, &id, false).await
 }
 
 #[tauri::command]
-pub async fn verify(app: AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    let plume = state.plume()?;
-    if ANDROID {
-        android::require_storage(&app).await?;
-        sync_ui::upload_pending_saves(&app, &plume, &id).await?;
-    }
-    let sink = Arc::new(EmitProgress(app));
-    plume.verify(&id, sink).await.map_err(err)?;
-    Ok(())
+pub async fn verify(app: AppHandle, id: String) -> CmdResult<()> {
+    run_install(&app, &id, true).await
 }
 
 #[tauri::command]
