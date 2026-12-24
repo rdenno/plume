@@ -67,6 +67,11 @@ Everything else in `assets/` is in the APK.
   10.10 never sends (`EnableMouseInPointer` is a stub until Wine 11.3), so its clicks never
   registered. For Unity 6 games `XServerDisplayActivity.installUnity6PointerFix` puts the
   MIT-licensed pointer fix from `unity6-ptrfix/` (see its PLUME.md) next to the executable.
+- **No AVX by default.** The built-in Box64 presets set `BOX64_AVX=0`
+  (`box64/Box64PresetManager`), as GameNative's do. With AVX, Box64 0.4.4 corrupted the shadow
+  geometry of Towers of Babble (identically under DXVK, VKD3D and WineD3D) and made Megabonk
+  fail to create its render textures; without it both run correctly. Custom presets and
+  container environment variables can still turn it on.
 - **Added** `plume/` (`PlumeRuntime`, `RuntimePack`, `PathPatcher`), `consumer-rules.pro`
   (keep rules for Plume's minified release build) and `res/raw/winlator_keep.xml`.
 

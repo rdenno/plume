@@ -70,7 +70,13 @@ public abstract class Box64PresetManager {
             envVars.put("BOX64_DYNAREC_NATIVEFLAGS", "1");
             envVars.put("BOX64_DYNAREC_WEAKBARRIER", "2");
         }
-        else if (id.startsWith(Box64Preset.CUSTOM)) {
+        if (!id.startsWith(Box64Preset.CUSTOM)) {
+            // Plume: hide AVX from games, as GameNative's presets do. Box64 0.4.4's AVX code
+            // corrupted geometry in one Unity game and broke render targets in another (both on
+            // a Pixel 10 Pro); without it they ran correctly. A container env var can override.
+            envVars.put("BOX64_AVX", "0");
+        }
+        if (id.startsWith(Box64Preset.CUSTOM)) {
             for (String[] preset : customPresetsIterator(context)) {
                 if (preset[0].equals(id)) {
                     envVars.putAll(preset[2]);
