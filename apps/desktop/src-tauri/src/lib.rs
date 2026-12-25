@@ -5,6 +5,7 @@ mod commands;
 mod remote;
 mod state;
 mod sync_ui;
+mod updater;
 
 /// Windows groups taskbar buttons and pins by AppUserModelID. The installer's Start menu
 /// shortcut carries the bundle identifier; without the same ID on the process, a pinned
@@ -23,6 +24,8 @@ pub fn run() {
     #[cfg(windows)]
     set_app_user_model_id();
     let builder = tauri::Builder::default().plugin(android::plugin());
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(not(target_os = "android"))]
     let builder = builder.manage(state::AppState::load());
     builder
@@ -33,11 +36,19 @@ pub fn run() {
                 use tauri::Manager;
                 app.manage(state::AppState::load_android(app.handle()));
             }
+            {
+                use tauri::Manager;
+                let updater = updater::Updater::new(app);
+                app.manage(updater);
+            }
             // The short-lived `--play` screen must not install or remove anything.
             if commands::get_launch_args().play.is_none() {
                 remote::spawn(app.handle().clone());
                 // Installs the app was closed in the middle of carry on where they stopped.
                 tauri::async_runtime::spawn(commands::resume_interrupted(app.handle().clone()));
+                updater::spawn(app.handle().clone());
+            } else {
+                updater::hold_play_lock(app.handle());
             }
             Ok(())
         })
@@ -96,7 +107,16 @@ pub fn run() {
             commands::android_prepare_runtime,
             commands::android_open_runtime_settings,
             commands::android_send_runtime_log,
+            updater::app_update_state,
+            updater::app_update_check,
+            updater::app_update_install,
+            updater::app_update_set_mode,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Plume");
+        .build(tauri::generate_context!())
+        .expect("error while running Plume")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                updater::on_exit(app);
+            }
+        });
 }

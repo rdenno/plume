@@ -55,7 +55,7 @@ pub use plume_core::api::{
 pub use plume_core::meta::Platform;
 pub use plume_core::sync::ConflictChoice;
 
-pub use crate::config::Config;
+pub use crate::config::{AppUpdates, Config};
 pub use crate::error::{Error, Result};
 pub use crate::steam::default_launcher;
 pub use crate::types::*;

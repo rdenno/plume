@@ -216,7 +216,10 @@ pub async fn get_config(state: State<'_, AppState>) -> CmdResult<Config> {
 pub async fn save_config(state: State<'_, AppState>, mut config: Config) -> CmdResult<ServerInfo> {
     let plume = state.plume()?;
     // Not a setting: the form may have been opened before the id changed (Android).
-    config.device_id = plume.config().device_id;
+    let current = plume.config();
+    config.device_id = current.device_id;
+    // Changed on its own (`app_update_set_mode`), applied right away; the form may be older.
+    config.app_updates = current.app_updates;
     plume.set_config(config).map_err(err)?;
     state.art.lock().map_err(err)?.clear();
     state.sync_now.notify_one();
