@@ -52,6 +52,13 @@ pub struct Config {
     pub winlator_container: u32,
     /// How the desktop launcher updates itself from GitHub releases. Not used on Android.
     pub app_updates: AppUpdates,
+    /// Desktop: closing the window keeps Plume running in the system tray, where it keeps
+    /// syncing saves; Quit in the tray menu ends it.
+    pub run_in_tray: bool,
+    /// Desktop: while Plume runs, sync saves in the background (see
+    /// [`crate::Plume::auto_sync_pass`]): uploads once save files settle, downloads only where
+    /// nothing can be overwritten.
+    pub auto_sync_saves: bool,
     /// Overrides the user's home directory when expanding save path templates.
     /// Intended for tests and sandboxes.
     #[doc(hidden)]
@@ -80,8 +87,18 @@ impl Default for Config {
             android_compat_app: None,
             winlator_container: 1,
             app_updates: AppUpdates::default(),
+            run_in_tray: true,
+            auto_sync_saves: true,
             home_override: None,
         }
+    }
+}
+
+fn parse_bool(value: &str) -> Result<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "on" | "yes" | "1" => Ok(true),
+        "false" | "off" | "no" | "0" => Ok(false),
+        _ => Err(Error::Config(format!("'{value}' is not true or false"))),
     }
 }
 
@@ -236,13 +253,9 @@ impl Config {
                 }
                 self.download_concurrency = n;
             }
-            "remote_manage" => {
-                self.remote_manage = match value.trim().to_ascii_lowercase().as_str() {
-                    "true" | "on" | "yes" | "1" => true,
-                    "false" | "off" | "no" | "0" => false,
-                    _ => return Err(Error::Config(format!("'{value}' is not true or false"))),
-                };
-            }
+            "remote_manage" => self.remote_manage = parse_bool(value)?,
+            "run_in_tray" => self.run_in_tray = parse_bool(value)?,
+            "auto_sync_saves" => self.auto_sync_saves = parse_bool(value)?,
             "galaxy_stand_in" => {
                 self.galaxy_stand_in = match value.trim().to_ascii_lowercase().as_str() {
                     "true" | "1" | "yes" | "on" => true,
@@ -256,7 +269,7 @@ impl Config {
                     "unknown config key '{key}' (valid: server_url, token, device_name, \
                      library_dir, prefixes_dir, data_dir, umu_run, default_proton, \
                      ludusavi_manifest, download_concurrency, remote_manage, \
-                     galaxy_stand_in, app_updates)"
+                     galaxy_stand_in, app_updates, run_in_tray, auto_sync_saves)"
                 )))
             }
         }

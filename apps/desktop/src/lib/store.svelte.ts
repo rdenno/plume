@@ -7,7 +7,7 @@ import { prefs } from "./prefs.svelte";
 import { hostPlatform } from "./format";
 import type {
   Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, InstallStateEvent, LaunchArgs,
-  LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem, AchievementNotice,
+  LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem, AchievementNotice, AutoSyncEvent,
   DeviceCommand, AppUpdateState, AppUpdates,
 } from "./types";
 
@@ -156,6 +156,16 @@ class Store {
     if (!this.android) {
       await listen<AppUpdateState>("app-update", (e) => (this.appUpdate = e.payload));
       try { this.appUpdate = await api.appUpdateState(); } catch { /* browser preview */ }
+      // Background save sync (tray mode): keep what is on screen current.
+      await listen<AutoSyncEvent>("auto-sync", (e) => {
+        const ev = e.payload;
+        if (ev.kind === "conflict") {
+          this.toast("info", `${ev.title}: saves changed on two devices. Press Sync saves to choose which to keep.`, 12000);
+        } else if (ev.kind === "downloaded") {
+          this.toast("info", `${ev.title}: newer saves downloaded from your server`);
+        }
+        if (this.games.some((g) => g.info.id === ev.game_id)) void this.reloadGame(ev.game_id);
+      });
     }
     await listen<SyncStatusEvent>("sync-status", (e) => {
       const { game_id, message } = e.payload;

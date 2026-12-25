@@ -21,7 +21,17 @@ export interface Config {
   winlator_container: number;
   /** How the desktop app updates itself. Changed through `api.appUpdateSetMode`. */
   app_updates?: AppUpdates;
+  /** Desktop: closing the window keeps Plume running in the tray. */
+  run_in_tray?: boolean;
+  /** Desktop: sync saves in the background while Plume runs. */
+  auto_sync_saves?: boolean;
 }
+
+/** What a background save-sync pass did (`auto-sync` event). */
+export type AutoSyncEvent =
+  | { kind: "uploaded" | "downloaded"; game_id: string; title: string; revision: string }
+  | { kind: "conflict"; game_id: string; title: string }
+  | { kind: "failed"; game_id: string; title: string; message: string };
 
 /** Desktop self-update: download in the background, ask first, or never check. */
 export type AppUpdates = "auto" | "ask" | "off";

@@ -204,7 +204,11 @@
         <span class="ico" aria-hidden="true">i</span>
         <div>
           <strong>No game files</strong>
-          <p>This game is installed outside Plume, on Steam for example. Plume keeps its saves: press Sync saves after playing, and on your other devices before playing.</p>
+          {#if store.config?.auto_sync_saves !== false && !store.android}
+            <p>This game is installed outside Plume, on Steam for example. Plume keeps its saves, syncing them in the background while it runs (also from the tray). Sync saves does it now.</p>
+          {:else}
+            <p>This game is installed outside Plume, on Steam for example. Plume keeps its saves: press Sync saves after playing, and on your other devices before playing.</p>
+          {/if}
         </div>
       </div>
       {#if confirmRemove}

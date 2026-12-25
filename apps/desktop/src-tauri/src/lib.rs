@@ -5,6 +5,8 @@ mod commands;
 mod remote;
 mod state;
 mod sync_ui;
+#[cfg(desktop)]
+mod tray;
 mod updater;
 
 /// Windows groups taskbar buttons and pins by AppUserModelID. The installer's Start menu
@@ -26,10 +28,33 @@ pub fn run() {
     let builder = tauri::Builder::default().plugin(android::plugin());
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    // The `--play` screen is its own short-lived process (started by Steam); everything else
+    // is one copy of Plume, living in the tray.
+    #[cfg(desktop)]
+    let main_app = commands::get_launch_args().play.is_none();
+    #[cfg(desktop)]
+    let builder = if main_app {
+        builder
+            .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+                tray::on_second_instance(app, args);
+            }))
+            .plugin(tauri_plugin_autostart::init(
+                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+                Some(vec![tray::TRAY_ARG]),
+            ))
+            .plugin(tauri_plugin_notification::init())
+            .on_window_event(|window, event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    tray::on_close_requested(window, api);
+                }
+            })
+    } else {
+        builder
+    };
     #[cfg(not(target_os = "android"))]
     let builder = builder.manage(state::AppState::load());
     builder
-        .setup(|app| {
+        .setup(move |app| {
             // Android has no usable XDG directories; the config needs the app's own paths.
             #[cfg(target_os = "android")]
             {
@@ -40,6 +65,26 @@ pub fn run() {
                 use tauri::Manager;
                 let updater = updater::Updater::new(app);
                 app.manage(updater);
+            }
+            // The window starts hidden (tauri.conf.json): shown unless Plume starts into the
+            // tray (at login, or after an update installed from the tray).
+            #[cfg(desktop)]
+            {
+                use tauri::Manager;
+                let hidden = main_app && tray::start_hidden(app.handle());
+                if let Some(w) = app.get_webview_window("main") {
+                    if !hidden {
+                        let _ = w.show();
+                    }
+                }
+                if main_app {
+                    if let Err(e) = tray::setup(app) {
+                        eprintln!("plume: no tray icon: {e}");
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                        }
+                    }
+                }
             }
             // The short-lived `--play` screen must not install or remove anything.
             if commands::get_launch_args().play.is_none() {
@@ -113,6 +158,14 @@ pub fn run() {
             updater::app_update_check,
             updater::app_update_install,
             updater::app_update_set_mode,
+            #[cfg(desktop)]
+            tray::autostart_enabled,
+            #[cfg(desktop)]
+            tray::set_autostart,
+            #[cfg(desktop)]
+            tray::auto_sync_status,
+            #[cfg(desktop)]
+            tray::auto_sync_now,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Plume")
