@@ -19,6 +19,7 @@ import com.winlator.xenvironment.RootFSInstaller;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.List;
 
@@ -64,6 +65,18 @@ public final class PlumeRuntime {
 
     private static SharedPreferences prefs(Context context) {
         return PreferenceManager.getDefaultSharedPreferences(context);
+    }
+
+    /** The Windows user games run as inside the container (its profile is `drive_c/users/<user>`). */
+    public static final String WINDOWS_USER = RootFS.USER;
+
+    /**
+     * The Wine prefix of Plume's container (the folder holding `drive_c`), or null before setup.
+     * Plume's own process can read it, so saves outside a game's folder can be synced.
+     */
+    public static File windowsPrefix(Context context) {
+        Container container = container(context, new ContainerManager(context));
+        return container == null ? null : new File(container.getRootDir(), ".wine");
     }
 
     public static boolean isReady(Context context) {

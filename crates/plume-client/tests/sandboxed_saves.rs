@@ -161,3 +161,59 @@ async fn a_remote_update_waits_for_saves_that_cannot_be_uploaded() {
     assert_eq!(std::fs::read_to_string(exe).unwrap(), "version 1");
     assert_eq!(std::fs::read_to_string(slot).unwrap(), "from the phone");
 }
+
+/// Android's built-in runtime runs Windows games in Plume's own storage: with its Wine prefix
+/// known, saves anywhere in the Windows profile sync (and land in the other device's prefix).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_readable_wine_prefix_makes_profile_saves_reachable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let library = tmp.path().join("library");
+    write(
+        &library.join("game/plume.toml"),
+        "[launch.windows]\nexe = \"Game.exe\"\n[saves]\nwindows = [\"<home>/AppData/LocalLow/EHG/Game\"]\n",
+    );
+    write(&library.join("game/Game.exe"), "MZ");
+    let server_cfg = plume_server::Config::for_dirs(&library, tmp.path().join("server"));
+    let (app, _state) = plume_server::build_app(server_cfg).await.unwrap();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let phone = device(tmp.path(), "phone", &url);
+    let tablet = device(tmp.path(), "tablet", &url);
+    phone.install("game", NullProgress::arc()).await.unwrap();
+    tablet.install("game", NullProgress::arc()).await.unwrap();
+    let prefix = |name: &str| tmp.path().join(name).join("rootfs/home/xuser-1/.wine");
+    let save =
+        |name: &str| prefix(name).join("drive_c/users/xuser/AppData/LocalLow/EHG/Game/save.json");
+
+    // Another app runs the game: the profile is out of reach.
+    assert_eq!(
+        phone.save_reach("game").await.unwrap(),
+        SaveReach::Sandboxed
+    );
+
+    phone.set_windows_prefix(Some((prefix("phone"), "xuser".into())));
+    tablet.set_windows_prefix(Some((prefix("tablet"), "xuser".into())));
+    assert_eq!(
+        phone.save_reach("game").await.unwrap(),
+        SaveReach::Reachable
+    );
+    write(&save("phone"), "rank 7");
+    let pushed = phone.sync_saves("game", Arc::new(NoPrompts)).await.unwrap();
+    assert!(matches!(pushed, SyncOutcome::Pushed { .. }), "{pushed:?}");
+    let pulled = tablet
+        .sync_saves("game", Arc::new(NoPrompts))
+        .await
+        .unwrap();
+    assert!(matches!(pulled, SyncOutcome::Pulled { .. }), "{pulled:?}");
+    assert_eq!(std::fs::read_to_string(save("tablet")).unwrap(), "rank 7");
+
+    phone.set_windows_prefix(None);
+    assert_eq!(
+        phone.save_reach("game").await.unwrap(),
+        SaveReach::Sandboxed
+    );
+}
