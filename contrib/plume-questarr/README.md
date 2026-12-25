@@ -90,12 +90,26 @@ games Questarr has:
      seeders first;
   3. any other uncached release with seeders.
 
-  Only releases Questarr's own auto-download could take are considered: accepted torrents of the
-  full game that match its title. Editions of the game ("Digital Deluxe Edition", "GOTY",
-  "Complete Edition", ...) count too, though Questarr turns them down as spin-offs. Repacks
-  (FitGirl, DODI, ...) are left out unless `ALLOW_REPACKS=true`: they only rebuild the game when
-  their installer runs, so turn this on only when Plume can install them. A search that finds nothing is retried after 15 minutes,
-  doubling up to 4 hours.
+  Only torrents of the full PC game are considered, named for the game with nothing but details
+  after its title:
+  - releases Questarr accepted as an exact match;
+  - releases Questarr accepted as a partial match, only when the name starts with the title
+    (Questarr also matches a title buried in a list, such as a Doom mod pack for "Doom 64");
+  - releases Questarr turned down only for their score after calling them spin-offs, when the
+    rest of the name is just a version, build, edition, bracket of details or "+ All DLC"
+    ("Vampire Survivors (v1.16.105 & All DLCs)", "shapez [P] ... (1.5.6) [Portable]", "Snufkin
+    ... Digital Deluxe Edition"). Questarr often calls these spin-offs and lowers their score,
+    which hid the best and cached releases. A name that goes on with a word ("Doom 64 EX",
+    "Vampire Survivors: Emergency Meeting") or a number ("shapez 2") is still left out.
+
+  Releases for consoles (NSP, NSZ, PS4 PKG, ...), Linux ("GNU/Linux", "[Native]") or macOS, and
+  mods, are never taken. Repacks (FitGirl, DODI, ...) are left out unless `ALLOW_REPACKS=true`:
+  they only rebuild the game when their installer runs, so turn this on only when Plume can
+  install them. A search that finds nothing is retried after 15 minutes, doubling up to 4 hours.
+* **TorBox's download slots all in use:** TorBox fetches only so many uncached torrents at once.
+  When it refuses a release for that, the bridge stops trying others (they would be refused the
+  same way), shows the game in Plume as waiting for a free TorBox slot, and tries again every 5
+  minutes.
 * **A download the service is still fetching from peers:** after two minutes, if a cached release
   exists it replaces the download; and if it makes no progress for `STALL_MINUTES` (default 20),
   the next release replaces it. A replaced release is blacklisted for the game, so Questarr never

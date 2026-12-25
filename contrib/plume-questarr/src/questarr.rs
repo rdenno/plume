@@ -224,6 +224,9 @@ pub struct QLiveDownload {
     pub progress: f64,
     pub eta: Option<f64>,
     pub downloader_id: String,
+    /// Bytes in all, and bytes done of the current phase.
+    pub size: Option<f64>,
+    pub downloaded: Option<f64>,
     /// What a debrid download is doing, filled in by the bridge: `On TorBox` while the service
     /// fetches it, `Copying from TorBox` while Questarr copies it here. See [`split_debrid`].
     #[serde(skip)]
@@ -318,6 +321,17 @@ pub fn split_debrid(live: &mut [QLiveDownload], clients: &[QDownloader]) {
             continue;
         }
         let p = l.progress.clamp(0.0, 100.0);
+        // The service has every byte but not yet the files to hand out (TorBox: finished, not
+        // yet `download_present`). Questarr then shows 50 with all bytes done and the
+        // service's ETA, which for a finished torrent is its seeding time (about a day): not
+        // a copy at 0 % with a day to go.
+        let all_bytes = matches!((l.size, l.downloaded), (Some(s), Some(d)) if s > 0.0 && d >= s);
+        if l.status == "downloading" && p == 50.0 && all_bytes {
+            l.progress = 100.0;
+            l.eta = None;
+            l.phase = Some(format!("{service} is preparing the files"));
+            continue;
+        }
         // Questarr's fetch half tops out at 50 (round(p / 2)), its copy half starts there.
         if p < 50.0 {
             l.progress = p * 2.0;
@@ -361,7 +375,12 @@ impl QuestarrClient {
             let body = resp.text().await.unwrap_or_default();
             let msg = serde_json::from_str::<serde_json::Value>(&body)
                 .ok()
-                .and_then(|v| v["error"].as_str().map(str::to_string))
+                .and_then(|v| {
+                    v["error"]
+                        .as_str()
+                        .or(v["message"].as_str())
+                        .map(str::to_string)
+                })
                 .unwrap_or_default();
             bail!(StatusError {
                 what: what.to_string(),
@@ -414,7 +433,12 @@ impl QuestarrClient {
                 .json::<serde_json::Value>()
                 .await
                 .ok()
-                .and_then(|v| v["error"].as_str().map(str::to_string))
+                .and_then(|v| {
+                    v["error"]
+                        .as_str()
+                        .or(v["message"].as_str())
+                        .map(str::to_string)
+                })
                 .unwrap_or_default();
             bail!(StatusError {
                 what: "POST /api/auth/setup".into(),

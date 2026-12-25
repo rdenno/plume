@@ -320,10 +320,22 @@ async fn pass(
             continue;
         };
         let downloads = downloads_of(g.id.clone()).await;
-        want.insert(
-            format!("wishlist/{}", item.id),
-            wishlist_stage(g, &downloads, &live),
-        );
+        let mut stage = wishlist_stage(g, &downloads, &live);
+        if matches!(
+            stage.stage,
+            AcquisitionStage::NeedsAttention | AcquisitionStage::Searching
+        ) && g.status == "wanted"
+        {
+            if let Some(picker) = &app.picker {
+                if picker.waiting_for_slot(&g.id).await {
+                    stage = p(
+                        AcquisitionStage::Queued,
+                        "Waiting for a free TorBox download slot; starts when another download finishes",
+                    );
+                }
+            }
+        }
+        want.insert(format!("wishlist/{}", item.id), stage);
     }
 
     for g in &library {
@@ -488,6 +500,11 @@ mod tests {
             live("copying", "tb", 80.0, Some(60.0)),
             live("linkonly", "links", 50.0, None),
             live("plain", "qb", 50.0, Some(30.0)),
+            QLiveDownload {
+                size: Some(87_345_926.0),
+                downloaded: Some(87_345_926.0),
+                ..live("finishing", "tb", 50.0, Some(86_018.0))
+            },
         ];
         split_debrid(&mut l, &clients);
         let got: Vec<_> = l
@@ -505,6 +522,9 @@ mod tests {
                 // Link-only TorBox and ordinary clients keep their own percentage.
                 (50.0, None, None),
                 (50.0, Some(30.0), None),
+                // Fetched, but the files are not ready on TorBox yet: not a copy at 0 % with
+                // TorBox's day of seeding as the ETA.
+                (100.0, None, Some("TorBox is preparing the files")),
             ]
         );
         let mut d = dl("downloading", 1);
