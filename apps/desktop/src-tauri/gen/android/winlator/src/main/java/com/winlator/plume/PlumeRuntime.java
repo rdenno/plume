@@ -19,6 +19,7 @@ import com.winlator.xenvironment.RootFSInstaller;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.List;
 
@@ -57,6 +58,60 @@ public final class PlumeRuntime {
         return rootFS.isValid() && rootFS.getVersion() >= RootFSInstaller.LATEST_VERSION;
     }
 
+    /**
+     * The OpenGL driver Plume runs games with: Mesa's Zink (OpenGL on the Vulkan driver). Winlator's
+     * default, Gladio, translates OpenGL to OpenGL ES and lacks calls that Godot 3 and other
+     * desktop-OpenGL games need (they showed grey or black screens); with Zink they run. Direct3D
+     * games go through DXVK on Vulkan and never load it.
+     */
+    private static final String OPENGL_DRIVER = GraphicsDrivers.ZINK;
+    /** Which OpenGL default this install has applied, so each change happens once. */
+    private static final String OPENGL_DEFAULT_KEY = "plume_opengl_default";
+
+    private static String defaultGraphicsDriver(Context context) {
+        String[] drivers = GraphicsDrivers.parseIdentifiers(GraphicsDrivers.getDefaultDriver(context));
+        return usableVulkanDriver(drivers[0])+","+OPENGL_DRIVER;
+    }
+
+    /**
+     * Whether Winlator's bundled Turnip can work here. It shares the game's frames through a dma-buf
+     * heap or ion; with neither (the Steam Frame's Android container, whose Adreno is reached through
+     * Mesa's own Turnip) it cannot map GPU memory, and every game fails to draw. Vortek, which wraps
+     * the system's Vulkan driver, works there.
+     */
+    private static boolean turnipCanShareBuffers() {
+        return new File("/dev/dma_heap/system").exists() || new File("/dev/ion").exists();
+    }
+
+    private static String usableVulkanDriver(String driver) {
+        return GraphicsDrivers.TURNIP.equals(driver) && !turnipCanShareBuffers() ? GraphicsDrivers.VORTEK : driver;
+    }
+
+    /** Move a container off Turnip where Turnip cannot work (see {@link #turnipCanShareBuffers}). */
+    private static void applyVulkanFallback(Container container) {
+        String[] drivers = GraphicsDrivers.parseIdentifiers(container.getGraphicsDriver());
+        String usable = usableVulkanDriver(drivers[0]);
+        if (!usable.equals(drivers[0])) {
+            container.setGraphicsDriver(usable+","+drivers[1]);
+            container.saveData();
+        }
+    }
+
+    /**
+     * Move a container still on Winlator's default OpenGL driver to Plume's, once. A driver chosen
+     * in Winlator's settings (before or after) is left alone.
+     */
+    private static void applyOpenGLDefault(Context context, Container container) {
+        SharedPreferences prefs = prefs(context);
+        if (OPENGL_DRIVER.equals(prefs.getString(OPENGL_DEFAULT_KEY, null))) return;
+        String[] drivers = GraphicsDrivers.parseIdentifiers(container.getGraphicsDriver());
+        if (GraphicsDrivers.GLADIO.equals(drivers[1])) {
+            container.setGraphicsDriver(drivers[0]+","+OPENGL_DRIVER);
+            container.saveData();
+        }
+        prefs.edit().putString(OPENGL_DEFAULT_KEY, OPENGL_DRIVER).apply();
+    }
+
     private static Container container(Context context, ContainerManager manager) {
         int id = prefs(context).getInt(CONTAINER_KEY, 0);
         return id > 0 ? manager.getContainerById(id) : null;
@@ -64,6 +119,18 @@ public final class PlumeRuntime {
 
     private static SharedPreferences prefs(Context context) {
         return PreferenceManager.getDefaultSharedPreferences(context);
+    }
+
+    /** The Windows user games run as inside the container (its profile is `drive_c/users/<user>`). */
+    public static final String WINDOWS_USER = RootFS.USER;
+
+    /**
+     * The Wine prefix of Plume's container (the folder holding `drive_c`), or null before setup.
+     * Plume's own process can read it, so saves outside a game's folder can be synced.
+     */
+    public static File windowsPrefix(Context context) {
+        Container container = container(context, new ContainerManager(context));
+        return container == null ? null : new File(container.getRootDir(), ".wine");
     }
 
     public static boolean isReady(Context context) {
@@ -92,10 +159,10 @@ public final class PlumeRuntime {
             try {
                 JSONObject data = new JSONObject();
                 data.put("name", "Plume");
-                data.put("graphicsDriver", GraphicsDrivers.getDefaultDriver(context));
+                data.put("graphicsDriver", defaultGraphicsDriver(context));
                 Container created = manager.createContainer(data);
                 if (created == null) throw new IOException("Creating the Windows environment failed. Is there enough free storage?");
-                prefs(context).edit().putInt(CONTAINER_KEY, created.id).commit();
+                prefs(context).edit().putInt(CONTAINER_KEY, created.id).putString(OPENGL_DEFAULT_KEY, OPENGL_DRIVER).commit();
             }
             catch (JSONException e) {
                 throw new IOException(e);
@@ -111,6 +178,8 @@ public final class PlumeRuntime {
         Container container = container(context, new ContainerManager(context));
         if (container == null) throw new IOException("The built-in Windows runtime is not set up yet.");
         if (isRunning(context)) throw new IOException("A Windows game or the runtime settings are still open. Close them, then press Play again.");
+        applyOpenGLDefault(context, container);
+        applyVulkanFallback(container);
         Intent intent = new Intent(context, XServerDisplayActivity.class);
         intent.putExtra("container_id", container.id);
         intent.putExtra("exec_path", exePath);

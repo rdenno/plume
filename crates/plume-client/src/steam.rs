@@ -954,7 +954,15 @@ mod tests {
     fn discovers_roots_and_users() {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
-        assert!(steam_roots(h).is_empty());
+        // Only roots under this test's home: a real Steam install (C:\Program Files (x86)\Steam
+        // on Windows) may exist on the machine running the tests.
+        let roots_here = || -> Vec<PathBuf> {
+            steam_roots(h)
+                .into_iter()
+                .filter(|p| p.starts_with(h))
+                .collect()
+        };
+        assert!(roots_here().is_empty());
         let real = h.join(".local/share/Steam");
         std::fs::create_dir_all(real.join("userdata/12345/config")).unwrap();
         std::fs::create_dir_all(real.join("userdata/0")).unwrap();
@@ -964,7 +972,7 @@ mod tests {
             std::fs::create_dir_all(h.join(".steam")).unwrap();
             std::os::unix::fs::symlink(&real, h.join(".steam/steam")).unwrap();
         }
-        let roots = steam_roots(h);
+        let roots = roots_here();
         assert_eq!(roots.len(), 1, "symlinked duplicates collapse: {roots:?}");
         assert_eq!(steam_users(&roots[0]), vec!["12345".to_string()]);
     }

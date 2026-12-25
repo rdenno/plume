@@ -102,7 +102,7 @@
         <p class="saves" class:auto={info.save_paths?.source && info.save_paths.source !== "none"}><span class="dot"></span>{saveStatus(info.save_paths?.source)}</p>
 
         <div class="actions">
-          <button class="btn primary big play" bind:this={playBtn} disabled={busy} onclick={primary}>{label}</button>
+          <button class="btn primary big play" class:go={!act && !gone && !!game?.install} bind:this={playBtn} disabled={busy} onclick={primary}>{label}</button>
           {#if game.install && game.update_available && !busy}
             <button class="btn big" onclick={() => store.install(id)}>Update</button>
           {/if}

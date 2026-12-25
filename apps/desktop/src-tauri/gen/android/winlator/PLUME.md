@@ -42,6 +42,14 @@ Everything else in `assets/` is in the APK.
   arguments come from `plume_exec_args` and the file name is never split at a space, and
   when the game ends the activity closes and its process exits instead of restarting into
   Winlator's file manager, which returns the user to Plume.
+- **OpenGL through Zink.** `PlumeRuntime` creates its container with Mesa's Zink as the OpenGL
+  driver instead of Gladio, and moves an existing container that is still on Gladio over once
+  (`applyOpenGLDefault`; a driver chosen in Winlator's settings is kept). On the Pixel 10 Pro
+  (PowerVR, Vortek) Gladio left Godot 3 games grey or black and LÖVE games without text, while
+  with Zink Cruelty Squad and Dome Keeper run; DXVK games (Unity, GameMaker, KEX) are unaffected.
+- **Save sync.** `PlumeRuntime.windowsPrefix` returns the container's Wine prefix and
+  `WINDOWS_USER` its Windows user, so Plume (same app, same storage) can sync saves that games
+  keep in their Windows profile, not only those inside the game folder.
 - **Touch.** "Move cursor to touchpoint" is on by default (`XServerDisplayActivity`,
   `SettingsFragment`) and works like a touchscreen (`TouchpadView.handleDirectTouch`): the left
   button goes down where a finger touches and comes up where it lifts, so dragging works; a

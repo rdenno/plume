@@ -38,5 +38,12 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "UNCONFIGURED: replace with the updater public key (tauri signer generate), see src/updater.rs",
+      "endpoints": ["https://github.com/rdenno/plume/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
   }
 }

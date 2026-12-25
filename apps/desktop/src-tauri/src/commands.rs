@@ -218,7 +218,10 @@ pub async fn get_config(state: State<'_, AppState>) -> CmdResult<Config> {
 pub async fn save_config(state: State<'_, AppState>, mut config: Config) -> CmdResult<ServerInfo> {
     let plume = state.plume()?;
     // Not a setting: the form may have been opened before the id changed (Android).
-    config.device_id = plume.config().device_id;
+    let current = plume.config();
+    config.device_id = current.device_id;
+    // Changed on its own (`app_update_set_mode`), applied right away; the form may be older.
+    config.app_updates = current.app_updates;
     plume.set_config(config).map_err(err)?;
     state.art.lock().map_err(err)?.clear();
     state.sync_now.notify_one();
@@ -870,8 +873,15 @@ pub async fn android_status(
 
 /// Android: whether the launcher can read a game's saves.
 #[tauri::command]
-pub async fn save_reach(state: State<'_, AppState>, id: String) -> CmdResult<SaveReach> {
-    state.plume()?.save_reach(&id).await.map_err(err)
+pub async fn save_reach(
+    #[allow(unused_variables)] app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<SaveReach> {
+    let plume = state.plume()?;
+    #[cfg(target_os = "android")]
+    android::refresh_windows_prefix(&app, &plume).await;
+    plume.save_reach(&id).await.map_err(err)
 }
 
 #[tauri::command]

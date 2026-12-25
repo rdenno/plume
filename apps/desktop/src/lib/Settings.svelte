@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, errMsg } from "./api";
+  import { api, errMsg, openExternal } from "./api";
   import { store } from "./store.svelte";
   import type { Config, ServerInfo } from "./types";
   import logo from "./logo.svg";
@@ -7,6 +7,19 @@
   import AndroidSettings from "./AndroidSettings.svelte";
   import PrimaryChoice from "./PrimaryChoice.svelte";
   import { prefs } from "./prefs.svelte";
+  import { ago } from "./format";
+  import type { AppUpdates } from "./types";
+
+  const updateChoices: { id: AppUpdates; title: string; blurb: string }[] = [
+    { id: "auto", title: "Automatic", blurb: "Downloads new versions in the background. They install when you quit Plume, or right away with Restart now." },
+    { id: "ask", title: "Ask first", blurb: "Tells you when a new version is out and installs it when you say so." },
+    { id: "off", title: "Off", blurb: "Never checks. Check now still works." },
+  ];
+  let checkingApp = $state(false);
+  async function checkApp() {
+    checkingApp = true;
+    try { await store.checkAppUpdate(); } finally { checkingApp = false; }
+  }
 
   let draft = $state<Config | null>(null);
   let token = $state("");
@@ -192,8 +205,37 @@
       </fieldset>
       {/if}
 
+      {#if !store.android && store.appUpdate}
+      {@const u = store.appUpdate}
       <fieldset>
-        <legend>Updates</legend>
+        <legend>Plume updates</legend>
+        <div class="choices" role="radiogroup" aria-label="How Plume updates itself">
+          {#each updateChoices as c (c.id)}
+            <label class="choice" class:on={u.mode === c.id}>
+              <input type="radio" name="app_updates" value={c.id} checked={u.mode === c.id} onchange={() => store.setAppUpdates(c.id)} />
+              <span><strong>{c.title}</strong><span class="muted small">{c.blurb}</span></span>
+            </label>
+          {/each}
+        </div>
+        {#if !u.enabled}
+          <p class="muted small">This build can't update itself ({u.disabled_reason}). Get new versions from the <button type="button" class="link" onclick={() => openExternal("https://github.com/rdenno/plume/releases")}>release page</button>.</p>
+        {/if}
+        <div class="row">
+          <p class="muted small">
+            Plume {u.current_version}{#if u.last_result} · {u.last_result}{/if}{#if u.phase === "downloading"} · downloading{u.total ? ` ${Math.floor((u.downloaded / u.total) * 100)}%` : "…"}{/if} · checked {ago(u.last_check)}
+          </p>
+          <div class="btns">
+            {#if u.phase === "available" || u.phase === "ready"}
+              <button type="button" class="btn primary" onclick={() => store.installAppUpdate()}>{u.install_kind === "manual" || !u.version ? "Download" : "Install & restart"}</button>
+            {/if}
+            <button type="button" class="btn" disabled={!u.enabled || checkingApp || u.phase === "checking" || u.phase === "downloading" || u.phase === "installing"} onclick={checkApp}>{checkingApp || u.phase === "checking" ? "Checking…" : "Check now"}</button>
+          </div>
+        </div>
+      </fieldset>
+      {/if}
+
+      <fieldset>
+        <legend>Game updates</legend>
         <label class="check">
           <input type="checkbox" checked={store.autoUpdate} onchange={(e) => prefs.setAutoUpdate(e.currentTarget.checked)} />
           <span>
@@ -328,4 +370,10 @@
   .flat { margin: 0; }
   .addrow { display: flex; gap: 8px; align-items: center; }
   .addrow .appid { max-width: 200px; }
+  .choices { display: grid; gap: 8px; }
+  .choice { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; cursor: pointer; border: 1px solid var(--line); border-radius: calc(10px * var(--rs)); background: var(--panel); }
+  .choice.on { border-color: var(--accent); background: var(--panel-2); }
+  .choice input { width: auto; margin: 2px 0 0; accent-color: var(--accent); }
+  .choice > span { display: grid; gap: 4px; }
+  .link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
 </style>

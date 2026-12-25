@@ -19,6 +19,33 @@ export interface Config {
   android_compat_app?: string | null;
   /** Android: Winlator container games start in. */
   winlator_container: number;
+  /** How the desktop app updates itself. Changed through `api.appUpdateSetMode`. */
+  app_updates?: AppUpdates;
+}
+
+/** Desktop self-update: download in the background, ask first, or never check. */
+export type AppUpdates = "auto" | "ask" | "off";
+
+/** The desktop updater's state (`app-update` event). */
+export interface AppUpdateState {
+  /** False in development builds, on Android and until update signing is set up. */
+  enabled: boolean;
+  disabled_reason: string | null;
+  mode: AppUpdates;
+  current_version: string;
+  phase: "idle" | "checking" | "available" | "downloading" | "ready" | "installing" | "error";
+  /** `silent`: replaced without questions; `elevated`: a .deb/.rpm, asks for the admin
+   *  password; `manual`: not an installed bundle, download by hand. */
+  install_kind: "silent" | "elevated" | "manual";
+  /** The newer version; null with phase `available` = download it from `release_url`. */
+  version: string | null;
+  notes: string | null;
+  release_url: string | null;
+  downloaded: number;
+  total: number | null;
+  /** Unix seconds. */
+  last_check: number | null;
+  last_result: string | null;
 }
 
 export interface ServerInfo {

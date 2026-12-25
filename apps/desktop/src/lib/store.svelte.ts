@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, errMsg } from "./api";
+import { api, errMsg, openExternal } from "./api";
 import { configure, start as startNav } from "./nav";
 import { enableBack } from "./back";
 import { prefs } from "./prefs.svelte";
@@ -8,7 +8,7 @@ import { hostPlatform } from "./format";
 import type {
   Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, InstallStateEvent, LaunchArgs,
   LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem, AchievementNotice,
-  DeviceCommand,
+  DeviceCommand, AppUpdateState, AppUpdates,
 } from "./types";
 
 export type Toast = { id: number; kind: "error" | "success" | "info"; text: string };
@@ -42,6 +42,10 @@ class Store {
   toasts = $state<Toast[]>([]);
   conflict = $state<ConflictEvent | null>(null);
   offline = $state<OfflineEvent | null>(null);
+  /** Self-update of the desktop app (null on Android and in the browser preview). */
+  appUpdate = $state<AppUpdateState | null>(null);
+  /** The version whose update notice was dismissed ("Later"), for this session. */
+  appUpdateDismissed = $state<string | null>(null);
   private toastSeq = 0;
   private artPending = new Set<string>();
   private static ART_LIMIT = 320;
@@ -149,6 +153,10 @@ class Store {
       const n = e.payload;
       this.toast("success", `Achievement unlocked: ${n.name}${n.total ? ` (${n.unlocked}/${n.total})` : ""}`);
     });
+    if (!this.android) {
+      await listen<AppUpdateState>("app-update", (e) => (this.appUpdate = e.payload));
+      try { this.appUpdate = await api.appUpdateState(); } catch { /* browser preview */ }
+    }
     await listen<SyncStatusEvent>("sync-status", (e) => {
       const { game_id, message } = e.payload;
       const cur = this.activity[game_id];
@@ -177,6 +185,35 @@ class Store {
       void this.runAutoUpdates();
     }
     this.ready = true;
+  }
+
+  async setAppUpdates(mode: AppUpdates) {
+    try {
+      this.appUpdate = await api.appUpdateSetMode(mode);
+      if (this.config) this.config.app_updates = mode;
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+  async checkAppUpdate() {
+    try {
+      this.appUpdate = await api.appUpdateCheck();
+      if (this.appUpdate.phase === "idle" && this.appUpdate.last_result) this.toast("info", this.appUpdate.last_result);
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+  /** Install the update and restart, or open the release page when it cannot be installed here. */
+  async installAppUpdate() {
+    const u = this.appUpdate;
+    if (u && (u.install_kind === "manual" || !u.version) && u.release_url) {
+      return openExternal(u.release_url);
+    }
+    try {
+      this.appUpdate = await api.appUpdateInstall();
+    } catch (e) {
+      this.fail(e);
+    }
   }
 
   async refresh() {

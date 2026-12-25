@@ -4,7 +4,7 @@ import type {
   ScanReport, ConflictChoice, PlayReport, SyncOutcome, ArtKind, GameInfo, MetadataCandidate,
   MetadataMatchRequest, SavePathReport, SteamStatus, SteamShortcutResult, LaunchArgs,
   AndroidStatus, RuntimeStatus, SaveReach, BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
-  CommandAction, Device, DeviceCommand,
+  CommandAction, Device, DeviceCommand, AppUpdateState, AppUpdates,
   Playtime, GameAchievements, DiscoverFeedback, DiscoverFeedbackKind } from "./types";
 
 export const api = {
@@ -67,6 +67,11 @@ export const api = {
   cancelDeviceCommand: (deviceId: string, commandId: number) =>
     invoke<void>("cancel_device_command", { deviceId, commandId }),
   forgetDevice: (id: string) => invoke<void>("forget_device", { id }),
+  appUpdateState: () => invoke<AppUpdateState>("app_update_state"),
+  appUpdateCheck: () => invoke<AppUpdateState>("app_update_check"),
+  /** Downloads if needed, installs and restarts (on Windows the installer takes over). */
+  appUpdateInstall: () => invoke<AppUpdateState>("app_update_install"),
+  appUpdateSetMode: (mode: AppUpdates) => invoke<AppUpdateState>("app_update_set_mode", { mode }),
   resolveSyncPrompt: (requestId: string, choice: ConflictChoice | "launch" | "abort") =>
     invoke<void>("resolve_sync_prompt", { requestId, choice }),
 };

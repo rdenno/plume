@@ -110,7 +110,7 @@
                 <RImg src={store.artUrl(g.info.id, wide(g.info))} alt="" eager />
                 <span class="cap"><b>{g.info.title}</b><small>{ago(g.install!.last_played_at)}{#if !store.android || g.install!.playtime_secs}{` · ${duration(g.install!.playtime_secs)} played`}{/if}</small></span>
               </button>
-              <button class="btn primary play" aria-label="Play {g.info.title}" disabled={!!store.activity[g.info.id] || !isReady(g)} onclick={() => store.play(g.info.id)}>Play</button>
+              <button class="btn primary go play" aria-label="Play {g.info.title}" disabled={!!store.activity[g.info.id] || !isReady(g)} onclick={() => store.play(g.info.id)}>Play</button>
             </div>
           {/each}
         </div>
