@@ -33,6 +33,7 @@
     <Art {info} kind="cover"><span class="fallback">{info.title}</span></Art>
     <div class="badges">
       {#if game.removed_from_server}<span class="b warn">Removed</span>{/if}
+      {#if info.save_only && !game.install}<span class="b info">No game files</span>{/if}
       {#if game.update_available}<span class="b warn">Update</span>{/if}
       {#if game.pending_upload}<span class="b info">↑</span>{/if}
     </div>
@@ -41,7 +42,7 @@
         {#if st === "unpacking" || st === "pending"}<span class="spin" aria-hidden="true"></span>{:else}<span class="ico" aria-hidden="true">{st === "failed" ? "✕" : "!"}</span>{/if}
         <span>{unpackLabel(info)}</span>
       </div>
-    {:else if !game.install}
+    {:else if !game.install && !info.save_only}
       <span class="dl" title="Not installed" aria-label="Not installed">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
       </span>

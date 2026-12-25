@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, errMsg } from "./api";
+import { api, errMsg, openExternal } from "./api";
 import { configure, start as startNav } from "./nav";
 import { enableBack } from "./back";
 import { prefs } from "./prefs.svelte";
@@ -8,7 +8,7 @@ import { hostPlatform } from "./format";
 import type {
   Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, InstallStateEvent, LaunchArgs,
   LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem, AchievementNotice,
-  DeviceCommand,
+  DeviceCommand, AppUpdateState, AppUpdates,
 } from "./types";
 
 export type Toast = { id: number; kind: "error" | "success" | "info"; text: string };
@@ -42,6 +42,10 @@ class Store {
   toasts = $state<Toast[]>([]);
   conflict = $state<ConflictEvent | null>(null);
   offline = $state<OfflineEvent | null>(null);
+  /** Self-update of the desktop app (null on Android and in the browser preview). */
+  appUpdate = $state<AppUpdateState | null>(null);
+  /** The version whose update notice was dismissed ("Later"), for this session. */
+  appUpdateDismissed = $state<string | null>(null);
   private toastSeq = 0;
   private artPending = new Set<string>();
   private static ART_LIMIT = 320;
@@ -149,6 +153,10 @@ class Store {
       const n = e.payload;
       this.toast("success", `Achievement unlocked: ${n.name}${n.total ? ` (${n.unlocked}/${n.total})` : ""}`);
     });
+    if (!this.android) {
+      await listen<AppUpdateState>("app-update", (e) => (this.appUpdate = e.payload));
+      try { this.appUpdate = await api.appUpdateState(); } catch { /* browser preview */ }
+    }
     await listen<SyncStatusEvent>("sync-status", (e) => {
       const { game_id, message } = e.payload;
       const cur = this.activity[game_id];
@@ -177,6 +185,35 @@ class Store {
       void this.runAutoUpdates();
     }
     this.ready = true;
+  }
+
+  async setAppUpdates(mode: AppUpdates) {
+    try {
+      this.appUpdate = await api.appUpdateSetMode(mode);
+      if (this.config) this.config.app_updates = mode;
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+  async checkAppUpdate() {
+    try {
+      this.appUpdate = await api.appUpdateCheck();
+      if (this.appUpdate.phase === "idle" && this.appUpdate.last_result) this.toast("info", this.appUpdate.last_result);
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+  /** Install the update and restart, or open the release page when it cannot be installed here. */
+  async installAppUpdate() {
+    const u = this.appUpdate;
+    if (u && (u.install_kind === "manual" || !u.version) && u.release_url) {
+      return openExternal(u.release_url);
+    }
+    try {
+      this.appUpdate = await api.appUpdateInstall();
+    } catch (e) {
+      this.fail(e);
+    }
   }
 
   async refresh() {
@@ -514,6 +551,72 @@ class Store {
     } finally {
       delete this.activity[id];
       await this.reloadGame(id);
+    }
+  }
+
+  /** Keep the saves of a game installed outside Plume (on Steam, say). Opens it on success. */
+  async addSaveOnly(title: string, steamAppid: number | null): Promise<boolean> {
+    try {
+      const info = await api.saveOnlyAdd({ title, steam_appid: steamAppid });
+      this.toast("success", `${info.title} added: Sync saves keeps its saves in Plume`);
+      await this.refresh();
+      this.selectedId = info.id;
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
+  }
+
+  /** The wishlist item asking for a save-only game's files, if there is one (same store id,
+   *  or the same title). Load the wishlist first. */
+  wishFor(info: GameInfo): WishlistItem | null {
+    const steam = info.meta.steam_appid ?? info.metadata?.steam_appid ?? null;
+    const igdb = info.meta.igdb_id ?? info.metadata?.igdb_id ?? null;
+    const loose = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const title = loose(info.title);
+    return (
+      this.wishlist.find(
+        (w) =>
+          (steam != null && w.steam_appid === steam) ||
+          (igdb != null && w.igdb_id === igdb) ||
+          w.game_id === info.id ||
+          loose(w.title) === title,
+      ) ?? null
+    );
+  }
+
+  /** Put a save-only game on the wishlist, so its files are fetched for Plume, or take it off.
+   *  When the files arrive under the same id they take the save-only record over, saves and all. */
+  async toggleWishFor(info: GameInfo) {
+    const w = this.wishFor(info);
+    try {
+      if (w) {
+        await api.wishlistRemove(w.id);
+        this.toast("info", `Removed ${info.title} from your wishlist`);
+      } else {
+        await api.wishlistAdd({
+          title: info.title,
+          steam_appid: info.meta.steam_appid ?? info.metadata?.steam_appid ?? null,
+          igdb_id: info.meta.igdb_id ?? info.metadata?.igdb_id ?? null,
+        });
+        this.toast("success", `Added ${info.title} to your wishlist: its saves stay with it when the files arrive`);
+      }
+    } catch (e) {
+      this.fail(e);
+    }
+    await this.loadWishlist();
+  }
+
+  /** Forget a save-only game. Its cloud saves stay on the server. */
+  async removeSaveOnly(id: string) {
+    try {
+      await api.saveOnlyRemove(id);
+      this.toast("success", "Removed. Its cloud saves stay on your server.");
+      this.games = this.games.filter((g) => g.info.id !== id);
+      if (this.selectedId === id) this.selectedId = null;
+    } catch (e) {
+      this.fail(e);
     }
   }
 

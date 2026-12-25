@@ -19,6 +19,33 @@ export interface Config {
   android_compat_app?: string | null;
   /** Android: Winlator container games start in. */
   winlator_container: number;
+  /** How the desktop app updates itself. Changed through `api.appUpdateSetMode`. */
+  app_updates?: AppUpdates;
+}
+
+/** Desktop self-update: download in the background, ask first, or never check. */
+export type AppUpdates = "auto" | "ask" | "off";
+
+/** The desktop updater's state (`app-update` event). */
+export interface AppUpdateState {
+  /** False in development builds, on Android and until update signing is set up. */
+  enabled: boolean;
+  disabled_reason: string | null;
+  mode: AppUpdates;
+  current_version: string;
+  phase: "idle" | "checking" | "available" | "downloading" | "ready" | "installing" | "error";
+  /** `silent`: replaced without questions; `elevated`: a .deb/.rpm, asks for the admin
+   *  password; `manual`: not an installed bundle, download by hand. */
+  install_kind: "silent" | "elevated" | "manual";
+  /** The newer version; null with phase `available` = download it from `release_url`. */
+  version: string | null;
+  notes: string | null;
+  release_url: string | null;
+  downloaded: number;
+  total: number | null;
+  /** Unix seconds. */
+  last_check: number | null;
+  last_result: string | null;
 }
 
 export interface ServerInfo {
@@ -194,6 +221,8 @@ export interface GameInfo {
   /** An update on its way, reported by the acquisition tool. */
   acquisition?: AcquisitionProgress | null;
   linux_compat?: LinuxCompat | null;
+  /** Installed outside Plume (on Steam, say): Plume keeps only its saves. */
+  save_only?: boolean;
 }
 
 export type PlayPlatform = "windows" | "linux" | "macos" | "proton";
@@ -320,6 +349,23 @@ export interface GameView {
   pending_upload: boolean;
   /** Installed here, but deleted from the server: it can only be uninstalled. */
   removed_from_server?: boolean;
+  /** A save-only game this device synced: its sync state. */
+  save_sync?: SaveSyncRecord | null;
+}
+
+/** This device's sync state of a save-only game. */
+export interface SaveSyncRecord {
+  game_id: string;
+  title: string;
+  last_synced_rev: string | null;
+  last_synced_at: number | null;
+  pending_upload: boolean;
+}
+
+export interface NewSaveOnlyGame {
+  title: string;
+  steam_appid?: number | null;
+  igdb_id?: number | null;
 }
 
 export type InstallPhase = "planning" | "downloading" | "finalizing" | "done";

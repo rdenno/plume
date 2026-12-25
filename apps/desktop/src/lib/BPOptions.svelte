@@ -9,6 +9,7 @@
   const ready = $derived(game ? isReady(game) : true);
   const busy = $derived(!!store.activity[id]);
   const gone = $derived(!!game?.removed_from_server);
+  const saveOnly = $derived(!!game?.info.save_only && !game?.install);
   let confirming = $state(false);
 
   // Closing clears the parent's id, which this component reads live, so take it first.
@@ -47,10 +48,12 @@
           <button class="item" disabled={busy} onclick={() => run((g) => store.install(g, true))}>Verify files</button>
           <button class="item" onclick={() => run((g) => store.addToSteam([g]))}>Add to Steam</button>
           <button class="item" onclick={() => run((g) => store.removeFromSteam([g]))}>Remove from Steam</button>
+        {:else if saveOnly}
+          <button class="item" data-autofocus disabled={busy} onclick={() => run((g) => store.syncOnly(g))}>Sync saves</button>
         {:else}
           <button class="item" data-autofocus disabled={busy || !ready} onclick={() => run((g) => store.install(g))}>{ready ? "Install" : "Install (not ready)"}</button>
         {/if}
-        <button class="item" disabled={!ready} onclick={() => run((g) => (store.launchFor = g))}>Choose executable…</button>
+        {#if !saveOnly}<button class="item" disabled={!ready} onclick={() => run((g) => (store.launchFor = g))}>Choose executable…</button>{/if}
         <button class="item" onclick={() => run((g) => store.refreshMetadata(g))}>Refresh metadata</button>
         <button class="item" onclick={() => run((g) => (store.matchFor = g))}>Fix metadata match…</button>
         {#if game.install}

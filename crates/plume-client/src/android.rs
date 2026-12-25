@@ -448,7 +448,14 @@ pub fn gamenative_app_id(install_dir: &Path, game_id: &str) -> Result<i32> {
 /// The `Exec=` value for a Winlator shortcut, or `None` when the path or arguments cannot be
 /// expressed safely. Winlator maps drive `D:` to `Download`, so only games below it qualify.
 fn winlator_exec(exe: &Path, target: &LaunchTarget, downloads_dir: &Path) -> Option<String> {
-    let rel = exe.strip_prefix(downloads_dir).ok()?.to_str()?;
+    // Path components, not the string, so the result does not depend on the separator.
+    let rel = exe
+        .strip_prefix(downloads_dir)
+        .ok()?
+        .components()
+        .map(|c| c.as_os_str().to_str())
+        .collect::<Option<Vec<_>>>()?
+        .join("/");
     // Winlator takes everything after the last "wine " as the path.
     if rel.contains("wine ") || rel.contains(['"', '\\']) {
         return None;

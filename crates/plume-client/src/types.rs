@@ -24,6 +24,23 @@ pub struct GameView {
     /// install record and cached metadata; the game can only be uninstalled.
     #[serde(default)]
     pub removed_from_server: bool,
+    /// A save-only game (`info.save_only`) whose saves this device synced: its sync state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_sync: Option<SaveSyncRecord>,
+}
+
+/// What this device knows about the saves of a save-only game: installed some other way (a
+/// Steam copy, say), so there is no [`InstallRecord`], but the sync needs the same bookkeeping.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveSyncRecord {
+    pub game_id: String,
+    pub title: String,
+    /// Save revision last pulled from / pushed to the server.
+    pub last_synced_rev: Option<String>,
+    pub last_synced_at: Option<i64>,
+    /// Local saves changed after a failed/offline upload.
+    #[serde(default)]
+    pub pending_upload: bool,
 }
 
 /// What this device knows about an installed game.

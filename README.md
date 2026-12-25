@@ -172,6 +172,8 @@ plume discover [--section ID]    # store front page (trending, new, top rated, .
 plume discover browse [--category C] [--sort S] [--drm-free] [--page N] [QUERY...]
 plume discover show <key> | want <key> | categories     # key: gog:ID or steam:ID
 plume wishlist [list] | wishlist add <title> [--igdb N] [--steam N] [--platform P] | wishlist rm <id>
+plume save-only add <title> [--steam-appid N] [--igdb N]  # keep the saves of a game installed elsewhere
+plume save-only remove <id>      # forget it (cloud saves stay); sync one with `plume sync <id>`
 plume devices [list] | devices install <device> <game> | devices uninstall <device> <game>
 plume devices cancel <device> <command> | devices forget <device>
 plume agent [--interval SECS] [--once]    # headless: stay online and run queued commands

@@ -50,6 +50,8 @@ pub struct Config {
     /// Android: the container games are started in when the chosen app is a Winlator fork (the
     /// built-in runtime manages its own).
     pub winlator_container: u32,
+    /// How the desktop launcher updates itself from GitHub releases. Not used on Android.
+    pub app_updates: AppUpdates,
     /// Overrides the user's home directory when expanding save path templates.
     /// Intended for tests and sandboxes.
     #[doc(hidden)]
@@ -77,7 +79,34 @@ impl Default for Config {
             galaxy_peer_url: crate::galaxy::peer::COMPONENT_BASE.into(),
             android_compat_app: None,
             winlator_container: 1,
+            app_updates: AppUpdates::default(),
             home_override: None,
+        }
+    }
+}
+
+/// How the desktop launcher updates itself (`app_updates` in `config.toml`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppUpdates {
+    /// Download new versions in the background; install when Plume closes or on request.
+    #[default]
+    Auto,
+    /// Say that a new version is available; download and install only when confirmed.
+    Ask,
+    /// Never check.
+    Off,
+}
+
+impl std::str::FromStr for AppUpdates {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" | "automatic" | "on" => Ok(Self::Auto),
+            "ask" => Ok(Self::Ask),
+            "off" | "never" => Ok(Self::Off),
+            _ => Err(Error::Config(format!("'{s}' is not auto, ask or off"))),
         }
     }
 }
@@ -221,12 +250,13 @@ impl Config {
                     _ => return Err(Error::Config(format!("'{value}' is not true or false"))),
                 }
             }
+            "app_updates" => self.app_updates = value.parse()?,
             _ => {
                 return Err(Error::Config(format!(
                     "unknown config key '{key}' (valid: server_url, token, device_name, \
                      library_dir, prefixes_dir, data_dir, umu_run, default_proton, \
                      ludusavi_manifest, download_concurrency, remote_manage, \
-                     galaxy_stand_in)"
+                     galaxy_stand_in, app_updates)"
                 )))
             }
         }
@@ -282,5 +312,21 @@ mod tests {
         c.set_key("remote_manage", "on").unwrap();
         assert!(c.remote_manage);
         assert!(c.set_key("remote_manage", "maybe").is_err());
+        assert_eq!(
+            c.app_updates,
+            AppUpdates::Auto,
+            "self-updates default to automatic"
+        );
+        c.set_key("app_updates", "Ask").unwrap();
+        assert_eq!(c.app_updates, AppUpdates::Ask);
+        assert!(c.set_key("app_updates", "sometimes").is_err());
+    }
+
+    #[test]
+    fn app_updates_in_toml() {
+        let c: Config = toml::from_str("app_updates = \"off\"").unwrap();
+        assert_eq!(c.app_updates, AppUpdates::Off);
+        let c: Config = toml::from_str("").unwrap();
+        assert_eq!(c.app_updates, AppUpdates::Auto);
     }
 }

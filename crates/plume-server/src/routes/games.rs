@@ -30,8 +30,11 @@ pub async fn manifest(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<GameManifest>> {
-    if !db::game_exists(state.db(), &id).await? {
-        return Err(AppError::not_found(format!("game {id} not found")));
+    let game = db::get_game(state.db(), &id)
+        .await?
+        .ok_or_else(|| AppError::not_found(format!("game {id} not found")))?;
+    if game.save_only {
+        return Err(save_only_refusal(&game.title));
     }
     state.ensure_ready(&id).await?;
     let json = db::get_manifest_json(state.db(), &id)
@@ -156,12 +159,29 @@ pub async fn scan(State(state): State<AppState>) -> AppResult<Json<ScanReport>> 
 }
 
 /// `DELETE /games/{id}`: delete the game from the library (needs `manage_library`); answers
-/// with the rescan that followed.
+/// with the rescan that followed. A save-only game is only forgotten (it has no files).
 pub async fn delete(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<ScanReport>> {
+    if db::get_game(state.db(), &id)
+        .await?
+        .is_some_and(|g| g.save_only)
+    {
+        super::save_only::remove(&state, &id).await?;
+        return Ok(Json(ScanReport {
+            removed: vec![id],
+            ..Default::default()
+        }));
+    }
     Ok(Json(crate::library_admin::delete_game(&state, &id).await?))
+}
+
+/// `409 invalid_state` for anything that needs the files of a save-only game.
+pub(crate) fn save_only_refusal(title: &str) -> AppError {
+    AppError::InvalidState(format!(
+        "{title} is a save-only game: Plume keeps its saves, but has no files to install"
+    ))
 }
 
 /// `POST /games/{id}/compat/refresh`: look the game's ProtonDB / Steam Deck rating up now.

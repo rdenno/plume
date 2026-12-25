@@ -15,8 +15,8 @@ use plume_client::{
     default_launcher, BrowseQuery, CommandAction, CommandStatus, Config, ConflictChoice,
     ConflictInfo, Device, DeviceCommand, DiscoverItem, Error, FixedUi, GameInfo, GameView,
     InstallPhase, InstallProgress, LaunchPin, LaunchSource, MetadataMatchRequest, MetadataSource,
-    NewWishlistItem, Platform, PlayOptions, Plume, ProgressSink, SavePathSource, SaveSide,
-    SteamLauncher, SyncOutcome, SyncUi, UnpackStatus,
+    NewSaveOnlyGame, NewWishlistItem, Platform, PlayOptions, Plume, ProgressSink, SavePathSource,
+    SaveSide, SteamLauncher, SyncOutcome, SyncUi, UnpackStatus,
 };
 
 #[derive(Parser)]
@@ -75,8 +75,14 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Sync saves with the server now.
+    /// Sync saves with the server now (an installed game, or a save-only game).
     Sync { id: String },
+    /// Keep the saves of games installed some other way (a Steam copy, say).
+    #[command(name = "save-only")]
+    SaveOnly {
+        #[command(subcommand)]
+        action: SaveOnlyCmd,
+    },
     /// Show the cloud save history of a game.
     Saves { id: String },
     /// Play time across devices: one game in detail, or every game you played.
@@ -163,6 +169,23 @@ enum DevicesCmd {
     Cancel { device: String, command: i64 },
     /// Remove a device from the server.
     Forget { device: String },
+}
+
+#[derive(Subcommand)]
+enum SaveOnlyCmd {
+    /// Add a game whose saves Plume should keep; then sync it with `plume sync <id>`.
+    Add {
+        title: String,
+        /// Steam app id: finds the save locations and Steam's install of it.
+        #[arg(long)]
+        steam_appid: Option<u64>,
+        /// IGDB game id, for the metadata match.
+        #[arg(long)]
+        igdb: Option<u64>,
+    },
+    /// Forget a save-only game. Its cloud saves stay on the server.
+    #[command(alias = "rm")]
+    Remove { id: String },
 }
 
 #[derive(Subcommand)]
@@ -382,6 +405,7 @@ async fn run(cli: Cli) -> Result<(), Error> {
             println!("{}", describe_outcome(&outcome));
             Ok(())
         }
+        Cmd::SaveOnly { action } => save_only(&plume, action).await,
         Cmd::Saves { id } => saves(&plume, &id).await,
         Cmd::SavesPaths { id } => saves_paths(&plume, &id).await,
         Cmd::Meta { action } => meta(&plume, action).await,
@@ -522,6 +546,14 @@ fn game_state(g: &GameView) -> String {
         };
     }
     match &g.install {
+        None if g.info.save_only => match &g.save_sync {
+            Some(r) if r.pending_upload => "saves only (save pending)".into(),
+            Some(r) => match r.last_synced_at {
+                Some(t) => format!("saves only, synced {}", relative_time(now(), t)),
+                None => "saves only".into(),
+            },
+            None => "saves only".into(),
+        },
         None => "-".into(),
         Some(_) if g.removed_from_server => "removed from server (uninstall only)".into(),
         Some(_) if g.update_available => "update available".into(),
@@ -621,7 +653,37 @@ async fn info(plume: &Plume, id: &str) -> Result<(), Error> {
                 game_state(&g)
             );
         }
+        None if i.save_only => println!(
+            "  installed:  saves only: installed some other way; sync with `plume sync {}`",
+            i.id
+        ),
         None => println!("  installed:  no"),
+    }
+    Ok(())
+}
+
+async fn save_only(plume: &Plume, cmd: SaveOnlyCmd) -> Result<(), Error> {
+    match cmd {
+        SaveOnlyCmd::Add {
+            title,
+            steam_appid,
+            igdb,
+        } => {
+            let g = plume
+                .save_only_add(NewSaveOnlyGame {
+                    title,
+                    steam_appid,
+                    igdb_id: igdb,
+                })
+                .await?;
+            println!("Added {} as {} (saves only).", g.title, g.id);
+            println!("  save paths: {}", describe_save_set(&g));
+            println!("Sync its saves on this device with `plume sync {}`.", g.id);
+        }
+        SaveOnlyCmd::Remove { id } => {
+            plume.save_only_remove(&id).await?;
+            println!("Removed {id}. Its cloud saves stay on the server.");
+        }
     }
     Ok(())
 }
@@ -879,7 +941,7 @@ async fn saves_paths(plume: &Plume, id: &str) -> Result<(), Error> {
         println!(
             "    {}{}",
             p.display(),
-            if p.exists() {
+            if p.exists() || matches_any(p) {
                 ""
             } else {
                 "  (not created yet)"
@@ -887,6 +949,12 @@ async fn saves_paths(plume: &Plume, id: &str) -> Result<(), Error> {
         );
     }
     Ok(())
+}
+
+/// Whether a resolved save path with wildcards (`Profile*.sav`) matches anything.
+fn matches_any(p: &std::path::Path) -> bool {
+    let s = p.to_string_lossy();
+    s.contains(['*', '?', '[']) && glob::glob(&s).is_ok_and(|mut found| found.any(|f| f.is_ok()))
 }
 
 async fn meta(plume: &Plume, cmd: MetaCmd) -> Result<(), Error> {
@@ -1216,7 +1284,8 @@ async fn saves(plume: &Plume, id: &str) -> Result<(), Error> {
 
 async fn status(plume: &Plume) -> Result<(), Error> {
     let installed = plume.installed();
-    if installed.is_empty() {
+    let save_only = plume.save_only_synced();
+    if installed.is_empty() && save_only.is_empty() {
         println!("No games installed.");
         return Ok(());
     }
@@ -1225,7 +1294,12 @@ async fn status(plume: &Plume) -> Result<(), Error> {
         eprintln!("note: server not reachable ({e}); showing local state only");
     }
     let remote = remote.unwrap_or_default();
-    let rows: Vec<Vec<String>> = installed
+    let synced = |pending: bool, at: Option<i64>| match (pending, at) {
+        (true, _) => "pending upload".to_string(),
+        (false, Some(t)) => format!("synced {}", relative_time(now(), t)),
+        (false, None) => "never synced".into(),
+    };
+    let mut rows: Vec<Vec<String>> = installed
         .iter()
         .map(|r| {
             let update = remote
@@ -1240,15 +1314,24 @@ async fn status(plume: &Plume) -> Result<(), Error> {
                 human_duration(r.playtime_secs),
                 r.last_played_at
                     .map_or("never".into(), |t| relative_time(now(), t)),
-                match (r.pending_upload, r.last_synced_at) {
-                    (true, _) => "pending upload".into(),
-                    (false, Some(t)) => format!("synced {}", relative_time(now(), t)),
-                    (false, None) => "never synced".into(),
-                },
+                synced(r.pending_upload, r.last_synced_at),
                 if update { "yes".into() } else { "no".into() },
             ]
         })
         .collect();
+    // Installed some other way: only their saves are Plume's.
+    rows.extend(save_only.iter().map(|r| {
+        vec![
+            r.game_id.clone(),
+            r.title.clone(),
+            "saves only".into(),
+            "-".into(),
+            "-".into(),
+            "-".into(),
+            synced(r.pending_upload, r.last_synced_at),
+            "-".into(),
+        ]
+    }));
     print_table(
         &[
             "ID",
@@ -1718,5 +1801,48 @@ impl SyncUi for CliUi {
         } else {
             eprintln!("Achievement unlocked: {}", n.name);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_save_only_commands() {
+        let cli = Cli::try_parse_from([
+            "plume",
+            "save-only",
+            "add",
+            "Hades II",
+            "--steam-appid",
+            "1145350",
+        ])
+        .unwrap();
+        match cli.command {
+            Cmd::SaveOnly {
+                action:
+                    SaveOnlyCmd::Add {
+                        title,
+                        steam_appid,
+                        igdb,
+                    },
+            } => {
+                assert_eq!(title, "Hades II");
+                assert_eq!(steam_appid, Some(1145350));
+                assert_eq!(igdb, None);
+            }
+            _ => panic!("not save-only add"),
+        }
+        for args in [
+            ["plume", "save-only", "remove", "hades-ii"],
+            ["plume", "save-only", "rm", "hades-ii"],
+        ] {
+            let cli = Cli::try_parse_from(args).unwrap();
+            assert!(
+                matches!(cli.command, Cmd::SaveOnly { action: SaveOnlyCmd::Remove { id } } if id == "hades-ii")
+            );
+        }
+        assert!(Cli::try_parse_from(["plume", "save-only", "add"]).is_err());
     }
 }

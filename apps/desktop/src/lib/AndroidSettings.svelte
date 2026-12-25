@@ -134,7 +134,7 @@
     {/if}
     <p class="note">
       {builtin
-        ? "Play time is recorded for Windows games run here. Saves a game keeps in its own folder are synced; saves it writes elsewhere (AppData, Documents) are not yet."
+        ? "Play time is recorded for Windows games run here. Saves are synced wherever Plume knows the game keeps them, in its own folder or in AppData and Documents."
         : "Play time and achievements are not recorded for games run in other apps: Plume cannot watch them."}
     </p>
   {:else}

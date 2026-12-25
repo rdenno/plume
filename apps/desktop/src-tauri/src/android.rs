@@ -192,6 +192,10 @@ pub struct RuntimeStatus {
     pub error: Option<String>,
     /// A game (or the runtime's own settings) is open.
     pub running: bool,
+    /// The container's Wine prefix (holds `drive_c`), once set up.
+    pub windows_prefix: Option<String>,
+    /// The Windows user games run as in that prefix.
+    pub windows_user: Option<String>,
 }
 
 impl RuntimeStatus {
@@ -217,6 +221,32 @@ impl RuntimeStatus {
 
 pub async fn runtime_status(app: &AppHandle) -> Result<RuntimeStatus, String> {
     call(app, "runtimeStatus", json!({})).await
+}
+
+/// Tell the client where Windows games keep their files. The built-in runtime runs them in
+/// Plume's own storage, so their saves sync wherever they are; another app's are out of
+/// reach except inside the game folder.
+fn apply_windows_prefix(plume: &Plume, installed: &[(String, bool)], runtime: &RuntimeStatus) {
+    let builtin = matches!(
+        android::choose_runner(plume.config().android_compat_app.as_deref(), installed),
+        WindowsRunner::Builtin
+    );
+    let prefix = match (&runtime.windows_prefix, &runtime.windows_user) {
+        (Some(p), Some(u)) if builtin => Some((PathBuf::from(p), u.clone())),
+        _ => None,
+    };
+    plume.set_windows_prefix(prefix);
+}
+
+/// [`apply_windows_prefix`] with fresh answers from the device. Best effort.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub async fn refresh_windows_prefix(app: &AppHandle, plume: &Plume) {
+    let (Ok(installed), Ok(runtime)) =
+        (installed_compat_apps(app).await, runtime_status(app).await)
+    else {
+        return;
+    };
+    apply_windows_prefix(plume, &installed, &runtime);
 }
 
 /// Start setting up the runtime in the background (a no-op when it is ready or under way).
@@ -306,12 +336,14 @@ pub async fn status(app: &AppHandle, plume: &Plume) -> Result<AndroidStatus, Str
             }
         })
         .collect();
+    let runtime = runtime_status(app).await?;
+    apply_windows_prefix(plume, &installed, &runtime);
     Ok(AndroidStatus {
         storage_access: info.storage_access,
         can_install_packages: info.can_install_packages,
         library_dir: plume.config().library_dir,
         apps,
-        runtime: runtime_status(app).await?,
+        runtime,
     })
 }
 
@@ -495,6 +527,7 @@ async fn play_windows(
     if builtin.is_some() {
         ensure_runtime(app, id).await?;
     }
+    apply_windows_prefix(plume, &installed, &runtime_status(app).await?);
 
     let reach = plume.save_reach(id).await.map_err(|e| e.to_string())?;
     let sync = reach == SaveReach::Reachable && !skip_sync;
@@ -509,7 +542,9 @@ async fn play_windows(
     }
 
     let (compat, direct) = match (runner, builtin) {
-        (_, Some(launch)) => return play_builtin(app, plume, game, launch, pre_sync, sync).await,
+        (_, Some(launch)) => {
+            return play_builtin(app, plume, game, launch, pre_sync, sync, skip_sync).await
+        }
         (WindowsRunner::App(compat, direct), None) => (compat, direct),
         (WindowsRunner::Builtin, None) => unreachable!("the built-in runner always has a launch"),
     };
@@ -542,8 +577,8 @@ async fn play_windows(
     })
 }
 
-/// Run the game in the built-in runtime and wait for it to end, counting play time and
-/// uploading its saves afterwards, as on desktop.
+/// Run the game in the built-in runtime and wait for it to end, counting play time, finding
+/// its save locations when they are unknown, and uploading its saves afterwards, as on desktop.
 async fn play_builtin(
     app: &AppHandle,
     plume: &Plume,
@@ -551,8 +586,19 @@ async fn play_builtin(
     launch: android::BuiltinLaunch,
     pre_sync: SyncOutcome,
     sync: bool,
+    skip_sync: bool,
 ) -> Result<Played, String> {
     let id = game.record.game_id.as_str();
+    // Save locations nobody knows yet (or known ones still empty): watch the runtime's Wine
+    // prefix during the session. A failure here never stops the game.
+    show_status(app, id, "Preparing save detection...");
+    let detection = match plume.begin_save_detection(id).await {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("save detection for {id} could not start: {e}");
+            None
+        }
+    };
     show_status(app, id, "Launching game...");
     run(
         app,
@@ -612,7 +658,17 @@ async fn play_builtin(
         String::new()
     };
 
-    let post_sync = if sync {
+    // Before the upload, so saves found in new places go up in this session.
+    let mut detected = false;
+    if let Some(detection) = detection {
+        show_status(app, id, "Detecting save locations...");
+        match detection.finish().await {
+            Ok(templates) => detected = !templates.is_empty(),
+            Err(e) => eprintln!("save detection for {id} failed: {e}"),
+        }
+    }
+
+    let post_sync = if sync || (detected && !skip_sync) {
         show_status(app, id, "Syncing saves...");
         let ui = Arc::new(TauriSyncUi::new(app.clone()));
         Some(match plume.sync_saves(id, ui).await {

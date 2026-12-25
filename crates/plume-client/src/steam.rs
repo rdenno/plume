@@ -406,6 +406,65 @@ pub(crate) fn steam_roots(home: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Every `"key" "value"` value named `key` in a text VDF file (`appmanifest_*.acf`,
+/// `libraryfolders.vdf`), with `\\` unescaped. Nesting is ignored: one pair per line.
+fn vdf_text_values(text: &str, key: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| {
+            let parts: Vec<&str> = l.trim().split('"').collect();
+            (parts.len() >= 5 && parts[1].eq_ignore_ascii_case(key))
+                .then(|| parts[3].replace("\\\\", "\\"))
+        })
+        .collect()
+}
+
+/// Steam library folders of an installation: its own, then those `libraryfolders.vdf` lists.
+fn library_folders(root: &Path) -> Vec<PathBuf> {
+    let mut out = vec![root.to_path_buf()];
+    let listed = std::fs::read_to_string(root.join("steamapps/libraryfolders.vdf"))
+        .map(|t| vdf_text_values(&t, "path"))
+        .unwrap_or_default();
+    for p in listed.into_iter().map(PathBuf::from) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// A game Steam installed on this device.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct SteamApp {
+    /// `steamapps/common/<installdir>`, when it exists.
+    pub install_dir: Option<PathBuf>,
+    /// The Wine prefix Steam made to run it through Proton (`compatdata/<appid>/pfx`).
+    pub proton_prefix: Option<PathBuf>,
+}
+
+/// Where Steam installed `appid` on this device (from its `appmanifest_<appid>.acf`), if it did.
+pub(crate) fn steam_app(home: &Path, appid: u64) -> Option<SteamApp> {
+    for root in steam_roots(home) {
+        for lib in library_folders(&root) {
+            let apps = lib.join("steamapps");
+            let Ok(text) = std::fs::read_to_string(apps.join(format!("appmanifest_{appid}.acf")))
+            else {
+                continue;
+            };
+            let install_dir = vdf_text_values(&text, "installdir")
+                .into_iter()
+                .next()
+                .map(|d| apps.join("common").join(d))
+                .filter(|d| d.is_dir());
+            let prefix = apps.join("compatdata").join(appid.to_string()).join("pfx");
+            return Some(SteamApp {
+                install_dir,
+                proton_prefix: prefix.join("drive_c").is_dir().then_some(prefix),
+            });
+        }
+    }
+    None
+}
+
 /// Numeric user ids under `<root>/userdata` (the anonymous user `0` is skipped).
 pub(crate) fn steam_users(root: &Path) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(root.join("userdata"))
@@ -895,7 +954,15 @@ mod tests {
     fn discovers_roots_and_users() {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
-        assert!(steam_roots(h).is_empty());
+        // Only roots under this test's home: a real Steam install (C:\Program Files (x86)\Steam
+        // on Windows) may exist on the machine running the tests.
+        let roots_here = || -> Vec<PathBuf> {
+            steam_roots(h)
+                .into_iter()
+                .filter(|p| p.starts_with(h))
+                .collect()
+        };
+        assert!(roots_here().is_empty());
         let real = h.join(".local/share/Steam");
         std::fs::create_dir_all(real.join("userdata/12345/config")).unwrap();
         std::fs::create_dir_all(real.join("userdata/0")).unwrap();
@@ -905,8 +972,43 @@ mod tests {
             std::fs::create_dir_all(h.join(".steam")).unwrap();
             std::os::unix::fs::symlink(&real, h.join(".steam/steam")).unwrap();
         }
-        let roots = steam_roots(h);
+        let roots = roots_here();
         assert_eq!(roots.len(), 1, "symlinked duplicates collapse: {roots:?}");
         assert_eq!(steam_users(&roots[0]), vec!["12345".to_string()]);
+    }
+
+    #[test]
+    fn finds_a_steam_game_in_another_library_with_its_proton_prefix() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(".local/share/Steam");
+        let sd = home.path().join("sdcard");
+        std::fs::create_dir_all(root.join("steamapps")).unwrap();
+        // Windows paths are escaped (`\\`) in the file.
+        let listed = sd.to_string_lossy().replace('\\', "\\\\");
+        std::fs::write(
+            root.join("steamapps/libraryfolders.vdf"),
+            format!(
+                "\"libraryfolders\"\n{{\n\t\"0\"\n\t{{\n\t\t\"path\"\t\t\"{listed}\"\n\t}}\n}}\n"
+            ),
+        )
+        .unwrap();
+        let apps = sd.join("steamapps");
+        std::fs::create_dir_all(apps.join("common/Hades II")).unwrap();
+        std::fs::write(
+            apps.join("appmanifest_918273645.acf"),
+            "\"AppState\"\n{\n\t\"appid\"\t\t\"918273645\"\n\t\"installdir\"\t\t\"Hades II\"\n}\n",
+        )
+        .unwrap();
+        let app = steam_app(home.path(), 918273645).unwrap();
+        assert_eq!(app.install_dir, Some(apps.join("common/Hades II")));
+        assert_eq!(app.proton_prefix, None);
+
+        let pfx = apps.join("compatdata/918273645/pfx");
+        std::fs::create_dir_all(pfx.join("drive_c")).unwrap();
+        assert_eq!(
+            steam_app(home.path(), 918273645).unwrap().proton_prefix,
+            Some(pfx)
+        );
+        assert_eq!(steam_app(home.path(), 918273645 + 1), None);
     }
 }

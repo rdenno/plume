@@ -36,7 +36,7 @@ Non-2xx responses carry an `ApiError` body:
 | `bad_request` | 400 | Invalid body, bundle, slug, header or parameter |
 | `revision_mismatch` | 400 | `x-plume-revision` differs from the revision the server computed |
 | `conflict` | 409 | Save upload parent is not the current head |
-| `invalid_state` | 409 | A device command cannot make that status change |
+| `invalid_state` | 409 | A device command cannot make that status change; a save-only game has no files to install (`manifest`, install commands) or its id is taken |
 | `not_ready` | 409 | The game comes from an archive/installer that is not unpacked yet (`pending`, `unpacking`, `failed`, `unsupported`); returned by `manifest` and `files`. `message` has the status and reason |
 | `payload_too_large` | 413 | Save content exceeds `max_save_bytes` |
 | `internal` | 500 | Unexpected server error |
@@ -48,7 +48,9 @@ Non-2xx responses carry an `ApiError` body:
 | GET | `/info` | `ServerInfo` (no auth) |
 | GET | `/games` | `GameInfo[]` sorted by title |
 | GET | `/games/{id}` | `GameInfo` |
-| DELETE | `/games/{id}` | `ScanReport` (deletes the game's folder, its archive/installer files and its unpacked copy, then rescans; `409` unless `manage_library` is on) |
+| DELETE | `/games/{id}` | `ScanReport` (deletes the game's folder, its archive/installer files and its unpacked copy, then rescans; `409` unless `manage_library` is on). For a save-only game: forgets it, as below |
+| POST | `/save-only-games` | 201 `GameInfo` with `save_only: true` (body `{title, steam_appid?, igdb_id?}`; `409` when the game is in the library already) |
+| DELETE | `/save-only-games/{id}` | 204 (forget a save-only game; its save history stays; `409` for a library game) |
 | GET | `/games/{id}/manifest` | `GameManifest` |
 | GET | `/games/{id}/files/{path}` | raw file; `Range`/`If-Range` supported |
 | GET | `/games/{id}/cover` | image (alias of `art/cover`), or 404 |

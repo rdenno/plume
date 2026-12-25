@@ -152,6 +152,30 @@ async fn matches_by_steam_id_extra_title_and_install_dir() {
 }
 
 #[tokio::test]
+async fn save_only_games_get_save_paths_by_title_or_steam_id() {
+    let s = start_with_manifest(&[]).await;
+    let add = |body: serde_json::Value| s.client.post(s.url("/save-only-games")).json(&body).send();
+    let g: GameInfo = add(json!({ "title": "Hades" }))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(g.save_only);
+    assert_eq!(g.save_paths.ludusavi_name.as_deref(), Some("Hades"));
+    assert_eq!(g.save_paths.windows, vec!["<home>/Saved Games/Hades"]);
+
+    let g: GameInfo = add(json!({ "title": "Some Other Name", "steam_appid": 504230 }))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(g.save_paths.ludusavi_name.as_deref(), Some("Celeste"));
+    assert_eq!(g.save_paths.linux, vec!["<xdgData>/Celeste/Saves"]);
+}
+
+#[tokio::test]
 async fn plume_toml_takes_precedence_and_can_name_or_disable() {
     let s = start_with_manifest(&[
         (

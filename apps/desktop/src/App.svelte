@@ -14,6 +14,7 @@
   import OfflineDialog from "./lib/OfflineDialog.svelte";
   import MetadataMatch from "./lib/MetadataMatch.svelte";
   import Toasts from "./lib/Toasts.svelte";
+  import AppUpdateBar from "./lib/AppUpdateBar.svelte";
   import Ambient from "./lib/Ambient.svelte";
   import AndroidBack from "./lib/AndroidBack.svelte";
   import { theme } from "./lib/theme.svelte";
@@ -53,6 +54,7 @@
       {/if}
     </main>
   </div>
+  {#if !store.android}<AppUpdateBar />{/if}
 {/if}
 
 {#if store.matchFor}<MetadataMatch />{/if}

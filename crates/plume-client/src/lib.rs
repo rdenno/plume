@@ -36,7 +36,7 @@ mod state;
 mod steam;
 mod types;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -48,14 +48,14 @@ pub use plume_core::api::{
     DiscoverFeedback, DiscoverFeedbackKind, DiscoverFeedbackRequest, DiscoverHome, DiscoverItem,
     DiscoverSection, GameArt, GameInfo, GameMetadata, GameSource, InstalledGame, LaunchCandidate,
     LaunchPin, LaunchSource, LaunchSources, MetadataCandidate, MetadataMatchRequest,
-    MetadataSource, NewWishlistItem, SavePathSet, SavePathSource, SaveRevision, ScanReport,
-    SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus, VideoLink, WishlistItem,
-    ART_KINDS,
+    MetadataSource, NewSaveOnlyGame, NewWishlistItem, SavePathSet, SavePathSource, SaveRevision,
+    ScanReport, SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus, VideoLink,
+    WishlistItem, ART_KINDS,
 };
 pub use plume_core::meta::Platform;
 pub use plume_core::sync::ConflictChoice;
 
-pub use crate::config::Config;
+pub use crate::config::{AppUpdates, Config};
 pub use crate::error::{Error, Result};
 pub use crate::steam::default_launcher;
 pub use crate::types::*;
@@ -66,7 +66,7 @@ use crate::api::ApiClient;
 use crate::savesync::GameCtx;
 use crate::state::{State, StateStore};
 use plume_core::meta::GameMeta;
-use plume_core::savepath::{effective_templates, resolve_roots};
+use plume_core::savepath::{effective_templates, resolve_roots, PathContext};
 
 fn icon_type(path: &str) -> &'static str {
     let lower = path.to_ascii_lowercase();
@@ -107,7 +107,14 @@ pub(crate) struct Inner {
     ach: achievements::Store,
     /// Games run inside other apps (Android): only saves in the game folder are readable.
     sandboxed_saves: AtomicBool,
+    /// When each game's pending save upload was last retried automatically.
+    upload_retries: Mutex<HashMap<String, std::time::Instant>>,
+    /// Android: the readable Wine prefix Windows games run in (built-in runtime), and its user.
+    windows_prefix: RwLock<Option<(PathBuf, String)>>,
 }
+
+/// Minimum time between two automatic retries of one game's pending save upload.
+const UPLOAD_RETRY_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 impl Inner {
     pub(crate) fn cfg(&self) -> Config {
@@ -147,6 +154,97 @@ impl Inner {
     fn record(&self, id: &str) -> Result<InstallRecord> {
         self.read_state(|s| s.games.get(id).cloned())
             .ok_or_else(|| Error::NotInstalled(id.to_string()))
+    }
+
+    /// [`Inner::record`] for an action that needs the files: a save-only game has none.
+    async fn installed(&self, id: &str) -> Result<InstallRecord> {
+        if let Ok(rec) = self.record(id) {
+            return Ok(rec);
+        }
+        let save_only = self.read_state(|s| s.save_only.contains_key(id))
+            || matches!(self.api().game(id).await, Ok(info) if info.save_only);
+        Err(if save_only {
+            Error::SaveOnly(id.to_string())
+        } else {
+            Error::NotInstalled(id.to_string())
+        })
+    }
+
+    /// Sync bookkeeping of a save-only game, created when it first syncs here. Known ones work
+    /// offline; anything else must be a save-only game on the server.
+    async fn save_only_record(&self, id: &str) -> Result<SaveSyncRecord> {
+        if let Some(r) = self.read_state(|s| s.save_only.get(id).cloned()) {
+            return Ok(r);
+        }
+        let info = self.api().game(id).await?;
+        if !info.save_only {
+            return Err(Error::NotInstalled(id.to_string()));
+        }
+        let rec = SaveSyncRecord {
+            game_id: id.to_string(),
+            title: info.title,
+            last_synced_rev: None,
+            last_synced_at: None,
+            pending_upload: false,
+        };
+        self.with_state(|s| {
+            s.save_only
+                .entry(id.to_string())
+                .or_insert_with(|| rec.clone())
+                .clone()
+        })
+    }
+
+    /// Save context for syncing a game on this device: an installed game's, else a save-only
+    /// game's ([`Error::NotInstalled`] for neither).
+    async fn sync_ctx(&self, id: &str, meta: &GameMeta, set: &SavePathSet) -> Result<GameCtx> {
+        if let Some(rec) = self.read_state(|s| s.games.get(id).cloned()) {
+            let mode = self.mode_for(meta);
+            return Ok(self
+                .game_ctx(id, &rec.title, &rec.install_dir, meta, set, mode)
+                .await);
+        }
+        let rec = self.save_only_record(id).await?;
+        Ok(self.save_only_ctx(id, &rec.title, meta, set).await)
+    }
+
+    /// Save context of a save-only game, installed some other way: `<base>` is the folder Steam
+    /// installed it to (its Steam app id known), else templates that need it are left out; and
+    /// where Steam runs it through Proton, Windows paths resolve in Steam's prefix for it.
+    async fn save_only_ctx(
+        &self,
+        id: &str,
+        title: &str,
+        meta: &GameMeta,
+        set: &SavePathSet,
+    ) -> GameCtx {
+        let cfg = self.cfg();
+        let home = cfg.home_dir();
+        let app = meta
+            .steam_appid
+            .and_then(|appid| steam::steam_app(&home, appid))
+            .unwrap_or_default();
+        // Not Plume's own Proton prefix: the game never runs in it. Without Steam's, the game
+        // runs natively here (Android's sandbox decides for itself).
+        let mode = if app.proton_prefix.is_some() {
+            launch::RunMode::Proton
+        } else if self.sandboxed() {
+            self.mode_for(meta)
+        } else {
+            launch::RunMode::Native(Platform::current())
+        };
+        let base = app.install_dir.clone().unwrap_or_default();
+        let mut ctx = self.game_ctx(id, title, &base, meta, set, mode).await;
+        if let Some(prefix) = app.proton_prefix {
+            ctx.pctx = plume_core::savepath::PathContext::wine(base, home, prefix);
+        }
+        if app.install_dir.is_none() {
+            // Relative to an install folder this device does not know.
+            ctx.templates
+                .retain(|t| !["<base>", "<root>", "<game>"].iter().any(|p| t.contains(p)));
+        }
+        ctx.roots = resolve_roots(&ctx.pctx, &ctx.templates);
+        ctx
     }
 
     /// Latest `plume.toml` and save path set from the server (cached in `state.json`), or
@@ -243,11 +341,22 @@ impl Inner {
             .as_ref()
             .and_then(|i| saves::find_ludusavi(i, meta, title));
         let mut templates = effective_templates(meta, Some(set), platform, lud);
-        if self.sandboxed() {
+        let prefix = self.readable_prefix(platform);
+        let mut hidden = false;
+        if self.sandboxed() && prefix.is_none() {
+            hidden = !templates.is_empty();
             templates = android::templates_in_install_dir(templates);
+            hidden &= templates.is_empty();
         }
         let source = saves::template_source(meta, set, platform, lud.is_some());
-        let pctx = saves::path_context(&cfg, id, install_dir, mode);
+        let pctx = match prefix {
+            Some((prefix, user)) => {
+                let mut ctx = PathContext::wine(install_dir.to_path_buf(), cfg.home_dir(), prefix);
+                ctx.wine_user = user;
+                ctx
+            }
+            None => saves::path_context(&cfg, id, install_dir, mode),
+        };
         let roots = resolve_roots(&pctx, &templates);
         GameCtx {
             id: id.to_string(),
@@ -257,30 +366,100 @@ impl Inner {
             source,
             platform,
             pctx,
+            hidden,
         }
     }
 
+    /// What to watch around a session of `rec` (§4.2), or `None` when it need not be watched.
+    /// Watched when there are no known save locations, or when the known (non-`plume.toml`)
+    /// ones hold nothing yet: if they are still empty after the game exits, the
+    /// Ludusavi/detected guess was wrong. Not watched in a sandbox without a readable prefix,
+    /// where the game writes somewhere this process cannot see.
+    async fn detect_plan(
+        &self,
+        rec: &InstallRecord,
+        meta: &GameMeta,
+        ctx: &GameCtx,
+    ) -> Option<DetectPlan> {
+        if meta.saves.disabled || (self.sandboxed() && self.readable_prefix(ctx.platform).is_none())
+        {
+            return None;
+        }
+        let known_empty = !ctx.templates.is_empty()
+            && ctx.source != SavePathSource::Manifest
+            && roots_empty(&ctx.roots).await;
+        if !ctx.templates.is_empty() && !known_empty {
+            return None;
+        }
+        let id = rec.game_id.as_str();
+        Some(DetectPlan {
+            roots: detect::candidate_roots(&ctx.pctx, &rec.install_dir),
+            skip: detect::skip_paths(&self.cfg(), &ctx.pctx),
+            manifest: self
+                .read_state(|s| s.files.get(id).map(|f| f.keys().cloned().collect()))
+                .unwrap_or_default(),
+            names: detect::GameNames::new(&rec.title, id, &rec.install_dir),
+        })
+    }
+
+    /// After the session watched by `plan`: when `ctx` still has no saves, diff against
+    /// `before`, cache and report what was found, and switch `ctx` to the detected locations
+    /// (plus the known ones) so the post-exit upload uses them. `on_detect` runs when the diff
+    /// starts. Returns the templates detected (empty when none).
+    async fn detect_finish(
+        &self,
+        ctx: &mut GameCtx,
+        plan: &DetectPlan,
+        before: detect::Snapshot,
+        on_detect: impl FnOnce(),
+    ) -> Vec<String> {
+        if !ctx.templates.is_empty() && !roots_empty(&ctx.roots).await {
+            return Vec::new(); // the known locations filled up: they were right
+        }
+        on_detect();
+        let known = std::mem::take(&mut ctx.templates);
+        let detected = self.detect_after(ctx, plan, before).await;
+        if ctx.templates.is_empty() {
+            ctx.templates = known; // nothing detected: keep what we had
+        } else {
+            // Keep the known paths too (the server merges them the same way).
+            for t in known.into_iter().rev() {
+                if !ctx.templates.contains(&t) {
+                    ctx.templates.insert(0, t);
+                }
+            }
+            ctx.roots = resolve_roots(&ctx.pctx, &ctx.templates);
+        }
+        detected
+    }
+
     /// Snapshot-diff after a play session: derive templates, cache and report them, and
-    /// switch `ctx` to the detected roots so the post-exit upload uses them.
-    async fn detect_after(&self, ctx: &mut GameCtx, plan: &DetectPlan, before: detect::Snapshot) {
-        let after = match detect::snapshot_async(plan.roots.clone(), plan.skip.clone()).await {
+    /// switch `ctx` to the detected roots. Returns the templates.
+    async fn detect_after(
+        &self,
+        ctx: &mut GameCtx,
+        plan: &DetectPlan,
+        before: detect::Snapshot,
+    ) -> Vec<String> {
+        let after = match plan.snapshot().await {
             Ok(a) => a,
             Err(e) => {
                 tracing::warn!("save detection for {} failed: {e}", ctx.id);
-                return;
+                return Vec::new();
             }
         };
         let pctx = ctx.pctx.clone();
         let roots = plan.roots.clone();
         let manifest = plan.manifest.clone();
+        let names = plan.names.clone();
         let templates = tokio::task::spawn_blocking(move || {
-            detect::derive_templates(&pctx, &roots, &manifest, &before, &after)
+            detect::derive_templates(&pctx, &roots, &manifest, &names, &before, &after)
         })
         .await
         .unwrap_or_default();
         if templates.is_empty() {
             tracing::debug!("save detection for {}: nothing plausible changed", ctx.id);
-            return;
+            return templates;
         }
         tracing::info!("detected save locations for {}: {templates:?}", ctx.id);
         let report = DetectedSavePaths {
@@ -299,12 +478,24 @@ impl Inner {
             Err(e) => tracing::warn!("reporting detected save paths of {}: {e}", ctx.id),
         }
         ctx.roots = resolve_roots(&ctx.pctx, &templates);
-        ctx.templates = templates;
+        ctx.templates = templates.clone();
         ctx.source = SavePathSource::Detected;
+        templates
     }
 
     fn sandboxed(&self) -> bool {
         self.sandboxed_saves.load(Ordering::Relaxed)
+    }
+
+    /// In a sandbox, the Wine prefix Windows saves of `platform` resolve in, when readable.
+    fn readable_prefix(&self, platform: Platform) -> Option<(PathBuf, String)> {
+        if !self.sandboxed() || platform != Platform::Windows {
+            return None;
+        }
+        self.windows_prefix
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn mode_for(&self, meta: &plume_core::meta::GameMeta) -> launch::RunMode {
@@ -325,6 +516,41 @@ struct DetectPlan {
     skip: Vec<PathBuf>,
     /// Install-relative paths of the game's own files.
     manifest: HashSet<String>,
+    /// What a folder in a shared user folder must be called to count as this game's.
+    names: detect::GameNames,
+}
+
+impl DetectPlan {
+    async fn snapshot(&self) -> Result<detect::Snapshot> {
+        detect::snapshot_async(self.roots.clone(), self.skip.clone()).await
+    }
+}
+
+/// Save detection around a session run outside [`Plume::play`]; see
+/// [`Plume::begin_save_detection`].
+pub struct SaveDetection {
+    inner: Arc<Inner>,
+    ctx: GameCtx,
+    plan: DetectPlan,
+    before: detect::Snapshot,
+}
+
+impl SaveDetection {
+    /// The game has gone: find where it saved, remember and report those locations, so the
+    /// next save sync (for example [`Plume::sync_saves`] right after this) uploads them.
+    /// Returns the detected templates, empty when nothing plausible changed or the known save
+    /// locations turned out to be right. Call it after [`ExternalSession::finish`]: the game
+    /// must not be busy.
+    pub async fn finish(self) -> Result<Vec<String>> {
+        let Self {
+            inner,
+            mut ctx,
+            plan,
+            before,
+        } = self;
+        let _guard = BusyGuard::acquire(&inner, &ctx.id)?;
+        Ok(inner.detect_finish(&mut ctx, &plan, before, || {}).await)
+    }
 }
 
 /// Marks a game as busy until dropped, in this process and (through a file lock) in every
@@ -475,6 +701,8 @@ impl Plume {
                 live_sessions: Mutex::new(HashSet::new()),
                 ach,
                 sandboxed_saves: AtomicBool::new(cfg!(target_os = "android")),
+                upload_retries: Mutex::new(HashMap::new()),
+                windows_prefix: RwLock::new(None),
             }),
         })
     }
@@ -483,6 +711,17 @@ impl Plume {
     /// read; games that save elsewhere are not synced at all. Always on for Android builds.
     pub fn set_sandboxed_saves(&self, on: bool) {
         self.inner.sandboxed_saves.store(on, Ordering::Relaxed);
+    }
+
+    /// The Wine prefix (the folder holding `drive_c`) and Windows user that Windows games run
+    /// with when this app runs them itself (Android's built-in runtime). Their saves then sync
+    /// wherever they are, not only inside the game folder. `None` when another app runs them.
+    pub fn set_windows_prefix(&self, prefix: Option<(PathBuf, String)>) {
+        *self
+            .inner
+            .windows_prefix
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = prefix;
     }
 
     /// Install record and launch metadata of an installed game (cached when offline).
@@ -499,7 +738,10 @@ impl Plume {
         let known = effective_templates(&meta, Some(&set), platform, None);
         Ok(if known.is_empty() {
             SaveReach::None
-        } else if self.inner.sandboxed() && android::templates_in_install_dir(known).is_empty() {
+        } else if self.inner.sandboxed()
+            && self.inner.readable_prefix(platform).is_none()
+            && android::templates_in_install_dir(known).is_empty()
+        {
             SaveReach::Sandboxed
         } else {
             SaveReach::Reachable
@@ -559,6 +801,33 @@ impl Plume {
         })
     }
 
+    /// Watch for save locations around a session that this client does not start itself
+    /// (Android's built-in runtime), as [`Plume::play`] does around its own: call this right
+    /// before the game starts and [`SaveDetection::finish`] once it has gone, before the
+    /// upload. `None` when the session need not be watched: the save locations are known and
+    /// hold files, saves are disabled, or (in a sandbox) the Wine prefix the game runs in is
+    /// not readable (see [`Plume::set_windows_prefix`]).
+    pub async fn begin_save_detection(&self, id: &str) -> Result<Option<SaveDetection>> {
+        let _guard = BusyGuard::acquire(&self.inner, id)?;
+        let rec = self.inner.record(id)?;
+        let (meta, set) = self.inner.game_data(id).await?;
+        let mode = self.inner.mode_for(&meta);
+        let ctx = self
+            .inner
+            .game_ctx(id, &rec.title, &rec.install_dir, &meta, &set, mode)
+            .await;
+        let Some(plan) = self.inner.detect_plan(&rec, &meta, &ctx).await else {
+            return Ok(None);
+        };
+        let before = plan.snapshot().await?;
+        Ok(Some(SaveDetection {
+            inner: self.inner.clone(),
+            ctx,
+            plan,
+            before,
+        }))
+    }
+
     /// Current configuration.
     pub fn config(&self) -> Config {
         self.inner.cfg()
@@ -615,12 +884,72 @@ impl Plume {
         }
     }
 
-    /// Recover play sessions interrupted by a crash and upload queued ones. Never fails:
-    /// whatever cannot be uploaded stays queued.
+    /// Recover play sessions interrupted by a crash and upload queued ones, and retry save
+    /// uploads that failed after a play session. Never fails: whatever cannot be uploaded stays
+    /// queued.
     pub async fn flush_pending(&self) {
         self.inner.recover_stale_sessions();
         self.inner.flush_sessions(None).await;
         self.inner.flush_achievements(None).await;
+        self.retry_pending_uploads().await;
+    }
+
+    /// Retry the post-exit save upload of every game marked "pending upload", at most once per
+    /// [`UPLOAD_RETRY_EVERY`] per game. Games that are running or syncing are skipped. A
+    /// conflict is never resolved here: it stays pending for the pre-launch dialog. Returns the
+    /// ids that are no longer pending.
+    pub async fn retry_pending_uploads(&self) -> Vec<String> {
+        let pending: Vec<String> = self.inner.read_state(|s| {
+            s.games
+                .values()
+                .filter(|r| r.pending_upload)
+                .map(|r| r.game_id.clone())
+                .collect()
+        });
+        let mut cleared = Vec::new();
+        for id in pending {
+            {
+                let mut last = self
+                    .inner
+                    .upload_retries
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let now = std::time::Instant::now();
+                if last
+                    .get(&id)
+                    .is_some_and(|t| now.duration_since(*t) < UPLOAD_RETRY_EVERY)
+                {
+                    continue;
+                }
+                last.insert(id.clone(), now);
+            }
+            // Busy: the game is running or another sync holds it; try again later.
+            let Ok(_guard) = BusyGuard::acquire(&self.inner, &id) else {
+                continue;
+            };
+            let outcome = async {
+                let rec = self.inner.record(&id)?;
+                let (meta, set) = self.inner.game_data(&id).await?;
+                let mode = self.inner.mode_for(&meta);
+                let ctx = self
+                    .inner
+                    .game_ctx(&id, &rec.title, &rec.install_dir, &meta, &set, mode)
+                    .await;
+                self.inner.post_sync(&ctx).await
+            }
+            .await;
+            match outcome {
+                Ok(SyncOutcome::PendingUpload) => {
+                    tracing::debug!("save upload of {id} still pending");
+                }
+                Ok(o) => {
+                    tracing::info!("pending save upload of {id} resolved: {o:?}");
+                    cleared.push(id);
+                }
+                Err(e) => tracing::warn!("retrying the save upload of {id} failed: {e}"),
+            }
+        }
+        cleared
     }
 
     /// Play time across all devices with per-device and per-platform totals.
@@ -698,17 +1027,26 @@ impl Plume {
                 pt.last_played_at = pt.last_played_at.max(Some(p.ended_at));
             }
         });
-        let install = self.inner.read_state(|s| s.games.get(&info.id).cloned());
+        let (install, save_sync) = self.inner.read_state(|s| {
+            let install = s.games.get(&info.id).cloned();
+            let save_sync = match install {
+                Some(_) => None,
+                None => s.save_only.get(&info.id).cloned(),
+            };
+            (install, save_sync)
+        });
         let update_available = install
             .as_ref()
             .is_some_and(|r| r.manifest_hash != info.manifest_hash);
-        let pending_upload = install.as_ref().is_some_and(|r| r.pending_upload);
+        let pending_upload = install.as_ref().is_some_and(|r| r.pending_upload)
+            || save_sync.as_ref().is_some_and(|r| r.pending_upload);
         GameView {
             info,
             install,
             update_available,
             pending_upload,
             removed_from_server: false,
+            save_sync,
         }
     }
 
@@ -744,6 +1082,7 @@ impl Plume {
             achievements: Default::default(),
             acquisition: None,
             linux_compat: None,
+            save_only: false,
             updated_at: rec.installed_at,
         };
         GameView {
@@ -752,6 +1091,7 @@ impl Plume {
             install: Some(rec),
             update_available: false,
             removed_from_server: true,
+            save_sync: None,
         }
     }
 
@@ -766,9 +1106,7 @@ impl Plume {
 
     /// Re-hash every installed file and re-download anything missing or corrupt.
     pub async fn verify(&self, id: &str, progress: Arc<dyn ProgressSink>) -> Result<InstallReport> {
-        if self.inner.read_state(|s| !s.games.contains_key(id)) {
-            return Err(Error::NotInstalled(id.to_string()));
-        }
+        self.inner.installed(id).await?;
         self.install_impl(id, progress, true).await
     }
 
@@ -839,6 +1177,9 @@ impl Plume {
         let cfg = self.inner.cfg();
         let api = self.inner.api();
         let info = api.game(id).await?;
+        if info.save_only {
+            return Err(Error::SaveOnly(id.to_string()));
+        }
         if info.source.status != UnpackStatus::Ready {
             let status = serde_json::to_value(info.source.status)
                 .ok()
@@ -874,6 +1215,9 @@ impl Plume {
         let now = now_secs();
         self.inner.with_state(|s| {
             let old = s.games.get(id).cloned();
+            // Synced as a save-only game before: the same saves, now in an install.
+            let synced = s.save_only.remove(id);
+            let synced = synced.as_ref();
             s.games.insert(
                 id.to_string(),
                 InstallRecord {
@@ -884,9 +1228,16 @@ impl Plume {
                     manifest_hash: manifest.manifest_hash.clone(),
                     installed_at: old.as_ref().map_or(now, |o| o.installed_at),
                     size_bytes: manifest.total_size,
-                    last_synced_rev: old.as_ref().and_then(|o| o.last_synced_rev.clone()),
-                    last_synced_at: old.as_ref().and_then(|o| o.last_synced_at),
-                    pending_upload: old.as_ref().is_some_and(|o| o.pending_upload),
+                    last_synced_rev: match &old {
+                        Some(o) => o.last_synced_rev.clone(),
+                        None => synced.and_then(|r| r.last_synced_rev.clone()),
+                    },
+                    last_synced_at: match &old {
+                        Some(o) => o.last_synced_at,
+                        None => synced.and_then(|r| r.last_synced_at),
+                    },
+                    pending_upload: old.as_ref().is_some_and(|o| o.pending_upload)
+                        || synced.is_some_and(|r| r.pending_upload),
                     last_played_at: old.as_ref().and_then(|o| o.last_played_at),
                     playtime_secs: old.as_ref().map_or(0, |o| o.playtime_secs),
                 },
@@ -948,15 +1299,11 @@ impl Plume {
     }
 
     /// Run the save sync state machine on demand (the same one `play` runs before launch).
+    /// Works for an installed game and for a save-only game (installed some other way).
     pub async fn sync_saves(&self, id: &str, ui: Arc<dyn SyncUi>) -> Result<SyncOutcome> {
         let _guard = BusyGuard::acquire(&self.inner, id)?;
-        let rec = self.inner.record(id)?;
         let (meta, set) = self.inner.game_data(id).await?;
-        let mode = self.inner.mode_for(&meta);
-        let ctx = self
-            .inner
-            .game_ctx(id, &rec.title, &rec.install_dir, &meta, &set, mode)
-            .await;
+        let ctx = self.inner.sync_ctx(id, &meta, &set).await?;
         self.inner.pre_sync(&ctx, ui.as_ref()).await
     }
 
@@ -972,7 +1319,7 @@ impl Plume {
         opts: PlayOptions,
     ) -> Result<PlayReport> {
         let _guard = BusyGuard::acquire(&self.inner, id)?;
-        let rec = self.inner.record(id)?;
+        let rec = self.inner.installed(id).await?;
         let cfg = self.inner.cfg();
         let (meta, set) = self.inner.game_data(id).await?;
         let platform = Platform::current();
@@ -1010,26 +1357,12 @@ impl Plume {
             let prefix = cfg.prefixes_dir.join(id);
             std::fs::create_dir_all(&prefix).map_err(|e| Error::io(&prefix, e))?;
         }
-        // Watch the filesystem around this session (§4.2) when there are no known save
-        // locations, or when the known (non-plume.toml) ones hold nothing yet — if they are
-        // still empty after the game exits, the Ludusavi/detected guess was wrong.
-        let known_empty = !ctx.templates.is_empty()
-            && ctx.source != SavePathSource::Manifest
-            && roots_empty(&ctx.roots).await;
-        let plan = ((ctx.templates.is_empty() || known_empty) && !meta.saves.disabled).then(|| {
-            DetectPlan {
-                roots: detect::candidate_roots(&ctx.pctx, &rec.install_dir),
-                skip: detect::skip_paths(&cfg, &ctx.pctx),
-                manifest: self
-                    .inner
-                    .read_state(|s| s.files.get(id).map(|f| f.keys().cloned().collect()))
-                    .unwrap_or_default(),
-            }
-        });
+        // Watch the filesystem around this session when save locations are unknown or wrong.
+        let plan = self.inner.detect_plan(&rec, &meta, &ctx).await;
         let before = match &plan {
             Some(p) => {
                 ui.on_status(id, "Preparing save detection...");
-                match detect::snapshot_async(p.roots.clone(), p.skip.clone()).await {
+                match p.snapshot().await {
                     Ok(b) => Some(b),
                     Err(e) => {
                         tracing::warn!("save detection snapshot failed: {e}");
@@ -1078,22 +1411,11 @@ impl Plume {
             report.achievements_unlocked = self.inner.achievements_finish(c).await;
         }
         if let (Some(plan), Some(before)) = (&plan, before) {
-            if ctx.templates.is_empty() || roots_empty(&ctx.roots).await {
-                ui.on_status(id, "Detecting save locations...");
-                let known = std::mem::take(&mut ctx.templates);
-                self.inner.detect_after(&mut ctx, plan, before).await;
-                if ctx.templates.is_empty() {
-                    ctx.templates = known; // nothing detected: keep what we had
-                } else {
-                    // Keep the known paths too (the server merges them the same way).
-                    for t in known.into_iter().rev() {
-                        if !ctx.templates.contains(&t) {
-                            ctx.templates.insert(0, t);
-                        }
-                    }
-                    ctx.roots = resolve_roots(&ctx.pctx, &ctx.templates);
-                }
-            }
+            self.inner
+                .detect_finish(&mut ctx, plan, before, || {
+                    ui.on_status(id, "Detecting save locations...")
+                })
+                .await;
         }
         let finished = now_secs();
         self.inner.with_state(|s| {
@@ -1161,15 +1483,18 @@ impl Plume {
     /// they resolve to here. Works offline from the cached server answer.
     pub async fn save_paths(&self, id: &str) -> Result<SavePathReport> {
         let (meta, set) = self.inner.game_data(id).await?;
-        let (title, install_dir) = match self.inner.read_state(|s| s.games.get(id).cloned()) {
-            Some(r) => (r.title, r.install_dir),
-            None => (id.to_string(), self.inner.cfg().library_dir.join(id)),
+        let ctx = match self.inner.sync_ctx(id, &meta, &set).await {
+            Ok(ctx) => ctx,
+            // Not installed yet: where its saves would be once it is.
+            Err(Error::NotInstalled(_)) => {
+                let install_dir = self.inner.cfg().library_dir.join(id);
+                let mode = self.inner.mode_for(&meta);
+                self.inner
+                    .game_ctx(id, id, &install_dir, &meta, &set, mode)
+                    .await
+            }
+            Err(e) => return Err(e),
         };
-        let mode = self.inner.mode_for(&meta);
-        let ctx = self
-            .inner
-            .game_ctx(id, &title, &install_dir, &meta, &set, mode)
-            .await;
         let roots = ctx
             .templates
             .iter()
@@ -1183,6 +1508,27 @@ impl Plume {
             templates: ctx.templates,
             roots,
         })
+    }
+
+    /// Add a save-only game: one installed some other way (a Steam copy, say) whose saves
+    /// Plume keeps. Its saves sync with [`Plume::sync_saves`]; it cannot be installed.
+    pub async fn save_only_add(&self, req: NewSaveOnlyGame) -> Result<GameInfo> {
+        self.inner.api().save_only_add(&req).await
+    }
+
+    /// Forget a save-only game, on the server and here. Its cloud saves stay on the server
+    /// (adding the same title again brings them back), and its save files stay on this device.
+    pub async fn save_only_remove(&self, id: &str) -> Result<()> {
+        self.inner.api().save_only_remove(id).await?;
+        self.inner.with_state(|s| {
+            s.save_only.remove(id);
+        })
+    }
+
+    /// Save-only games this device synced, sorted by game id (works offline).
+    pub fn save_only_synced(&self) -> Vec<SaveSyncRecord> {
+        self.inner
+            .read_state(|s| s.save_only.values().cloned().collect())
     }
 
     pub async fn wishlist(&self) -> Result<Vec<WishlistItem>> {
