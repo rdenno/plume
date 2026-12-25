@@ -1558,6 +1558,7 @@ dependencies = [
  "dirs",
  "fs4",
  "futures",
+ "glob",
  "hex",
  "indicatif",
  "plume-core",
