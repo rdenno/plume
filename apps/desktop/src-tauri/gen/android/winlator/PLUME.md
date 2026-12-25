@@ -72,6 +72,13 @@ Everything else in `assets/` is in the APK.
   geometry of Towers of Babble (identically under DXVK, VKD3D and WineD3D) and made Megabonk
   fail to create its render textures; without it both run correctly. Custom presets and
   container environment variables can still turn it on.
+- **DXVK 2 on capable drivers.** `cpp/winlator/src/gpu_helper.c` decides between DXVK 2.4.1
+  and 1.10.3 for Vortek. Upstream required one exact Vulkan feature set, so a driver with
+  more features, or without ones DXVK 2 can do without, got 1.10.3: the Pixel 10 Pro's PowerVR
+  (Vulkan 1.4) did, and Megabonk's sky, horizon, water and depth of field rendered wrong. Now
+  only a missing feature DXVK 2 needs counts (BC textures are decoded by Vortek; depth bounds,
+  pipeline statistics, sparse, variable multisample rate and inherited queries are optional),
+  and the cached result moved to `.vk-api-version-2` so the check runs again after updating.
 - **Added** `plume/` (`PlumeRuntime`, `RuntimePack`, `PathPatcher`), `consumer-rules.pro`
   (keep rules for Plume's minified release build) and `res/raw/winlator_keep.xml`.
 

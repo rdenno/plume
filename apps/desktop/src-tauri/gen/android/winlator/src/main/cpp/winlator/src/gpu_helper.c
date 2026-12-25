@@ -65,7 +65,7 @@ done:
 JNIEXPORT jint JNICALL
 Java_com_winlator_core_GPUHelper_vkGetApiVersion() {
     int version = 0;
-    char* content = fileGetContents(APP_CACHE_DIR "/.vk-api-version", NULL, NULL);
+    char* content = fileGetContents(APP_CACHE_DIR "/.vk-api-version-2" /* Plume: new check, new cache */, NULL, NULL);
     if (content) {
         version = strtol(content, NULL, 10);
         MEMFREE(content);
@@ -104,11 +104,27 @@ Java_com_winlator_core_GPUHelper_vkGetApiVersion() {
         vkGetPhysicalDeviceFeatures(physicalDevice, &features);
         VkPhysicalDeviceFeatures requiredFeatures = {VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_FALSE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_FALSE, VK_TRUE, VK_TRUE, VK_FALSE, VK_FALSE, VK_TRUE, VK_TRUE, VK_TRUE, VK_FALSE, VK_TRUE, VK_TRUE, VK_TRUE, VK_TRUE, VK_FALSE, VK_TRUE, VK_TRUE};
 
+        /* Plume: only a missing feature that DXVK 2 needs counts. Upstream required this exact
+         * feature set, so a driver with more features, or without ones DXVK 2 can do without
+         * (PowerVR on a Pixel 10 Pro: no depth bounds, BC textures, pipeline statistics, sparse
+         * 16x, variable multisample rate, inherited queries), was treated as Vulkan 1.2 and got
+         * DXVK 1.10.3, which broke games' post-processing. BC textures are decoded by Vortek;
+         * the others are optional in DXVK 2. Indices are VkPhysicalDeviceFeatures fields. */
+        static const int optional[] = {
+            14,                                 /* depthBounds */
+            22,                                 /* textureCompressionBC */
+            24,                                 /* pipelineStatisticsQuery */
+            44, 45, 46, 47, 48, 49, 50, 51, 52, /* sparseBinding .. sparseResidencyAliased */
+            53,                                 /* variableMultisampleRate */
+            54,                                 /* inheritedQueries */
+        };
         for (int offset = 0; offset < sizeof(VkPhysicalDeviceFeatures); offset += sizeof(VkBool32)) {
             VkBool32 srcValue = *(VkBool32*)(((char*)&features) + offset);
             VkBool32 dstValue = *(VkBool32*)(((char*)&requiredFeatures) + offset);
+            int index = offset / sizeof(VkBool32), skip = 0;
+            for (int i = 0; i < sizeof(optional) / sizeof(optional[0]); i++) skip |= optional[i] == index;
 
-            if (srcValue != dstValue) {
+            if (dstValue && !srcValue && !skip) {
                 version = VK_MAKE_VERSION(1, 2, 0);
                 break;
             }
@@ -117,7 +133,7 @@ Java_com_winlator_core_GPUHelper_vkGetApiVersion() {
 
     char value[32] = {0};
     sprintf(value, "%d", version);
-    filePutContents(APP_CACHE_DIR "/.vk-api-version", value, strlen(value));
+    filePutContents(APP_CACHE_DIR "/.vk-api-version-2" /* Plume: new check, new cache */, value, strlen(value));
 
 done:
     if (instance) vkDestroyInstance(instance, NULL);
