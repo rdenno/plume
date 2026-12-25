@@ -623,6 +623,38 @@ impl QuestarrClient {
         Ok(())
     }
 
+    /// Add `title` as a wanted game from Questarr's IGDB search, as its web UI does: the first
+    /// result whose title is `title` (punctuation and case aside). For the titles Questarr's
+    /// wishlist import misses: it takes only IGDB's first hit, which for "Doki Doki Literature
+    /// Club!" is "Doki Doki Literature Club Plus!", then rejects it as another game.
+    pub async fn add_wanted_from_search(
+        &self,
+        token: &str,
+        title: &str,
+    ) -> anyhow::Result<SearchAdd> {
+        let hits: Vec<serde_json::Value> = Self::json_ok(
+            self.session(reqwest::Method::GET, "/api/igdb/search", token)
+                .query(&[("q", title), ("limit", "10")]),
+            "GET /api/igdb/search",
+        )
+        .await?;
+        let Some(body) = search_hit_to_add(&hits, title) else {
+            return Ok(SearchAdd::NoMatch);
+        };
+        match self
+            .send_json(token, reqwest::Method::POST, "/api/games", &body)
+            .await
+        {
+            Ok(v) => Ok(SearchAdd::Added(
+                v["id"].as_str().unwrap_or_default().to_string(),
+            )),
+            Err(e) if error_status(&e) == Some(reqwest::StatusCode::CONFLICT) => {
+                Ok(SearchAdd::Existing)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Release titles blacklisted for a game. Questarr's own auto-search leaves them out, but
     /// its search route (`/api/search`) still returns them.
     pub async fn game_blacklist(&self, token: &str, game_id: &str) -> anyhow::Result<Vec<String>> {
@@ -733,6 +765,38 @@ impl std::fmt::Display for StatusError {
 
 impl std::error::Error for StatusError {}
 
+/// What adding a game from Questarr's IGDB search did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SearchAdd {
+    /// Added as wanted, with Questarr's id for it.
+    Added(String),
+    /// Questarr already has it.
+    Existing,
+    /// No result has the title.
+    NoMatch,
+}
+
+/// The body that adds the first search result titled `title` as a wanted game: the result as
+/// Questarr returned it, without the search-only fields.
+pub fn search_hit_to_add(hits: &[serde_json::Value], title: &str) -> Option<serde_json::Value> {
+    let key = plume_core::meta::normalize_title(title);
+    if key.is_empty() {
+        return None;
+    }
+    let hit = hits.iter().find(|h| {
+        h["title"]
+            .as_str()
+            .is_some_and(|t| plume_core::meta::normalize_title(t) == key)
+    })?;
+    let mut body = hit.clone();
+    let obj = body.as_object_mut()?;
+    for k in ["id", "inCollection", "platformOptions"] {
+        obj.remove(k);
+    }
+    obj.insert("status".into(), "wanted".into());
+    Some(body)
+}
+
 /// The HTTP status of a Questarr error, if it was one.
 pub fn error_status(e: &anyhow::Error) -> Option<reqwest::StatusCode> {
     e.downcast_ref::<StatusError>().map(|s| s.status)
@@ -744,6 +808,20 @@ pub fn scope_can_import(scope: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn search_hits_by_exact_title() {
+        let hits = vec![
+            serde_json::json!({"id": "igdb-152122", "igdbId": 152122, "title": "Doki Doki Literature Club Plus!"}),
+            serde_json::json!({"id": "igdb-55935", "igdbId": 55935, "title": "Doki Doki Literature Club!",
+                               "platformOptions": [], "status": "released"}),
+        ];
+        let b = super::search_hit_to_add(&hits, "Doki Doki Literature Club!").unwrap();
+        assert_eq!(b["igdbId"], 55935);
+        assert_eq!(b["status"], "wanted");
+        assert!(b.get("id").is_none() && b.get("platformOptions").is_none());
+        assert!(super::search_hit_to_add(&hits, "Doki Doki").is_none());
+    }
+
     use super::scope_can_import;
 
     #[test]

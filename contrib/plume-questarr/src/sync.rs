@@ -4,7 +4,7 @@ use plume_core::api::{WishlistItem, WishlistStatus};
 use plume_core::meta::normalize_title;
 use serde::Serialize;
 
-use crate::questarr::{ImportGame, ImportResult};
+use crate::questarr::{ImportGame, ImportResult, SearchAdd};
 use crate::state::Outcome;
 use crate::{App, NOTE_PREFIX};
 
@@ -116,6 +116,7 @@ pub async fn sync_items(app: &App, items: Vec<WishlistItem>) -> SyncReport {
                 report.errors += 1;
                 continue;
             };
+            let mut found_id: Option<String> = None;
             let (outcome, text) = match entry.result {
                 ImportResult::Added => {
                     report.added += 1;
@@ -125,16 +126,29 @@ pub async fn sync_items(app: &App, items: Vec<WishlistItem>) -> SyncReport {
                     report.existing += 1;
                     (Outcome::Existing, "Already in Questarr")
                 }
-                ImportResult::NotFound => {
-                    report.not_found += 1;
-                    (Outcome::NotFound, "Questarr: no IGDB match")
-                }
+                ImportResult::NotFound => match add_from_search(app, &item.title).await {
+                    Some(SearchAdd::Added(id)) => {
+                        report.added += 1;
+                        if !id.is_empty() {
+                            found_id = Some(id);
+                        }
+                        (Outcome::Added, "Sent to Questarr")
+                    }
+                    Some(SearchAdd::Existing) => {
+                        report.existing += 1;
+                        (Outcome::Existing, "Already in Questarr")
+                    }
+                    _ => {
+                        report.not_found += 1;
+                        (Outcome::NotFound, "Questarr: no IGDB match")
+                    }
+                },
             };
             tracing::info!(item = item.id, title = %item.title, ?outcome, store, "wishlist item sent to questarr");
             {
                 let mut st = app.state.lock().await;
                 st.record(item.id, &item.title, outcome, now);
-                if let Some(qid) = &entry.game_id {
+                if let Some(qid) = entry.game_id.as_ref().or(found_id.as_ref()) {
                     st.set_questarr_id(item.id, qid.clone());
                 }
             }
@@ -161,6 +175,30 @@ pub async fn sync_items(app: &App, items: Vec<WishlistItem>) -> SyncReport {
         }
     }
     report
+}
+
+/// Questarr's import found no IGDB match for `title`: add it from Questarr's own IGDB search
+/// (see [`crate::questarr::QuestarrClient::add_wanted_from_search`]). Needs the Questarr login;
+/// `None` without it or on an error.
+async fn add_from_search(app: &App, title: &str) -> Option<SearchAdd> {
+    let session = app.session.as_ref()?;
+    let t = title.to_string();
+    match session
+        .call(|c, tok| {
+            let t = t.clone();
+            async move { c.add_wanted_from_search(&tok, &t).await }
+        })
+        .await
+    {
+        Ok(r) => {
+            tracing::info!(title, result = ?r, "questarr import found no match; tried its IGDB search");
+            Some(r)
+        }
+        Err(e) => {
+            tracing::warn!(title, error = %format!("{e:#}"), "adding from questarr's IGDB search failed");
+            None
+        }
+    }
 }
 
 /// Fetch Plume's wishlist and sync everything outstanding. Records the result for `/healthz`.
