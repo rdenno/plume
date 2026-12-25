@@ -82,6 +82,20 @@ pub struct SaveFile {
 }
 
 /// Enumerate every file in the save set, sorted by entry name. Missing roots are skipped.
+/// A log file (`Player.log`, `game.log.1`): it changes on every launch, so it would make every
+/// session look like new progress and upload a revision. Skipped in save folders unless a
+/// template names the file itself.
+fn is_log_file(rel: &str) -> bool {
+    let name = rel.rsplit('/').next().unwrap_or(rel).to_ascii_lowercase();
+    let mut parts = name.split('.').skip(1).peekable();
+    while let Some(ext) = parts.next() {
+        if ext == "log" && parts.all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn collect_save_files(roots: &[SaveRoot]) -> Result<Vec<SaveFile>> {
     let mut map: BTreeMap<String, SaveFile> = BTreeMap::new();
     for root in roots {
@@ -115,6 +129,11 @@ pub fn collect_save_files(roots: &[SaveRoot]) -> Result<Vec<SaveFile>> {
             }
             let rel = rel_path_string(&root.base, entry.path())?;
             if !patterns.is_empty() && !patterns.iter().any(|p| p.matches_with(&rel, opts)) {
+                continue;
+            }
+            // A pattern without wildcards names the file itself: keep it even if it is a log.
+            let named = root.patterns.iter().any(|p| p == &rel);
+            if is_log_file(&rel) && !named {
                 continue;
             }
             let size = entry
@@ -357,6 +376,40 @@ mod tests {
         );
         assert_eq!(alias_for("<base>/saves/*.sav"), "base_saves_.sav");
         assert_eq!(alias_for("<>"), "root");
+    }
+
+    #[test]
+    fn logs_are_left_out_of_save_folders() {
+        assert!(is_log_file("Player.log"));
+        assert!(is_log_file("logs/Game.LOG"));
+        assert!(is_log_file("output.log.1"));
+        assert!(!is_log_file("save.json"));
+        assert!(!is_log_file("catalog.json"));
+        assert!(!is_log_file("log.sav"));
+        assert!(!is_log_file("changelog.txt"));
+
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("save.json"), b"rank 3").unwrap();
+        std::fs::write(d.path().join("Player.log"), b"launch 1").unwrap();
+        std::fs::write(d.path().join("Player-prev.log"), b"launch 0").unwrap();
+        let roots = [root(d.path(), "saves")];
+        let before = local_revision(&roots).unwrap();
+        assert_eq!(collect_save_files(&roots).unwrap().len(), 1);
+        // A new launch rewrites the logs only: the revision stays the same.
+        std::fs::write(d.path().join("Player.log"), b"launch 2").unwrap();
+        assert_eq!(local_revision(&roots).unwrap(), before);
+        // Applying a bundle neither uploads nor deletes them.
+        let b = create_bundle(&roots).unwrap();
+        apply_bundle(&b.bytes, &roots, 1 << 30).unwrap();
+        assert!(d.path().join("Player.log").exists());
+
+        // A template naming the log file itself still syncs it.
+        let named = [SaveRoot {
+            alias: "named".into(),
+            base: d.path().to_path_buf(),
+            patterns: vec!["Player.log".into()],
+        }];
+        assert_eq!(collect_save_files(&named).unwrap().len(), 1);
     }
 
     #[test]
