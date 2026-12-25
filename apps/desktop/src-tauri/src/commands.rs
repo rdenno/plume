@@ -853,8 +853,15 @@ pub async fn android_status(
 
 /// Android: whether the launcher can read a game's saves.
 #[tauri::command]
-pub async fn save_reach(state: State<'_, AppState>, id: String) -> CmdResult<SaveReach> {
-    state.plume()?.save_reach(&id).await.map_err(err)
+pub async fn save_reach(
+    #[allow(unused_variables)] app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<SaveReach> {
+    let plume = state.plume()?;
+    #[cfg(target_os = "android")]
+    android::refresh_windows_prefix(&app, &plume).await;
+    plume.save_reach(&id).await.map_err(err)
 }
 
 #[tauri::command]

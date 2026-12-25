@@ -47,6 +47,9 @@ Everything else in `assets/` is in the APK.
   (`applyOpenGLDefault`; a driver chosen in Winlator's settings is kept). On the Pixel 10 Pro
   (PowerVR, Vortek) Gladio left Godot 3 games grey or black and LÖVE games without text, while
   with Zink Cruelty Squad and Dome Keeper run; DXVK games (Unity, GameMaker, KEX) are unaffected.
+- **Save sync.** `PlumeRuntime.windowsPrefix` returns the container's Wine prefix and
+  `WINDOWS_USER` its Windows user, so Plume (same app, same storage) can sync saves that games
+  keep in their Windows profile, not only those inside the game folder.
 - **Touch.** "Move cursor to touchpoint" is on by default (`XServerDisplayActivity`,
   `SettingsFragment`) and works like a touchscreen (`TouchpadView.handleDirectTouch`): the left
   button goes down where a finger touches and comes up where it lifts, so dragging works; a

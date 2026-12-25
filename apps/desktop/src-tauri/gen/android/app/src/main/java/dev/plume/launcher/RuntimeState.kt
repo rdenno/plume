@@ -46,7 +46,11 @@ class RuntimeState {
     json.put("supported", unsupported == null)
     json.put("unsupportedReason", unsupported)
     json.put("preparing", preparing)
-    json.put("ready", !preparing && unsupported == null && PlumeRuntime.isReady(context))
+    val ready = !preparing && unsupported == null && PlumeRuntime.isReady(context)
+    json.put("ready", ready)
+    // Where Windows games keep their saves, so they can be synced (only once set up).
+    json.put("windowsPrefix", if (ready) PlumeRuntime.windowsPrefix(context)?.absolutePath else null)
+    json.put("windowsUser", PlumeRuntime.WINDOWS_USER)
     json.put("stage", stage)
     json.put("done", done)
     json.put("total", total)
