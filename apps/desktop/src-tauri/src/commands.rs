@@ -317,17 +317,20 @@ pub async fn play(
     let plume = state.plume()?;
     if ANDROID {
         let played = android::play(&app, &plume, &id, skip_sync).await?;
+        let watched = played.session.is_some();
+        let (played_secs, post_sync) = played.session.unwrap_or((0, None));
         return Ok(PlayResult {
             report: PlayReport {
                 game_id: id,
                 pre_sync: played.pre_sync,
                 command: played.command,
                 exit_code: None,
-                played_secs: 0,
-                post_sync: None,
+                played_secs,
+                post_sync,
                 achievements_unlocked: Vec::new(),
             },
-            handoff: Some(played.message),
+            // The built-in runtime is watched like a desktop game: a message only on trouble.
+            handoff: (!watched || !played.message.is_empty()).then_some(played.message),
         });
     }
     let ui = Arc::new(TauriSyncUi::new(app));
@@ -862,4 +865,26 @@ pub async fn android_request_storage(app: AppHandle) -> CmdResult<()> {
 #[tauri::command]
 pub async fn android_request_install_permission(app: AppHandle) -> CmdResult<()> {
     android::request_install_permission(&app).await
+}
+
+/// Set up the built-in Windows runtime ahead of the first Windows game (runs in the
+/// background; `android_status` reports progress).
+#[tauri::command]
+pub async fn android_prepare_runtime(app: AppHandle) -> CmdResult<android::RuntimeStatus> {
+    android::prepare_runtime(&app).await
+}
+
+/// Send the log of the last game run by the built-in runtime to the server.
+#[tauri::command]
+pub async fn android_send_runtime_log(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<String> {
+    android::send_runtime_log(&app, &state.plume()?, "manual").await
+}
+
+/// Winlator's own settings screens (graphics driver, DXVK, Box64, input controls).
+#[tauri::command]
+pub async fn android_open_runtime_settings(app: AppHandle) -> CmdResult<()> {
+    android::open_runtime_settings(&app).await
 }

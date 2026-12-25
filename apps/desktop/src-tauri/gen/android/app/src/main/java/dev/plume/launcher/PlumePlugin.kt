@@ -21,6 +21,8 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import com.winlator.plume.PlumeLog
+import com.winlator.plume.PlumeRuntime
 import java.io.File
 import kotlin.concurrent.thread
 
@@ -66,6 +68,15 @@ class UrlArgs {
 }
 
 @InvokeArg
+class RuntimeLaunchArgs {
+  lateinit var exePath: String
+  var args: String = ""
+  lateinit var gameId: String
+  var box64Preset: String? = null
+  var unity6PointerFix: Boolean = false
+}
+
+@InvokeArg
 class KeepInstallingArgs {
   var active: Boolean = false
   var title: String? = null
@@ -82,13 +93,21 @@ class PlumePlugin(private val activity: Activity) : Plugin(activity) {
   private val packages: PackageManager
     get() = activity.packageManager
 
-  private fun hasStorageAccess(): Boolean =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      Environment.isExternalStorageManager()
-    } else {
-      ContextCompat.checkSelfPermission(activity, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-        PackageManager.PERMISSION_GRANTED
+  /**
+   * Plume targets API 28 (Winlator needs it), so it keeps the storage model from before scoped
+   * storage: the storage permission gives access to shared storage on every Android version.
+   * "All files access", which earlier versions asked for, counts as well.
+   */
+  private fun hasStorageAccess(): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()) {
+      return true
     }
+    val legacy = activity.applicationInfo.targetSdkVersion < Build.VERSION_CODES.R ||
+      Build.VERSION.SDK_INT < Build.VERSION_CODES.R
+    return legacy &&
+      ContextCompat.checkSelfPermission(activity, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+      PackageManager.PERMISSION_GRANTED
+  }
 
   private fun canInstallPackages(): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packages.canRequestPackageInstalls()
@@ -155,13 +174,17 @@ class PlumePlugin(private val activity: Activity) : Plugin(activity) {
 
   @Command
   fun requestStorageAccess(invoke: Invoke) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    val legacy = activity.applicationInfo.targetSdkVersion < Build.VERSION_CODES.R
+    val denied = ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (!legacy || askedStorage && !denied)) {
+      // Android does not ask again once refused for good; "All files access" also gives access.
       openSettings(
         invoke,
         Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, appUri()),
         Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
       )
     } else {
+      askedStorage = true
       ActivityCompat.requestPermissions(
         activity,
         arrayOf(
@@ -173,6 +196,8 @@ class PlumePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve()
     }
   }
+
+  private var askedStorage = false
 
   @Command
   fun requestInstallPermission(invoke: Invoke) {
@@ -314,6 +339,96 @@ class PlumePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve()
     } catch (e: Exception) {
       invoke.reject("Could not start ${args.packageName}: ${e.message}")
+    }
+  }
+
+  // ---- Built-in Windows runtime (Winlator, see winlator/PLUME.md) -------------------------
+
+  private val runtime = RuntimeState()
+
+  /** What the built-in runtime is doing; `prepareRuntime` runs in the background. */
+  @Command
+  fun runtimeStatus(invoke: Invoke) {
+    invoke.resolve(runtime.toJson(activity))
+  }
+
+  /** Download and set up the runtime, if needed, in the background. Poll `runtimeStatus`. */
+  @Command
+  fun prepareRuntime(invoke: Invoke) {
+    runtime.prepare(activity.applicationContext)
+    invoke.resolve(runtime.toJson(activity))
+  }
+
+  @Command
+  fun launchRuntime(invoke: Invoke) {
+    val args = invoke.parseArgs(RuntimeLaunchArgs::class.java)
+    thread {
+      try {
+        val intent = PlumeRuntime.launchIntent(activity, args.exePath, args.args, args.gameId, args.box64Preset, args.unity6PointerFix)
+        // A leftover game process carries Winlator's state from last time: start afresh.
+        if (PlumeRuntime.stopIdleGameProcess(activity)) Thread.sleep(500)
+        activity.startActivity(intent)
+        invoke.resolve()
+      } catch (e: Exception) {
+        invoke.reject("Could not start the game: ${e.message}")
+      }
+    }
+  }
+
+  /**
+   * What went on in the last game: the game process's own record (command, Wine and Box64
+   * output, how it ended, any crash) and Android's log of Plume's processes (apps may read
+   * their own), which also holds crashes of the game process.
+   */
+  @Command
+  fun runtimeLog(invoke: Invoke) {
+    thread {
+      val text = StringBuilder()
+      val game = PlumeLog.file(activity)
+      text.append("===== Last game (").append(game.path).append(") =====\n")
+      text.append(if (game.isFile) game.readText().takeLast(3_000_000) else "(none)\n")
+      // Unity writes what went wrong (graphics device, crashes) to Player.log in the Windows
+      // environment's AppData\LocalLow\<company>\<game>.
+      // Listed level by level: the Windows drives are links to all of storage, never walked.
+      val home = File(activity.dataDir, "rootfs/home")
+      val recent = System.currentTimeMillis() - 3 * 3600 * 1000L
+      fun dirs(of: List<File>) = of.flatMap { it.listFiles()?.filter { f -> f.isDirectory }.orEmpty() }
+      val users = (home.listFiles()?.filter { it.name.startsWith("xuser-") }.orEmpty())
+        .map { File(it, ".wine/drive_c/users") }
+      val gameDirs = dirs(dirs(dirs(users).map { File(it, "AppData/LocalLow") }))
+      gameDirs.flatMap { it.listFiles()?.toList().orEmpty() }
+        .filter { it.isFile && it.name.startsWith("Player") && it.name.endsWith(".log") && it.lastModified() > recent }
+        .sortedByDescending { it.lastModified() }
+        .take(2)
+        .forEach { f ->
+          text.append("\n===== ").append(f.path).append(" =====\n")
+          text.append(f.readText().takeLast(400_000))
+        }
+      text.append("\n===== Android log of Plume =====\n")
+      try {
+        val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "threadtime", "-t", "4000"))
+        text.append(p.inputStream.bufferedReader().readText().takeLast(1_000_000))
+        p.waitFor()
+      } catch (e: Exception) {
+        text.append("(could not read: ${e.message})\n")
+      }
+      val result = JSObject()
+      result.put("text", text.toString())
+      invoke.resolve(result)
+    }
+  }
+
+  /** Winlator's own settings: container, graphics driver, DXVK, Box64, input controls. */
+  @Command
+  fun openRuntimeSettings(invoke: Invoke) {
+    if (!PlumeRuntime.isReady(activity)) {
+      return invoke.reject("Play a Windows game once first: that sets up the runtime.")
+    }
+    try {
+      activity.startActivity(PlumeRuntime.settingsIntent(activity))
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("Could not open the runtime settings: ${e.message}")
     }
   }
 

@@ -3,9 +3,9 @@
 The Android app is the desktop launcher built for Android (Tauri 2): the same library, Discover,
 wishlist and settings screens, plus an Android layer for running games on the device.
 
-**Status: early.** An early build has been opened on a physical phone, but connecting to a
-server, installing and launching games have not been tried on one, or with any of the
-third-party apps; the way each app is started was read from its source code. The phone layout
+**Status: early.** The app is in use on a phone, but the built-in Windows runtime is new and
+has only been built, not yet run on a device; the way the third-party apps are started was
+read from their source code. The phone layout
 was checked in a desktop browser with sample data. Expect rough edges, and expect many Windows
 games not to run well at all.
 
@@ -17,13 +17,14 @@ games not to run well at all.
 3. Start Plume and enter your server URL and token. For a server on your LAN use its IP
    address (`http://192.168.1.10:7878`); `.local` host names often do not resolve on Android.
 
-Requirements: Android 7 or newer on a 64-bit ARM device.
+Requirements: Android 8 or newer on a 64-bit ARM device. Windows games need about 1 GB of free
+storage for the built-in runtime, on top of the games themselves.
 
 ## Permissions
 
 | Permission | Why | When |
 | --- | --- | --- |
-| All files access (storage on Android 10 and older) | Games are kept in `Download/Plume/` so that other apps can run them, and Plume reads the saves those apps write there | Asked at the first install |
+| Files and media (storage) | Games are kept in `Download/Plume/`, which the built-in runtime maps to drive `D:`, and Plume reads the saves written there | Asked at the first install |
 | Install unknown apps | Installing native Android games | Asked at the first APK install; Android also confirms each install |
 
 Managing your library needs neither.
@@ -93,12 +94,41 @@ app.
 - Android keeps each app's saves private: **no cloud saves** for these games.
 - `.obb` expansion files, `.xapk`, `.apks` and `.apkm` bundles are not supported.
 
-### Windows games, through a compatibility app
+### Windows games, built in
 
-Plume contains **no Windows emulator**. It downloads the game to `Download/Plume/<game>/` and
-hands it to an app you install yourself, which brings Wine and Box64 / FEXCore. **Play** uses
-the app chosen under Settings → This Android device, otherwise the first installed one from
-this table.
+Plume runs Windows games itself, with [Winlator](https://github.com/brunodev85/winlator) 11.3
+(Wine, Box64, DXVK and Mesa drivers) built into the app. Nothing else needs installing.
+
+- **First use.** Winlator's runtime files (about 160 MB) are not in Plume's APK. They are
+  downloaded from the official Winlator 11.3 release on GitHub, checked against a fixed
+  SHA-256, and unpacked (about 1 GB). This happens when you first press **Play** on a Windows
+  game, the game page showing the progress, or right away when this device is set up mainly
+  for playing (Settings → On this device), or with **Set up now** under Settings → This
+  Android device. An interrupted download resumes.
+- **Play** opens the game full screen, in landscape. Plume's Windows environment (a Winlator
+  "container") is created for you; the game's folder is drive `D:` (`D:\Plume\<game>`).
+  Android's **Back** opens Winlator's menu (keyboard, input controls, task manager, exit).
+  When the game exits, you are back in Plume.
+- **Play time** is recorded, and saves kept inside the game's folder sync before and after
+  playing, as on desktop. Saves a game writes elsewhere (`AppData`, `Documents`) stay inside
+  the Windows environment and are not synced yet.
+- **Settings** (graphics driver, DXVK, Box64 preset, screen size, on-screen controls, external
+  controllers) are Winlator's own screens: Settings → This Android device → Windows runtime →
+  **Settings**. Plume uses Winlator's defaults: Turnip on Adreno GPUs, Vortek (Vulkan
+  passthrough) on others.
+- Only one Windows game runs at a time.
+
+Plume's app targets Android API level 28 for this, as Winlator does: newer target levels may
+not run programs from app storage. Android may show that Plume "was built for an older
+version of Android"; that is expected. Android 12 and later also limit how many background
+processes an app may start, which can end a game that starts many of them; Winlator's notes
+on the "phantom process killer" apply.
+
+### Windows games, through another app
+
+Under Settings → This Android device → **Run Windows games with** you can pick an installed
+compatibility app instead. Plume then downloads the game to `Download/Plume/<game>/` and hands
+it to that app:
 
 | App | What Play does | One-time setup |
 | --- | --- | --- |
@@ -108,50 +138,44 @@ this table.
 | GameHub, GameHub Lite | Opens the app | Import the `.exe` from `Download/Plume/<game>` as a local game |
 
 A direct start is only attempted when the installed app actually exports the activity; if not,
-Plume opens the app and tells you what to run. Plume cannot see whether a game started, so
-playtime is not tracked on Android.
+Plume opens the app and tells you what to run. Plume cannot see whether a game started in
+another app, so play time is not tracked for those.
 
 GameNative notes that games in shared storage can be unstable on some devices (it prefers its
 private storage). If it moves or imports a copy of a game, Plume no longer sees that copy's
 saves.
 
 Good candidates are light, older or 2D games without DRM or anti-cheat. Compatibility depends
-on the compatibility app, its settings and your GPU (Adreno fares best); Plume changes none of
-that.
+on the runtime, its settings and your GPU (Adreno fares best).
 
 ## Play time and achievements
 
-Neither is recorded for games run on this device. They run in other apps, which Plume cannot
-watch: it notes when you last started a game, not for how long, and the
-[GOG Galaxy stand-in](CONTRACTS.md) and Goldberg capture are desktop-only. A game's page still
-shows the play time and achievements earned on your other devices.
+Play time is recorded for Windows games run by the built-in runtime, from the moment the game
+starts until it exits. It is not recorded for native Android games or games run in other apps,
+which Plume cannot watch: it notes when you last started them, not for how long. Achievements
+are not captured on Android (the [GOG Galaxy stand-in](CONTRACTS.md) and Goldberg capture are
+desktop-only). A game's page still shows the play time and achievements from your other
+devices.
 
 ## Cloud saves
 
 Saves are synced only when Plume can see **all** of them: every save location of the game must
 be inside its own folder (`<base>/…` in `plume.toml` or the server's save paths). Saves a game
-writes under `AppData`, `Documents` and the like live inside the compatibility app's private
-prefix, which no other app can read. For such games sync is switched off on Android entirely,
+writes under `AppData`, `Documents` and the like live inside the Windows environment (the
+built-in runtime's, or another app's private one, which Plume cannot read); Plume does not sync
+those yet. For such games sync is switched off on Android entirely,
 so a partial or empty save set is never uploaded over your real one. Save location detection
 does not run on Android either.
 
 When sync applies:
 
 - **Play** syncs before starting the game.
-- Plume is not told when the game exits, so new saves upload the next time you press **Play**
-  or **Sync saves**. Do that before playing on another device.
+- With the built-in runtime, saves upload when the game exits. With another app, Plume is not
+  told when the game exits, so new saves upload the next time you press **Play** or **Sync
+  saves**; do that before playing on another device.
 - **Verify**, **update** and **Uninstall** first upload unsynced saves, and stop if they cannot.
   Saves Plume does not sync (see above) but that sit inside the game folder are deleted with it
   on **Uninstall**, as are the saves of a game that was removed from the server.
-
-## Why other apps instead of a built-in emulator
-
-Running x86 Windows games on Android takes Wine, an x86 emulator (FEXCore or Box64), DXVK,
-GPU drivers, an X server, audio and input handling. FEX-Emu itself targets Linux, not Android;
-GameNative, the Winlator forks and GameHub are the projects that do that integration, and they
-move quickly. A built-in runtime would be a new runner next to the two above
-(`crates/plume-client/src/android.rs`); it does not exist yet. Termux-based setups such as
-Mobox offer no way for another app to start a game, so they are not supported.
 
 ## Build
 
@@ -168,6 +192,10 @@ npm run tauri android build -- --apk --target aarch64
 
 `npm run tauri android dev` runs it on a connected device with hot reload. The Android project
 in `apps/desktop/src-tauri/gen/android` is checked in; the plugin is `PlumePlugin.kt` there.
+Winlator is the `winlator` module next to the app. Its native code needs NDK 24.0.8215888 and
+CMake 3.22.1 as well (`ndk;24.0.8215888` and `cmake;3.22.1` in the SDK manager). Its
+[PLUME.md](../apps/desktop/src-tauri/gen/android/winlator/PLUME.md) lists what Plume changed and
+how to update it.
 
 ### Signing
 
@@ -185,6 +213,7 @@ GameNative's `AndroidManifest.xml`, `IntentLaunchManager.kt` and `CustomGameScan
 `XServerDisplayActivity.java` and `Shortcut.java` in
 [coffincolors/winlator](https://github.com/coffincolors/winlator) and
 [StevenMXZ/Winlator-Ludashi](https://github.com/StevenMXZ/Winlator-Ludashi); and the manifest
-patch in [gamehub-oss](https://github.com/gamehublite/gamehub-oss). The official
-[Winlator](https://github.com/brunodev85/winlator) repository publishes no app source to check,
-so Plume only opens it.
+patch in [gamehub-oss](https://github.com/gamehublite/gamehub-oss). The official Winlator app
+(`com.winlator`) exports no activity to start games with, so Plume only opens it; its source
+([brunodev85/winlator-app](https://github.com/brunodev85/winlator-app), LGPL 2.1) is what the
+built-in runtime is made from.

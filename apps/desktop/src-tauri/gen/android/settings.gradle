@@ -1,3 +1,5 @@
 include ':app'
+// Winlator, Plume's built-in way of running Windows games (see winlator/PLUME.md).
+include ':winlator'
 
 apply from: 'tauri.settings.gradle'

@@ -233,3 +233,93 @@ pub async fn cancel_command(
     }
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// Largest diagnostic log a device may send.
+pub(crate) const MAX_LOG: usize = 4 * 1024 * 1024;
+/// Logs kept per device; older ones are deleted.
+const KEEP_LOGS: usize = 20;
+
+#[derive(Debug, serde::Deserialize)]
+pub struct LogQuery {
+    /// What the log is about, e.g. a game id; becomes part of the file name.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// `POST /devices/{id}/logs?name=…`: a device's diagnostic log (plain text), such as the
+/// Android app's record of a Windows game that would not run. Stored under
+/// `<data>/device-logs/<device>/` for whoever runs the server to read; the newest
+/// [`KEEP_LOGS`] are kept. Returns the stored file name.
+pub async fn upload_log(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<LogQuery>,
+    body: bytes::Bytes,
+) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
+    let safe = |s: &str| {
+        !s.is_empty()
+            && s.len() <= MAX_ID
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+            && s != "."
+            && s != ".."
+    };
+    if !safe(&id) {
+        return Err(AppError::bad_request("invalid device id"));
+    }
+    if db::get_device(state.db(), &id).await?.is_none() {
+        return Err(AppError::not_found(format!("device {id} not found")));
+    }
+    if body.len() > MAX_LOG {
+        return Err(AppError::bad_request(format!(
+            "a log may be at most {MAX_LOG} bytes"
+        )));
+    }
+    let label: String = q
+        .name
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let file = if label.is_empty() {
+        format!("{stamp}.log")
+    } else {
+        format!("{stamp}-{label}.log")
+    };
+    let dir = state.blob_path("device-logs").join(&id);
+    let path = dir.join(&file);
+    let text = String::from_utf8_lossy(&body).into_owned();
+    let keep_dir = dir.clone();
+    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(&path, text)?;
+        // Oldest first by name (names start with a UTC timestamp).
+        let mut logs: Vec<_> = std::fs::read_dir(&keep_dir)?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "log"))
+            .collect();
+        logs.sort();
+        let extra = logs.len().saturating_sub(KEEP_LOGS);
+        for old in &logs[..extra] {
+            let _ = std::fs::remove_file(old);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.into()))?
+    .map_err(|e| AppError::Internal(e.into()))?;
+    tracing::info!("device {id} sent log {file}");
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({ "name": file })),
+    ))
+}

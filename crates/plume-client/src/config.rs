@@ -43,11 +43,12 @@ pub struct Config {
     pub galaxy_stand_in: bool,
     /// Where the GalaxyPeer component manifest is downloaded from.
     pub galaxy_peer_url: String,
-    /// Android: id of the preferred app for Windows games (see
-    /// [`crate::android::COMPAT_APPS`]). `None` picks one automatically.
+    /// Android: what runs Windows games. `None` or `"builtin"` is the runtime built into Plume
+    /// (Winlator); otherwise the id of an installed app from [`crate::android::COMPAT_APPS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub android_compat_app: Option<String>,
-    /// Android: Winlator container that games are started in.
+    /// Android: the container games are started in when the chosen app is a Winlator fork (the
+    /// built-in runtime manages its own).
     pub winlator_container: u32,
     /// Overrides the user's home directory when expanding save path templates.
     /// Intended for tests and sandboxes.
