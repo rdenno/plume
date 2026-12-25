@@ -1,16 +1,18 @@
 //! Running games on an Android device.
 //!
-//! Android has no Wine of its own that another app can call into, so Plume knows two runners:
+//! Plume knows these runners on Android:
 //!
 //! * **APK**: a native Android game (`.apk` files in the game's library folder), installed with
 //!   Android's package installer and started by package name.
-//! * **Windows via a compatibility app**: the files are downloaded into shared storage and an
-//!   installed app that bundles Wine + Box64/FEXCore (GameNative, Winlator and forks, GameHub)
-//!   is asked to run them, or at least opened.
+//! * **Windows, built in**: Winlator (Wine + Box64), built into the app. The game's files stay
+//!   in shared storage, which Winlator maps to drive `D:`. The default.
+//! * **Windows via a compatibility app**: an installed app that bundles Wine + Box64/FEXCore
+//!   (GameNative, Winlator and forks, GameHub) is asked to run the files, or at least opened.
+//!   Used when the user picks one.
 //!
 //! This module is pure logic plus the small helper files those apps read; it builds on every
 //! platform so it can be tested on a desktop. The Android calls themselves (installing,
-//! starting activities) live in the app's Kotlin plugin.
+//! starting activities, the built-in runtime) live in the app's Kotlin plugin.
 //!
 //! What each compatibility app accepts was taken from its source code; see `docs/ANDROID.md`.
 
@@ -114,27 +116,159 @@ pub fn compat_app(id: &str) -> Option<&'static CompatApp> {
     COMPAT_APPS.iter().find(|a| a.id == id)
 }
 
-/// Which installed app to use: the user's choice when installed, otherwise the first installed
-/// one that can be launched directly, otherwise the first installed one.
+/// [`crate::Config::android_compat_app`] for the built-in runtime (also what `None` means).
+pub const BUILTIN_RUNTIME: &str = "builtin";
+
+/// What runs a Windows game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowsRunner {
+    /// Winlator, built into Plume.
+    Builtin,
+    /// An installed compatibility app, and whether it can be asked to start the game directly.
+    App(&'static CompatApp, bool),
+}
+
+/// The built-in runtime, unless the user picked an app that is installed.
 ///
 /// `installed` holds `(id, can_launch_directly)` as reported by the device.
-pub fn pick_compat_app(
-    preferred: Option<&str>,
-    installed: &[(String, bool)],
-) -> Option<(&'static CompatApp, bool)> {
-    let find = |id: &str| {
-        installed
-            .iter()
-            .find(|(i, _)| i == id)
-            .and_then(|(_, direct)| compat_app(id).map(|a| (a, *direct)))
-    };
-    if let Some(hit) = preferred.and_then(find) {
-        return Some(hit);
+pub fn choose_runner(preferred: Option<&str>, installed: &[(String, bool)]) -> WindowsRunner {
+    let picked = preferred
+        .filter(|id| *id != BUILTIN_RUNTIME)
+        .and_then(|id| installed.iter().find(|(i, _)| i == id))
+        .and_then(|(id, direct)| compat_app(id).map(|a| (a, *direct)));
+    match picked {
+        Some((app, direct)) => WindowsRunner::App(app, direct),
+        None => WindowsRunner::Builtin,
     }
-    let in_order = || COMPAT_APPS.iter().filter_map(|a| find(a.id));
-    in_order()
-        .find(|(a, direct)| *direct && a.launch != CompatLaunch::OpenOnly)
-        .or_else(|| in_order().next())
+}
+
+/// A Windows game as the built-in runtime starts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuiltinLaunch {
+    /// Absolute path of the executable, below the `Download` folder (drive `D:`).
+    pub exe_path: String,
+    /// The arguments, joined into the command line Winlator appends to the executable.
+    pub args: String,
+    /// Box64 preset to run with instead of the container's (`STABILITY` for Unity games).
+    pub box64_preset: Option<&'static str>,
+    /// A Unity 6 game: needs the pointer fix for its clicks to register (the runtime's Wine
+    /// lacks `EnableMouseInPointer`; see `winlator/unity6-ptrfix`).
+    pub unity6_pointer_fix: bool,
+}
+
+/// The Unity version a game was built with (`6000.3.10f1`), read from the start of its
+/// `<exe>_Data/globalgamemanagers` (or `data.unity3d`), where Unity writes it.
+pub fn unity_version(exe: &Path) -> Option<String> {
+    use std::io::Read;
+    let dir = exe.parent()?;
+    let data = dir.join(format!("{}_Data", exe.file_stem()?.to_str()?));
+    ["globalgamemanagers", "data.unity3d", "mainData"]
+        .iter()
+        .find_map(|name| {
+            let mut head = Vec::with_capacity(8192);
+            std::fs::File::open(data.join(name))
+                .ok()?
+                .take(8192)
+                .read_to_end(&mut head)
+                .ok()?;
+            find_unity_version(&head)
+        })
+}
+
+/// The first `YYYY.N.Nx N` version string in `bytes` (x is a, b, f, p or x).
+fn find_unity_version(bytes: &[u8]) -> Option<String> {
+    let digits = |s: &[u8], at: usize| s[at..].iter().take_while(|b| b.is_ascii_digit()).count();
+    (0..bytes.len()).find_map(|start| {
+        if start > 0 && bytes[start - 1].is_ascii_digit() {
+            return None;
+        }
+        let mut at = start;
+        if digits(bytes, at) != 4 {
+            return None;
+        }
+        at += 4;
+        for _ in 0..2 {
+            if bytes.get(at) != Some(&b'.') || digits(bytes, at + 1) == 0 {
+                return None;
+            }
+            at += 1 + digits(bytes, at + 1);
+        }
+        if !matches!(bytes.get(at), Some(b'a' | b'b' | b'f' | b'p' | b'x'))
+            || digits(bytes, at + 1) == 0
+        {
+            return None;
+        }
+        at += 1 + digits(bytes, at + 1);
+        std::str::from_utf8(&bytes[start..at])
+            .ok()
+            .map(str::to_string)
+    })
+}
+
+/// Unity's Windows player sits next to the game's executable.
+fn is_unity(exe: &Path) -> bool {
+    exe.parent()
+        .is_some_and(|dir| dir.join("UnityPlayer.dll").is_file())
+}
+
+/// Check the game can be started by the built-in runtime and say how.
+pub fn builtin_launch(game: &WindowsGame<'_>, downloads_dir: &Path) -> Result<BuiltinLaunch> {
+    let exe = safe_join(game.install_dir, &game.target.exe)?;
+    if !exe.is_file() {
+        return Err(Error::NoLaunchTarget(format!(
+            "'{}' is not in the installed files; reinstall or pick another launch target",
+            game.target.exe
+        )));
+    }
+    if exe.strip_prefix(downloads_dir).is_err() {
+        return Err(Error::Config(format!(
+            "the built-in Windows runtime runs games from the Download folder (drive D:), but \
+             this one is installed in {}",
+            game.install_dir.display()
+        )));
+    }
+    let exe_path = exe
+        .to_str()
+        .ok_or_else(|| Error::Config(format!("{} is not valid UTF-8", exe.display())))?
+        .to_string();
+    // Unity games are the usual trouble under Box64's default (fastest) preset: Winlator's
+    // advice is its Stability preset and `-force-gfx-direct` (no separate render thread).
+    let unity = is_unity(&exe);
+    let mut args = game.target.args.clone();
+    if unity
+        && !args
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case("-force-gfx-direct"))
+    {
+        args.push("-force-gfx-direct".into());
+    }
+    let unity6 = unity
+        && unity_version(&exe)
+            .and_then(|v| v.split('.').next()?.parse::<u32>().ok())
+            .is_some_and(|major| major >= 6000);
+    Ok(BuiltinLaunch {
+        exe_path,
+        args: winlator_args(&args),
+        box64_preset: unity.then_some("STABILITY"),
+        unity6_pointer_fix: unity6,
+    })
+}
+
+/// Arguments as Winlator's command splitter reads them: separated by spaces, with one that
+/// holds a space wrapped in double quotes (which it cannot escape, so they are dropped).
+fn winlator_args(args: &[String]) -> String {
+    args.iter()
+        .map(|a| a.replace('"', ""))
+        .filter(|a| !a.is_empty())
+        .map(|a| {
+            if a.contains(char::is_whitespace) {
+                format!("\"{a}\"")
+            } else {
+                a
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// An Android intent, as data. With neither `activity` nor `action` the app's normal launcher
@@ -703,31 +837,108 @@ mod tests {
     }
 
     #[test]
-    fn picks_preferred_then_direct_then_any() {
+    fn the_built_in_runtime_runs_games_unless_an_installed_app_is_picked() {
         let installed = vec![
             ("gamehub".to_string(), false),
             ("gamenative".to_string(), true),
         ];
+        assert_eq!(choose_runner(None, &installed), WindowsRunner::Builtin);
         assert_eq!(
-            pick_compat_app(None, &installed).unwrap().0.id,
-            "gamenative"
+            choose_runner(Some(BUILTIN_RUNTIME), &installed),
+            WindowsRunner::Builtin
         );
         assert_eq!(
-            pick_compat_app(Some("gamehub"), &installed).unwrap().0.id,
-            "gamehub"
+            choose_runner(Some("gamenative"), &installed),
+            WindowsRunner::App(compat_app("gamenative").unwrap(), true)
         );
         assert_eq!(
-            pick_compat_app(Some("winlator-cmod"), &installed)
+            choose_runner(Some("gamehub"), &installed),
+            WindowsRunner::App(compat_app("gamehub").unwrap(), false)
+        );
+        // Picked but since uninstalled: back to the built-in one.
+        assert_eq!(
+            choose_runner(Some("winlator-cmod"), &installed),
+            WindowsRunner::Builtin
+        );
+        assert_eq!(choose_runner(Some("nonsense"), &[]), WindowsRunner::Builtin);
+    }
+
+    #[test]
+    fn unity_versions_are_found_in_binary_data() {
+        assert_eq!(
+            find_unity_version(b"\0\0\x0c6000.3.10f1\0").as_deref(),
+            Some("6000.3.10f1")
+        );
+        assert_eq!(
+            find_unity_version(b"xx2022.3.62f2\0").as_deref(),
+            Some("2022.3.62f2")
+        );
+        assert_eq!(find_unity_version(b"12345.1.1f1"), None);
+        assert_eq!(find_unity_version(b"2022.3f1 2021.1.1"), None);
+    }
+
+    #[test]
+    fn builtin_launch_passes_the_exe_below_download_and_quotes_arguments() {
+        let downloads = tempfile::tempdir().unwrap();
+        let dir = downloads.path().join("Plume").join("towers-of-babble");
+        std::fs::create_dir_all(dir.join("game")).unwrap();
+        std::fs::write(dir.join("game/TowersOfBabble.exe"), b"MZ").unwrap();
+        let t = target(
+            "game/TowersOfBabble.exe",
+            &["-windowed", "", "--name", "Two words", "say \"hi\""],
+        );
+        let game = WindowsGame {
+            id: "towers-of-babble",
+            title: "Towers of Babble",
+            install_dir: &dir,
+            target: &t,
+        };
+        let l = builtin_launch(&game, downloads.path()).unwrap();
+        assert_eq!(
+            PathBuf::from(&l.exe_path),
+            dir.join("game").join("TowersOfBabble.exe")
+        );
+        assert_eq!(l.args, "-windowed --name \"Two words\" \"say hi\"");
+        assert_eq!(l.box64_preset, None);
+
+        // A Unity game gets the settings it needs.
+        std::fs::write(dir.join("game/UnityPlayer.dll"), b"MZ").unwrap();
+        let l = builtin_launch(&game, downloads.path()).unwrap();
+        assert_eq!(
+            l.args,
+            "-windowed --name \"Two words\" \"say hi\" -force-gfx-direct"
+        );
+        assert_eq!(l.box64_preset, Some("STABILITY"));
+        assert!(!l.unity6_pointer_fix, "no data folder: version unknown");
+
+        // Unity 6 (a 6000.x engine) also gets the pointer fix; 2023.x does not.
+        let data = dir.join("game/TowersOfBabble_Data");
+        std::fs::create_dir_all(&data).unwrap();
+        let mut ggm = vec![0u8; 20];
+        ggm.extend_from_slice(b"6000.3.10f1\0\0rest");
+        std::fs::write(data.join("globalgamemanagers"), &ggm).unwrap();
+        assert!(
+            builtin_launch(&game, downloads.path())
                 .unwrap()
-                .0
-                .id,
-            "gamenative"
+                .unity6_pointer_fix
         );
-        assert_eq!(
-            pick_compat_app(None, &installed[..1]).unwrap().0.id,
-            "gamehub"
+        std::fs::write(data.join("globalgamemanagers"), b"\0\x152023.2.20f1\0").unwrap();
+        assert!(
+            !builtin_launch(&game, downloads.path())
+                .unwrap()
+                .unity6_pointer_fix
         );
-        assert!(pick_compat_app(None, &[]).is_none());
+
+        let elsewhere = tempfile::tempdir().unwrap();
+        let err = builtin_launch(&game, elsewhere.path()).unwrap_err();
+        assert!(err.to_string().contains("Download folder"), "{err}");
+
+        let missing = target("game/Missing.exe", &[]);
+        let game = WindowsGame {
+            target: &missing,
+            ..game
+        };
+        assert!(builtin_launch(&game, downloads.path()).is_err());
     }
 
     fn apk(path: &str, package: Option<&str>, version_code: i64) -> ApkInfo {

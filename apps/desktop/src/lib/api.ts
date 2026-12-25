@@ -3,7 +3,7 @@ import type {
   ActiveInstall, Config, ServerInfo, GameView, SaveRevision, WishlistItem, NewWishlistItem,
   ScanReport, ConflictChoice, PlayReport, SyncOutcome, ArtKind, GameInfo, MetadataCandidate,
   MetadataMatchRequest, SavePathReport, SteamStatus, SteamShortcutResult, LaunchArgs,
-  AndroidStatus, SaveReach, BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
+  AndroidStatus, RuntimeStatus, SaveReach, BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
   CommandAction, Device, DeviceCommand,
   Playtime, GameAchievements, DiscoverFeedback, DiscoverFeedbackKind } from "./types";
 
@@ -13,6 +13,9 @@ export const api = {
   androidStatus: () => invoke<AndroidStatus>("android_status"),
   androidRequestStorage: () => invoke<void>("android_request_storage"),
   androidRequestInstallPermission: () => invoke<void>("android_request_install_permission"),
+  androidPrepareRuntime: () => invoke<RuntimeStatus>("android_prepare_runtime"),
+  androidOpenRuntimeSettings: () => invoke<void>("android_open_runtime_settings"),
+  androidSendRuntimeLog: () => invoke<string>("android_send_runtime_log"),
   getConfig: () => invoke<Config>("get_config"),
   saveConfig: (config: Config) => invoke<ServerInfo>("save_config", { config }),
   testConnection: (config: Config) => invoke<ServerInfo>("test_connection", { config }),

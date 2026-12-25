@@ -8,14 +8,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use plume_client::android::{
-    self, AndroidRunner, ApkInfo, ApkSet, HandOffOptions, IntentSpec, WindowsGame, COMPAT_APPS,
+    self, AndroidRunner, ApkInfo, ApkSet, HandOffOptions, IntentSpec, WindowsGame, WindowsRunner,
+    COMPAT_APPS,
 };
 use plume_client::{LocalGame, Plume, SaveReach, SyncOutcome};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::plugin::{Builder, TauriPlugin};
-use tauri::{AppHandle, Wry};
+use tauri::{AppHandle, Emitter, Wry};
 
 use crate::sync_ui::TauriSyncUi;
 
@@ -171,6 +172,123 @@ pub struct AndroidStatus {
     pub can_install_packages: bool,
     pub library_dir: PathBuf,
     pub apps: Vec<CompatAppStatus>,
+    pub runtime: RuntimeStatus,
+}
+
+/// The built-in Windows runtime (Winlator), as `PlumePlugin.runtimeStatus` reports it.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all(deserialize = "camelCase"), default)]
+pub struct RuntimeStatus {
+    pub supported: bool,
+    pub unsupported_reason: Option<String>,
+    /// Setting up in the background.
+    pub preparing: bool,
+    pub ready: bool,
+    /// What setup is doing: `download`, `verify`, `unpack`, `system` or `container`.
+    pub stage: String,
+    pub done: u64,
+    pub total: u64,
+    /// Why the last setup failed.
+    pub error: Option<String>,
+    /// A game (or the runtime's own settings) is open.
+    pub running: bool,
+}
+
+impl RuntimeStatus {
+    /// One line for the game page while setup runs.
+    fn describe(&self) -> String {
+        const MB: u64 = 1024 * 1024;
+        let pct = (self.total > 0).then(|| self.done.saturating_mul(100) / self.total);
+        let pct = pct.map_or(String::new(), |p| format!(" {p}%"));
+        match self.stage.as_str() {
+            "download" => format!(
+                "Setting up Windows games (once): downloading Winlator, {} of {} MB",
+                self.done / MB,
+                self.total.max(1) / MB
+            ),
+            "verify" => "Setting up Windows games: checking the download…".into(),
+            "unpack" => format!("Setting up Windows games: unpacking{pct}"),
+            "system" => format!("Setting up Windows games: installing Wine{pct}"),
+            "container" => "Setting up Windows games: creating the Windows environment…".into(),
+            _ => "Setting up Windows games…".into(),
+        }
+    }
+}
+
+pub async fn runtime_status(app: &AppHandle) -> Result<RuntimeStatus, String> {
+    call(app, "runtimeStatus", json!({})).await
+}
+
+/// Start setting up the runtime in the background (a no-op when it is ready or under way).
+pub async fn prepare_runtime(app: &AppHandle) -> Result<RuntimeStatus, String> {
+    call(app, "prepareRuntime", json!({})).await
+}
+
+pub async fn open_runtime_settings(app: &AppHandle) -> Result<(), String> {
+    run(app, "openRuntimeSettings", json!({})).await
+}
+
+#[derive(Deserialize)]
+struct RuntimeLog {
+    text: String,
+}
+
+/// Send the record of the last game run by the built-in runtime (and Android's log of Plume)
+/// to the Plume server, where it lands in `device-logs/`. Returns the name it got there.
+pub async fn send_runtime_log(
+    app: &AppHandle,
+    plume: &Plume,
+    about: &str,
+) -> Result<String, String> {
+    let log: RuntimeLog = call(app, "runtimeLog", json!({})).await?;
+    plume
+        .upload_log(about, log.text)
+        .await
+        .map_err(|e| format!("could not send the log to the server: {e}"))
+}
+
+/// After a game that failed: send its log, and say so (or why not) in one sentence.
+async fn report_failure(app: &AppHandle, plume: &Plume, about: &str) -> String {
+    match send_runtime_log(app, plume, about).await {
+        Ok(name) => format!(" A log of it was sent to your Plume server (device-logs/…/{name})."),
+        Err(e) => format!(" Its log could not be sent: {e}."),
+    }
+}
+
+fn show_status(app: &AppHandle, game_id: &str, message: &str) {
+    let _ = app.emit(
+        "sync-status",
+        json!({ "game_id": game_id, "message": message }),
+    );
+}
+
+/// Get the runtime ready, showing progress on the game page. The first time this downloads
+/// Winlator (about 150 MB) and unpacks it, which takes a few minutes.
+async fn ensure_runtime(app: &AppHandle, game_id: &str) -> Result<(), String> {
+    let mut st = runtime_status(app).await?;
+    if !st.supported {
+        return Err(st
+            .unsupported_reason
+            .unwrap_or_else(|| "This device cannot run the built-in Windows runtime.".into()));
+    }
+    if st.ready {
+        return Ok(());
+    }
+    st = prepare_runtime(app).await?;
+    loop {
+        if st.ready {
+            return Ok(());
+        }
+        if !st.preparing {
+            return Err(match st.error {
+                Some(e) => format!("Setting up Windows games failed: {e}"),
+                None => "Setting up Windows games did not finish; try again.".into(),
+            });
+        }
+        show_status(app, game_id, &st.describe());
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        st = runtime_status(app).await?;
+    }
 }
 
 pub async fn status(app: &AppHandle, plume: &Plume) -> Result<AndroidStatus, String> {
@@ -193,6 +311,7 @@ pub async fn status(app: &AppHandle, plume: &Plume) -> Result<AndroidStatus, Str
         can_install_packages: info.can_install_packages,
         library_dir: plume.config().library_dir,
         apps,
+        runtime: runtime_status(app).await?,
     })
 }
 
@@ -266,8 +385,12 @@ pub async fn uninstall_package(app: &AppHandle, package: &str) -> Result<(), Str
 pub struct Played {
     pub pre_sync: SyncOutcome,
     pub command: Vec<String>,
-    /// Shown to the user: Plume cannot watch a game that runs in another app.
+    /// Shown to the user: what happened when the game was handed to another app, which Plume
+    /// cannot watch, or a problem with a game Plume ran itself (empty when there was none).
     pub message: String,
+    /// The game ran in the built-in runtime and has ended: seconds played and the upload of
+    /// its saves afterwards.
+    pub session: Option<(u64, Option<SyncOutcome>)>,
 }
 
 fn done(pre_sync: SyncOutcome, message: impl Into<String>) -> Played {
@@ -275,6 +398,7 @@ fn done(pre_sync: SyncOutcome, message: impl Into<String>) -> Played {
         pre_sync,
         command: Vec::new(),
         message: message.into(),
+        session: None,
     }
 }
 
@@ -332,6 +456,7 @@ async fn play_apk(
             "Started {}. Android games keep their saves private, so they are not synced.",
             game.record.title
         ),
+        session: None,
     })
 }
 
@@ -351,18 +476,29 @@ async fn play_windows(
         .ok_or("this game has no Windows launch target")?;
     let installed = installed_compat_apps(app).await?;
     let cfg = plume.config();
-    let Some((compat, direct)) =
-        android::pick_compat_app(cfg.android_compat_app.as_deref(), &installed)
-    else {
-        return Err(
-            "No app that runs Windows games was found. Install GameNative or Winlator, then try \
-             again."
-                .into(),
-        );
+    let runner = android::choose_runner(cfg.android_compat_app.as_deref(), &installed);
+    let windows_game = WindowsGame {
+        id,
+        title: &game.record.title,
+        install_dir: &game.record.install_dir,
+        target,
     };
 
+    // Everything that can fail cheaply first: before saves are synced or anything downloaded.
+    let builtin = match runner {
+        WindowsRunner::Builtin => Some(
+            android::builtin_launch(&windows_game, &info.downloads_dir)
+                .map_err(|e| e.to_string())?,
+        ),
+        WindowsRunner::App(..) => None,
+    };
+    if builtin.is_some() {
+        ensure_runtime(app, id).await?;
+    }
+
     let reach = plume.save_reach(id).await.map_err(|e| e.to_string())?;
-    let pre_sync = if reach == SaveReach::Reachable && !skip_sync {
+    let sync = reach == SaveReach::Reachable && !skip_sync;
+    let pre_sync = if sync {
         let ui = Arc::new(TauriSyncUi::new(app.clone()));
         plume.sync_saves(id, ui).await.map_err(|e| e.to_string())?
     } else {
@@ -372,15 +508,15 @@ async fn play_windows(
         return Ok(done(pre_sync, ""));
     }
 
+    let (compat, direct) = match (runner, builtin) {
+        (_, Some(launch)) => return play_builtin(app, plume, game, launch, pre_sync, sync).await,
+        (WindowsRunner::App(compat, direct), None) => (compat, direct),
+        (WindowsRunner::Builtin, None) => unreachable!("the built-in runner always has a launch"),
+    };
     let handoff = android::prepare_handoff(
         compat,
         direct,
-        &WindowsGame {
-            id,
-            title: &game.record.title,
-            install_dir: &game.record.install_dir,
-            target,
-        },
+        &windows_game,
         &HandOffOptions {
             downloads_dir: &info.downloads_dir,
             winlator_container: cfg.winlator_container,
@@ -402,5 +538,97 @@ async fn play_windows(
         pre_sync,
         command: vec![handoff.intent.package.clone()],
         message: format!("{}{saves}", handoff.message),
+        session: None,
+    })
+}
+
+/// Run the game in the built-in runtime and wait for it to end, counting play time and
+/// uploading its saves afterwards, as on desktop.
+async fn play_builtin(
+    app: &AppHandle,
+    plume: &Plume,
+    game: &LocalGame,
+    launch: android::BuiltinLaunch,
+    pre_sync: SyncOutcome,
+    sync: bool,
+) -> Result<Played, String> {
+    let id = game.record.game_id.as_str();
+    show_status(app, id, "Launching game...");
+    run(
+        app,
+        "launchRuntime",
+        json!({
+            "exePath": launch.exe_path,
+            "args": launch.args,
+            "gameId": id,
+            "box64Preset": launch.box64_preset,
+            "unity6PointerFix": launch.unity6_pointer_fix,
+        }),
+    )
+    .await?;
+
+    // The game's process takes a moment to appear.
+    let poll = |ms| tokio::time::sleep(std::time::Duration::from_millis(ms));
+    let mut started = false;
+    for _ in 0..60 {
+        if runtime_status(app).await?.running {
+            started = true;
+            break;
+        }
+        poll(500).await;
+    }
+    if !started {
+        plume.mark_played(id).map_err(|e| e.to_string())?;
+        let sent = report_failure(app, plume, &format!("{id}-did-not-start")).await;
+        return Err(format!("The game did not start.{sent}"));
+    }
+
+    let session = plume
+        .start_external_session(id)
+        .map_err(|e| e.to_string())?;
+    show_status(app, id, "Running");
+    // A failed check is not the end of the game: give up only after several in a row.
+    let mut failures = 0;
+    loop {
+        poll(2000).await;
+        match runtime_status(app).await {
+            Ok(st) if st.running => failures = 0,
+            Ok(_) => break,
+            Err(e) => {
+                failures += 1;
+                if failures >= 5 {
+                    eprintln!("lost track of the running game: {e}");
+                    break;
+                }
+            }
+        }
+    }
+    let secs = session.finish().await.map_err(|e| e.to_string())?;
+    // Gone within a minute: most likely it failed to start properly.
+    let message = if secs < 60 {
+        let sent = report_failure(app, plume, &format!("{id}-ended-early")).await;
+        format!("The game closed after {secs} seconds.{sent}")
+    } else {
+        String::new()
+    };
+
+    let post_sync = if sync {
+        show_status(app, id, "Syncing saves...");
+        let ui = Arc::new(TauriSyncUi::new(app.clone()));
+        Some(match plume.sync_saves(id, ui).await {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("syncing saves after playing {id} failed: {e}");
+                SyncOutcome::PendingUpload
+            }
+        })
+    } else {
+        None
+    };
+    Ok(Played {
+        pre_sync,
+        command: vec![launch.exe_path],
+        message,
+        session: Some((secs, post_sync)),
     })
 }

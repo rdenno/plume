@@ -171,6 +171,7 @@ class Store {
     } else {
       this.view = this.home;
       this.ready = true;
+      this.prepareWindowsRuntime();
       await this.refresh();
       this.startBackground();
       void this.runAutoUpdates();
@@ -485,6 +486,19 @@ class Store {
     } else {
       await this.reloadGame(id);
     }
+  }
+
+  /**
+   * Android, mainly for playing here, with the built-in runtime: get Windows games ready before
+   * the first one is played. Downloads Winlator once (about 160 MB) in the background and
+   * resumes an interrupted download; a no-op once it is set up.
+   */
+  prepareWindowsRuntime() {
+    if (!this.android || prefs.primary !== "play") return;
+    const runner = this.config?.android_compat_app;
+    if (runner && runner !== "builtin") return;
+    // A failure is shown under Settings and retried at the next start or the first Play.
+    void api.androidPrepareRuntime().catch(() => {});
   }
 
   async play(id: string) {

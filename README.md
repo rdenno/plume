@@ -56,8 +56,8 @@ zips, GOG installers) on your server and install them on any device as easily as
   and one-command "add to Steam" shortcuts that keep cloud saves working in Gaming Mode. See
   [docs/STEAMOS.md](docs/STEAMOS.md).
 - **Android app.** Manages the games on your other devices, or installs them onto the phone or
-  tablet: native APKs directly, Windows games handed to an app such as GameNative or Winlator.
-  Early and not yet tested on devices; see
+  tablet: native APKs directly, Windows games with a built-in Winlator (Wine + Box64, set up on
+  first use) or handed to an app such as GameNative. Early; see
   [docs/ANDROID.md](docs/ANDROID.md) for what does and does not work.
 - **Wishlist and webhooks.** A small REST API plus HMAC-signed webhooks let tools such as
   Questarr hand finished downloads to Plume. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md);
@@ -292,4 +292,6 @@ Not yet done:
 
 ## License
 
-AGPL-3.0-or-later; see [LICENSE](LICENSE).
+AGPL-3.0-or-later; see [LICENSE](LICENSE). The Android app includes
+[Winlator](https://github.com/brunodev85/winlator) (LGPL-2.1), with its source and Plume's
+changes in [apps/desktop/src-tauri/gen/android/winlator](apps/desktop/src-tauri/gen/android/winlator/PLUME.md).

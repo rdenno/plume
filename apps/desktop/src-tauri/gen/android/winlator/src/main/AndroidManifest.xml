@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!-- Winlator inside Plume. Every Winlator component runs in its own ":game" process, so ending a
+     game (which exits that process, as Winlator always has) leaves Plume itself running. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-feature
+        android:glEsVersion="0x00020000"
+        android:required="false" />
+
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <application>
+        <!-- Winlator's own screens (containers, settings, input controls), opened from Plume's
+             settings. Not a launcher entry. -->
+        <activity android:name="com.winlator.MainActivity"
+            android:process=":game"
+            android:theme="@style/AppThemeDark"
+            android:exported="false"
+            android:taskAffinity="dev.plume.launcher.winlator"
+            android:screenOrientation="sensor"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|density|navigation" />
+
+        <activity android:name="com.winlator.XServerDisplayActivity"
+            android:process=":game"
+            android:exported="false"
+            android:theme="@style/AppThemeFullscreenDark"
+            android:supportsPictureInPicture="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="dev.plume.launcher.winlator"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|density|navigation"
+            android:screenOrientation="sensorLandscape" />
+
+        <activity android:name="com.winlator.ControlsEditorActivity"
+            android:process=":game"
+            android:exported="false"
+            android:theme="@style/AppThemeFullscreenDark"
+            android:screenOrientation="sensorLandscape" />
+
+        <activity android:name="com.winlator.ExternalControllerBindingsActivity"
+            android:process=":game"
+            android:theme="@style/AppThemeDark"
+            android:exported="false"
+            android:screenOrientation="sensor" />
+
+        <!-- Keeps the game alive when in background or the device is locked. -->
+        <service
+            android:name="com.winlator.services.ForegroundService"
+            android:process=":game"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback"
+            android:stopWithTask="false">
+        </service>
+
+        <!-- Its own class and authority, so it cannot clash with Plume's provider or with an
+             installed copy of Winlator. -->
+        <provider
+            android:name="com.winlator.core.WinlatorFileProvider"
+            android:authorities="${applicationId}.winlator.FileProvider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/winlator_file_paths"/>
+        </provider>
+    </application>
+</manifest>

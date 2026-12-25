@@ -106,6 +106,12 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/devices/{id}/commands", post(devices::create_command))
         .route(
+            "/devices/{id}/logs",
+            post(devices::upload_log).layer(axum::extract::DefaultBodyLimit::max(
+                devices::MAX_LOG + 1024,
+            )),
+        )
+        .route(
             "/devices/{id}/commands/{cmd_id}",
             patch(devices::update_command).delete(devices::cancel_command),
         )
