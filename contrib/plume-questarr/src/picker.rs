@@ -250,12 +250,59 @@ fn same_game_rest(rest: &str) -> bool {
     if EDITIONS.iter().any(|ed| lower.starts_with(ed)) {
         return true;
     }
+    // A named edition EDITIONS does not list ("Voidheart Edition", "Royal Edition").
+    if lower.split_whitespace().take(3).any(|w| w == "edition") {
+        return true;
+    }
     // The first word, dots kept so "1.5.6" reads as a version.
     let first: String = r
         .chars()
         .take_while(|c| c.is_alphanumeric() || *c == '.')
         .collect();
     is_version(first.trim_end_matches('.'))
+}
+
+/// Words that, right after the title, name another product: an enhanced re-release ("Doki Doki
+/// Literature Club Plus!"), a sequel ("Hades II", "shapez 2"), a demo or prologue, or the music.
+const OTHER_PRODUCT: &[&str] = &[
+    "plus",
+    "ii",
+    "iii",
+    "iv",
+    "v",
+    "demo",
+    "prologue",
+    "soundtrack",
+    "ost",
+    "artbook",
+    "dlc",
+];
+
+/// Whether the text after the title starts another product (see [`OTHER_PRODUCT`]), or a bare
+/// small number (a sequel). Scene tags and versions ("PROPER-SiMPLEX", "v1 1 0-Razor1911") do
+/// not count.
+fn other_product(rest: &str) -> bool {
+    // A subtitle: "Hollow Knight: Silksong", "Doom 64 - Absolution". Scene names attach their
+    // group with a bare dash ("-Razor1911"), never ": " or " - ". A version, edition or bracket
+    // after the separator ("Game: GOTY Edition", "Game - 1.2.1") is still the game.
+    let t = rest.trim_start();
+    let subtitle = t.starts_with(':') || rest.starts_with(" - ") || rest.starts_with(" \u{2013} ");
+    if subtitle && !same_game_rest(rest) {
+        return true;
+    }
+    // The first word, dots kept so "(1.14.105)" reads as a version, not as "1".
+    let first: String = rest
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '.')
+        .collect::<String>()
+        .trim_end_matches('.')
+        .to_lowercase();
+    if first.is_empty() {
+        return false;
+    }
+    OTHER_PRODUCT.contains(&first.as_str())
+        || (first.len() <= 2 && first.chars().all(|c| c.is_ascii_digit()) && !is_version(&first))
 }
 
 /// "All DLC", "DLC", "7 DLC", "All DLCs", "Bonus Content": the game with its extras.
@@ -317,6 +364,8 @@ pub fn eligible(r: &QRelease, game: &str, repacks: bool) -> bool {
     let same = is_same_game(game, &r.title);
     if e.accepted && full_game(&["main"]) {
         match e.title_match.as_str() {
+            // Questarr's exact match ignores some words after the title ("Plus").
+            "exact" if after_title(game, &r.title).is_some_and(other_product) => return false,
             "exact" => return true,
             "contains" if same => return true,
             _ => {}
@@ -1081,6 +1130,37 @@ mod tests {
         ] {
             assert!(!ok(t), "{t}");
         }
+    }
+
+    #[test]
+    fn other_products_are_skipped_even_on_an_exact_match() {
+        let exact = |t: &str, g: &str| eligible(&judged(t, true, "exact", "main"), g, false);
+        assert!(!exact(
+            "Doki Doki Literature Club Plus! v17.07.2022",
+            "Doki Doki Literature Club!"
+        ));
+        assert!(!exact("shapez 2", "shapez"));
+        assert!(!exact("Hades II v1.0", "Hades"));
+        assert!(!exact("Celeste Demo", "Celeste"));
+        assert!(exact(
+            "Doki Doki Literature Club! v1.1.1",
+            "Doki Doki Literature Club!"
+        ));
+        assert!(!exact(
+            "Hollow Knight: Silksong v1.0.28324",
+            "Hollow Knight"
+        ));
+        assert!(!exact("Hollow Knight - Silksong", "Hollow Knight"));
+        assert!(!exact("Doom 64 - Absolution (Win32 Port)", "Doom 64"));
+        assert!(exact("Hollow Knight: Voidheart Edition", "Hollow Knight"));
+        assert!(exact("Gravity Circuit - 1.2.1 - MULTi8", "Gravity Circuit"));
+        assert!(exact("Gravity Circuit-Razor1911", "Gravity Circuit"));
+        assert!(exact("DOOM.64-GoldBerg", "Doom 64"));
+        assert!(exact(
+            "Vampire Survivors (1.14.105) [amd64] [Multi] [Unity3D]",
+            "Vampire Survivors"
+        ));
+        assert!(exact("Gravity Circuit Build 12344060", "Gravity Circuit"));
     }
 
     #[test]
