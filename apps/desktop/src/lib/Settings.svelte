@@ -218,7 +218,7 @@
           {/each}
         </div>
         {#if !u.enabled}
-          <p class="muted small">This build can't update itself ({u.disabled_reason}). Get new versions from the <button type="button" class="link" onclick={() => openExternal("https://github.com/rdenno/plume/releases")}>release page</button>.</p>
+          <p class="muted small">{u.disabled_reason} Get new versions from the <button type="button" class="link" onclick={() => openExternal("https://github.com/rdenno/plume/releases")}>release page</button>.</p>
         {/if}
         <div class="row">
           <p class="muted small">
