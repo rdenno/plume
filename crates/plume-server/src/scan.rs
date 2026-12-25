@@ -513,6 +513,16 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         events_out.push((events::WISHLIST_REMOVED, json!(item)));
     }
 
+    // A save-only game that a library game now stands for under another id moves into it.
+    for [from, to] in adopt_save_only(pool, state.enrichment_active()).await? {
+        let _ = tokio::fs::remove_dir_all(state.config().art_dir().join(&from)).await;
+        events_out.push((
+            events::LIBRARY_GAME_REMOVED,
+            json!({ "game_id": from, "deleted": false, "adopted_by": to }),
+        ));
+        report.adopted.push([from, to]);
+    }
+
     // A wished-for game that is now in the library leaves the wishlist, like a bought game on Steam.
     let fulfilled = fulfil_wishlist(pool, state.enrichment_active()).await?;
     for item in &fulfilled {
@@ -546,6 +556,16 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
 /// waits for that lookup (see [`crate::library_match`]), and should not wait for the next scan.
 pub(crate) async fn fulfil_now(state: &AppState) -> anyhow::Result<()> {
     let _guard = state.scan_lock().lock().await;
+    // A save-only game's Steam id may just have been found: its expected size is looked up.
+    state.sizes().wake();
+    // Ids that metadata just found may also tie a save-only game to a library game.
+    for [from, to] in adopt_save_only(state.db(), state.enrichment_active()).await? {
+        let _ = tokio::fs::remove_dir_all(state.config().art_dir().join(&from)).await;
+        state.webhooks().fire(
+            events::LIBRARY_GAME_REMOVED,
+            json!({ "game_id": from, "deleted": false, "adopted_by": to }),
+        );
+    }
     for item in fulfil_wishlist(state.db(), state.enrichment_active()).await? {
         state.webhooks().fire(events::WISHLIST_REMOVED, json!(item));
     }
@@ -629,6 +649,55 @@ async fn store_game(
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// Save-only games that a playable library game with another id stands for (the same Steam,
+/// IGDB or GOG id, or title, matched as wishlist fulfilment matches: see
+/// [`crate::library_match`]): the library game takes each over, saves and all (see
+/// [`db::adopt_save_only`]). A folder with the same id took it over already while scanning.
+/// Returns `[old id, game id]` pairs.
+async fn adopt_save_only(
+    pool: &SqlitePool,
+    metadata_enabled: bool,
+) -> anyhow::Result<Vec<[String; 2]>> {
+    let save_only: Vec<db::GameRow> = db::list_games(pool)
+        .await?
+        .into_iter()
+        .filter(|g| g.save_only)
+        .collect();
+    if save_only.is_empty() {
+        return Ok(Vec::new());
+    }
+    let library = crate::library_match::LibraryIndex::load(pool, metadata_enabled).await?;
+    let mut out = Vec::new();
+    for g in save_only {
+        let md: Option<plume_core::api::GameMetadata> = db::get_metadata(pool, &g.id)
+            .await?
+            .and_then(|m| m.metadata_json)
+            .and_then(|j| serde_json::from_str(&j).ok());
+        let want = crate::library_match::Want {
+            gog: None,
+            steam: g
+                .steam_appid
+                .map(|v| v as u64)
+                .or(md.as_ref().and_then(|m| m.steam_appid)),
+            igdb: g
+                .igdb_id
+                .map(|v| v as u64)
+                .or(md.as_ref().and_then(|m| m.igdb_id)),
+            title: &g.title,
+        };
+        let Some(to) = library.find(&want, true).map(str::to_string) else {
+            continue;
+        };
+        if to == g.id {
+            continue;
+        }
+        db::adopt_save_only(pool, &g.id, &to, chrono::Utc::now().timestamp()).await?;
+        tracing::info!(from = %g.id, game = %to, "save-only game taken over by a library game; its saves moved");
+        out.push([g.id, to]);
+    }
+    Ok(out)
 }
 
 /// Removes wishlist items still marked `available`: from before fulfilled items left the

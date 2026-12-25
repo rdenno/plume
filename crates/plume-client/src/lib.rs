@@ -195,6 +195,31 @@ impl Inner {
         })
     }
 
+    /// A library game may take over a save-only game under another id (the server lists the
+    /// old ids in `adopted_from`): this device's sync record of the old id moves to the game,
+    /// so its saves carry on syncing from where they were. Dropped instead if the game is
+    /// installed here (its install syncs the saves) or already has a record.
+    fn follow_adopted(&self, infos: &[GameInfo]) -> Result<()> {
+        if !infos.iter().any(|i| !i.adopted_from.is_empty()) {
+            return Ok(());
+        }
+        self.with_state(|s| {
+            for info in infos {
+                for old in &info.adopted_from {
+                    let Some(mut rec) = s.save_only.remove(old) else {
+                        continue;
+                    };
+                    if s.games.contains_key(&info.id) || s.save_only.contains_key(&info.id) {
+                        continue;
+                    }
+                    rec.game_id = info.id.clone();
+                    rec.title = info.title.clone();
+                    s.save_only.insert(info.id.clone(), rec);
+                }
+            }
+        })
+    }
+
     /// Save context for syncing a game on this device: an installed game's, else a save-only
     /// game's ([`Error::NotInstalled`] for neither).
     async fn sync_ctx(&self, id: &str, meta: &GameMeta, set: &SavePathSet) -> Result<GameCtx> {
@@ -856,6 +881,7 @@ impl Plume {
     pub async fn list_games(&self) -> Result<Vec<GameView>> {
         self.flush_pending().await;
         let infos = self.inner.api().games().await?;
+        self.inner.follow_adopted(&infos)?;
         let on_server: HashSet<String> = infos.iter().map(|i| i.id.clone()).collect();
         let mut views: Vec<GameView> = infos.into_iter().map(|i| self.view(i)).collect();
         let mut gone: Vec<InstallRecord> = self.inner.read_state(|s| {
@@ -1083,6 +1109,8 @@ impl Plume {
             acquisition: None,
             linux_compat: None,
             save_only: false,
+            adopted_from: Vec::new(),
+            expected_size: None,
             updated_at: rec.installed_at,
         };
         GameView {
@@ -1301,10 +1329,31 @@ impl Plume {
     /// Run the save sync state machine on demand (the same one `play` runs before launch).
     /// Works for an installed game and for a save-only game (installed some other way).
     pub async fn sync_saves(&self, id: &str, ui: Arc<dyn SyncUi>) -> Result<SyncOutcome> {
+        let id = &self.current_id(id).await?;
         let _guard = BusyGuard::acquire(&self.inner, id)?;
         let (meta, set) = self.inner.game_data(id).await?;
         let ctx = self.inner.sync_ctx(id, &meta, &set).await?;
         self.inner.pre_sync(&ctx, ui.as_ref()).await
+    }
+
+    /// The id a save-only game this device synced has now: a library game may have taken it
+    /// over under another id (see `follow_adopted`).
+    async fn current_id(&self, id: &str) -> Result<String> {
+        if !self.inner.read_state(|s| s.save_only.contains_key(id)) {
+            return Ok(id.to_string());
+        }
+        match self.inner.api().game(id).await {
+            Err(Error::NotFound(msg)) => {
+                let infos = self.inner.api().games().await?;
+                self.inner.follow_adopted(&infos)?;
+                infos
+                    .iter()
+                    .find(|i| i.adopted_from.iter().any(|o| o == id))
+                    .map(|i| i.id.clone())
+                    .ok_or(Error::NotFound(msg))
+            }
+            _ => Ok(id.to_string()),
+        }
     }
 
     /// Sync saves, launch the game, wait for it to exit, sync again.

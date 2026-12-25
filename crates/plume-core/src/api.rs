@@ -95,6 +95,14 @@ pub struct GameInfo {
     /// or launch, but its saves sync like any game's.
     #[serde(default)]
     pub save_only: bool,
+    /// Ids of save-only games this game took over (same store id or title, another id). A
+    /// device that synced one of them under its old id carries on with this game.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adopted_from: Vec<String>,
+    /// A save-only game's expected size on disk, as a store reports it (like a wishlist
+    /// item's), once the server has looked it up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_size: Option<GameSize>,
     /// Unix seconds of last (re)scan that changed this game.
     pub updated_at: i64,
 }
@@ -581,6 +589,10 @@ pub struct ScanReport {
     /// left as they were, and looked at again once they settle.
     #[serde(default)]
     pub settling: Vec<String>,
+    /// Save-only games a library game took over under another id (same store id or title):
+    /// `[old id, game id]`. Their saves, play time and achievements moved to the game.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adopted: Vec<[String; 2]>,
 }
 
 /// Body POSTed to webhook URLs.

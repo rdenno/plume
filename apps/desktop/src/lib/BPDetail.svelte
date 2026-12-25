@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { store } from "./store.svelte";
-  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, statusLabel, statusMessage, unpackLabel, unpackProgress } from "./format";
+  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, sizeLabel, statusLabel, statusMessage, unpackLabel, unpackProgress } from "./format";
   import UnpackBar from "./UnpackBar.svelte";
   import { pushLayer } from "./nav";
   import Art from "./Art.svelte";
@@ -90,7 +90,7 @@
           {#if year}<span>{year}</span>{/if}
           {#if developer}<span>{developer}</span>{/if}
           {#if genres.length}<span>{genres.slice(0, 3).join(" · ")}</span>{/if}
-          {#if !saveOnly}<span>{bytes(info.total_size)}</span>{/if}
+          {#if !saveOnly}<span>{bytes(info.total_size)}</span>{:else if info.expected_size}<span>{sizeLabel(info.expected_size)}</span>{/if}
           {#if played}<span>{duration(played)} played · {ago(info.playtime?.last_played_at ?? game.install?.last_played_at)}</span>{/if}
           {#if info.achievements?.total}<span>🏆 {info.achievements.unlocked}/{info.achievements.total}</span>{/if}
         </p>

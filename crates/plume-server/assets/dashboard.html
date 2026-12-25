@@ -169,7 +169,7 @@ function renderLibrary(games) {
       ${line ? `<div class="dim">${esc(line)}</div>` : ''}
       ${summary ? `<div class="summary">${esc(summary)}</div>` : ''}
       ${g.save_only
-        ? `<div><span class="pill info" title="Installed outside Plume, on Steam for example: Plume keeps its saves">no game files</span></div>`
+        ? `<div><span class="pill info" title="Installed outside Plume, on Steam for example: Plume keeps its saves">no game files</span>${g.expected_size ? `<span class="dim">${fmtBytes(g.expected_size.bytes)} ${g.expected_size.kind === 'download' ? 'download' : g.expected_size.kind === 'stated' ? 'needed' : 'on disk'}</span>` : ''}</div>`
         : `<div class="dim">${g.version ? 'v' + esc(g.version) + ' · ' : ''}${fmtBytes(g.total_size)} · ${g.file_count} files</div>`}
       <div>${plats}<span class="pill src-${esc(src)}"${srcTip}>saves: ${esc(SRC_LABEL[src] || src)}</span>${mdPill}</div>
       <div class="dim">${save ? `<span class="pill ok">save</span>${esc(save.device_name || save.device_id.slice(0,8))} · ${esc(fmtTime(save.created_at))}` : '<span class="pill">no saves</span>'}</div>
