@@ -913,7 +913,12 @@ mod tests {
         let snap = snapshot(&roots, &[r.join("home/plume")]);
         let names: Vec<String> = snap
             .keys()
-            .map(|p| p.strip_prefix(r).unwrap().to_string_lossy().into_owned())
+            .map(|p| {
+                p.strip_prefix(r)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
             .collect();
         assert_eq!(names, vec!["home/a/ok.sav", "home/inner/x.sav"]);
     }
