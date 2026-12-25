@@ -33,7 +33,7 @@
     <Art {info} kind="cover"><span class="fallback">{info.title}</span></Art>
     <div class="badges">
       {#if game.removed_from_server}<span class="b warn">Removed</span>{/if}
-      {#if info.save_only && !game.install}<span class="b info">Saves only</span>{/if}
+      {#if info.save_only && !game.install}<span class="b info">No game files</span>{/if}
       {#if game.update_available}<span class="b warn">Update</span>{/if}
       {#if game.pending_upload}<span class="b info">↑</span>{/if}
     </div>

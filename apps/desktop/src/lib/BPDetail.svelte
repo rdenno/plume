@@ -16,6 +16,9 @@
   const gone = $derived(!!game?.removed_from_server);
   /** Installed outside Plume (on Steam, say): only its saves are Plume's. */
   const saveOnly = $derived(!!info?.save_only && !game?.install);
+  /** A save-only game's wishlist item: its files asked for. */
+  const wish = $derived(saveOnly && info ? store.wishFor(info) : null);
+  $effect(() => { if (saveOnly) void store.loadWishlist(); });
   const st = $derived(info?.source?.status ?? "ready");
   const unpacking = $derived(info ? unpackProgress(info) : null);
   const target = $derived(info ? launchTargetFor(info) : null);
@@ -76,7 +79,7 @@
       <div class="main">
         <div class="logo"><Art {info} kind="logo" alt={info.title}><h1>{info.title}</h1></Art></div>
         <div class="chips">
-          {#if game.install}<span class="chip ok">Installed</span>{:else if saveOnly}<span class="chip info">Saves only</span>{:else}<span class="chip">Not installed</span>{/if}
+          {#if game.install}<span class="chip ok">Installed</span>{:else if saveOnly}<span class="chip info">No game files</span>{:else}<span class="chip">Not installed</span>{/if}
           {#if gone}<span class="chip warn">Removed from server</span>{/if}
           {#if game.update_available}<span class="chip warn">Update available</span>{/if}
           {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
@@ -93,7 +96,7 @@
         </p>
         {#if summary}<p class="summary">{summary}</p>{/if}
         {#if !ready}<p class="notice {st}"><b>{unpackLabel(info)}</b> {statusMessage(game)}</p>{/if}
-        {#if saveOnly}<p class="notice"><b>Saves only</b> Installed outside Plume, on Steam for example. Sync saves after playing, and on your other devices before playing.</p>{/if}
+        {#if saveOnly}<p class="notice"><b>No game files</b> Installed outside Plume, on Steam for example: Plume keeps its saves. Sync saves after playing, and on your other devices before playing.</p>{/if}
         {#if unpacking}<div class="unpacking"><UnpackBar p={unpacking} /></div>{/if}
         {#if target}<p class="launch">Launches <b>{target.exe.split("/").pop()}</b> · {launchSourceLabel(target.source)}</p>{/if}
         <p class="saves" class:auto={info.save_paths?.source && info.save_paths.source !== "none"}><span class="dot"></span>{saveStatus(info.save_paths?.source)}</p>
@@ -105,6 +108,9 @@
           {/if}
           {#if game.install && !gone}
             <button class="btn big" disabled={busy} onclick={() => store.syncOnly(id)}>Sync saves</button>
+          {/if}
+          {#if saveOnly}
+            <button class="btn big" onclick={() => store.toggleWishFor(info)}>{wish ? "✓ On wishlist" : "♥ Add to wishlist"}</button>
           {/if}
           <button class="btn big" onclick={() => onoptions(id)}>Options</button>
         </div>

@@ -531,6 +531,46 @@ class Store {
     }
   }
 
+  /** The wishlist item asking for a save-only game's files, if there is one (same store id,
+   *  or the same title). Load the wishlist first. */
+  wishFor(info: GameInfo): WishlistItem | null {
+    const steam = info.meta.steam_appid ?? info.metadata?.steam_appid ?? null;
+    const igdb = info.meta.igdb_id ?? info.metadata?.igdb_id ?? null;
+    const loose = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const title = loose(info.title);
+    return (
+      this.wishlist.find(
+        (w) =>
+          (steam != null && w.steam_appid === steam) ||
+          (igdb != null && w.igdb_id === igdb) ||
+          w.game_id === info.id ||
+          loose(w.title) === title,
+      ) ?? null
+    );
+  }
+
+  /** Put a save-only game on the wishlist, so its files are fetched for Plume, or take it off.
+   *  When the files arrive under the same id they take the save-only record over, saves and all. */
+  async toggleWishFor(info: GameInfo) {
+    const w = this.wishFor(info);
+    try {
+      if (w) {
+        await api.wishlistRemove(w.id);
+        this.toast("info", `Removed ${info.title} from your wishlist`);
+      } else {
+        await api.wishlistAdd({
+          title: info.title,
+          steam_appid: info.meta.steam_appid ?? info.metadata?.steam_appid ?? null,
+          igdb_id: info.meta.igdb_id ?? info.metadata?.igdb_id ?? null,
+        });
+        this.toast("success", `Added ${info.title} to your wishlist: its saves stay with it when the files arrive`);
+      }
+    } catch (e) {
+      this.fail(e);
+    }
+    await this.loadWishlist();
+  }
+
   /** Forget a save-only game. Its cloud saves stay on the server. */
   async removeSaveOnly(id: string) {
     try {

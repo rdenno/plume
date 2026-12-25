@@ -181,7 +181,7 @@
 
       {#if !store.android && !store.needsSetup()}
       <fieldset>
-        <legend>Saves only</legend>
+        <legend>Add a game without its files</legend>
         <p class="muted small flat">Keep the saves of a game installed outside Plume, on Steam for example. It shows in your library with a Sync saves button; nothing is downloaded. The Steam app id helps find where it saves.</p>
         <div class="addrow">
           <input bind:value={soTitle} placeholder="Game title, e.g. Hades II" aria-label="Game title"

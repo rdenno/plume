@@ -9,7 +9,7 @@
   const groups = $derived(
     [
       { label: "Installed", list: games.filter((g) => g.install) },
-      { label: "Saves only", list: games.filter((g) => !g.install && g.info.save_only) },
+      { label: "No game files", list: games.filter((g) => !g.install && g.info.save_only) },
       { label: "Not installed", list: games.filter((g) => !g.install && !g.info.save_only) },
     ].filter((g) => g.list.length),
   );

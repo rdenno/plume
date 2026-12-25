@@ -23,7 +23,7 @@
     <Art {info} kind="cover"><span class="fallback">{info.title}</span></Art>
     <div class="badges">
       {#if game.install}<span class="chip ok">Installed</span>
-      {:else if info.save_only}<span class="chip info" title="Installed outside Plume: Plume keeps its saves">Saves only</span>{/if}
+      {:else if info.save_only}<span class="chip info" title="Installed outside Plume: Plume keeps its saves">No game files</span>{/if}
       {#if game.removed_from_server}<span class="chip warn" title="Deleted from the Plume server; uninstall it from here">Removed</span>{/if}
       {#if game.update_available}<span class="chip warn">Update</span>
       {:else if info.acquisition && ["queued", "downloading", "paused", "importing"].includes(info.acquisition.stage)}<span class="chip info" title={info.acquisition.detail ?? ""}>Updating{info.acquisition.percent != null ? ` ${Math.floor(info.acquisition.percent)}%` : "…"}</span>{/if}

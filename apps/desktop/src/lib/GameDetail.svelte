@@ -44,6 +44,9 @@
       ? Math.max(pt?.last_played_at ?? 0, game.install?.last_played_at ?? 0) || null
       : (pt?.last_played_at ?? game.install?.last_played_at ?? null),
   );
+  /** A save-only game's wishlist item: its files asked for. */
+  const wish = $derived(saveOnly ? store.wishFor(info) : null);
+  $effect(() => { if (saveOnly) void store.loadWishlist(); });
   let menuOpen = $state(false);
   let savePaths = $state<SavePathReport | null>(null);
   const pct = $derived(
@@ -120,7 +123,7 @@
         </div>
         <div class="chips">
           {#if game.install}<span class="chip ok">Installed</span>{/if}
-          {#if saveOnly}<span class="chip info" title="Installed outside Plume: Plume keeps its saves">Saves only</span>{/if}
+          {#if saveOnly}<span class="chip info" title="Installed outside Plume: Plume keeps its saves">No game files</span>{/if}
           {#if gone}<span class="chip warn">Removed from server</span>{/if}
           {#if game.update_available}<span class="chip warn">Update available</span>{/if}
           {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
@@ -140,6 +143,9 @@
       </button>
       {#if game.install && game.update_available && !busy}
         <button class="btn" onclick={() => store.install(info.id)}>Update</button>
+      {/if}
+      {#if saveOnly}
+        <button class="btn" onclick={() => store.toggleWishFor(info)} title={wish ? "Remove the request for its files" : "Ask your server to fetch its files; its saves stay with it"}>{wish ? "✓ On wishlist" : "♥ Add to wishlist"}</button>
       {/if}
       <div class="menuwrap">
         <button class="btn" onclick={(e) => { e.stopPropagation(); menuOpen = !menuOpen; }} aria-haspopup="menu" aria-expanded={menuOpen}>⋯ Options</button>
@@ -197,7 +203,7 @@
       <div class="notice" role="status">
         <span class="ico" aria-hidden="true">i</span>
         <div>
-          <strong>Saves only</strong>
+          <strong>No game files</strong>
           <p>This game is installed outside Plume, on Steam for example. Plume keeps its saves: press Sync saves after playing, and on your other devices before playing.</p>
         </div>
       </div>
