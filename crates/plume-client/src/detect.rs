@@ -36,6 +36,59 @@ pub(crate) struct Root {
     pub max_depth: usize,
     /// The game's install directory (manifest files are ignored there).
     pub install: bool,
+    /// A folder every program on this machine writes to (the real user profile of a native
+    /// run, as opposed to a per-game Wine prefix). A change there only counts when its path
+    /// names the game (see [`GameNames`]): browsers, chat apps and Plume itself write there
+    /// all the time.
+    pub shared: bool,
+}
+
+/// Names that tie a folder in a shared user folder to one game: its title, its Plume id and
+/// its install directory name, compared without case, spaces or punctuation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct GameNames {
+    tokens: Vec<String>,
+}
+
+/// Lowercase ASCII letters and digits only: `Moomintroll: Winter's Warmth` ->
+/// `moomintrollwinterswarmth`.
+fn squash(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// Shortest folder name or game name compared at all; shorter ones match too much.
+const MIN_NAME: usize = 4;
+
+impl GameNames {
+    pub(crate) fn new(title: &str, id: &str, install_dir: &Path) -> Self {
+        let dir = install_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut tokens: Vec<String> = [title, id, dir.as_str()]
+            .iter()
+            .map(|s| squash(s))
+            .filter(|t| t.len() >= MIN_NAME)
+            .collect();
+        tokens.sort();
+        tokens.dedup();
+        Self { tokens }
+    }
+
+    /// True when a folder name refers to the game: it contains a game name
+    /// (`Nolla_Games_Noita`), or it is the start of one (`Psychopomp` for `Psychopomp Gold`).
+    pub(crate) fn matches(&self, component: &str) -> bool {
+        let c = squash(component);
+        if c.len() < MIN_NAME {
+            return false;
+        }
+        self.tokens
+            .iter()
+            .any(|t| c.contains(t.as_str()) || (c.len() > MIN_NAME && t.starts_with(&c)))
+    }
 }
 
 /// Size and modification time of a file at snapshot time.
@@ -52,6 +105,14 @@ fn root(path: PathBuf, max_depth: usize) -> Root {
         path,
         max_depth,
         install: false,
+        shared: false,
+    }
+}
+
+fn shared_root(path: PathBuf, max_depth: usize) -> Root {
+    Root {
+        shared: true,
+        ..root(path, max_depth)
     }
 }
 
@@ -74,37 +135,38 @@ pub(crate) fn candidate_roots(ctx: &PathContext, install_dir: &Path) -> Vec<Root
         roots.push(root(c.join("ProgramData"), 4));
     } else if ctx.windows_native {
         let home = &ctx.home;
-        roots.push(root(
+        roots.push(shared_root(
             ctx.win_appdata
                 .clone()
                 .unwrap_or_else(|| home.join("AppData/Roaming")),
             6,
         ));
-        roots.push(root(
+        roots.push(shared_root(
             ctx.win_local_appdata
                 .clone()
                 .unwrap_or_else(|| home.join("AppData/Local")),
             6,
         ));
-        roots.push(root(home.join("AppData/LocalLow"), 6));
-        roots.push(root(home.join("Documents"), 6));
-        roots.push(root(home.join("Saved Games"), 6));
+        roots.push(shared_root(home.join("AppData/LocalLow"), 6));
+        roots.push(shared_root(home.join("Documents"), 6));
+        roots.push(shared_root(home.join("Saved Games"), 6));
     } else {
         if let Some(d) = &ctx.xdg_data {
-            roots.push(root(d.clone(), 6));
+            roots.push(shared_root(d.clone(), 6));
         }
         if let Some(d) = &ctx.xdg_config {
-            roots.push(root(d.clone(), 6));
+            roots.push(shared_root(d.clone(), 6));
         }
         if cfg!(target_os = "macos") {
-            roots.push(root(ctx.home.join("Library/Application Support"), 6));
+            roots.push(shared_root(ctx.home.join("Library/Application Support"), 6));
         }
-        roots.push(root(ctx.home.clone(), 4));
+        roots.push(shared_root(ctx.home.clone(), 4));
     }
     roots.push(Root {
         path: install_dir.to_path_buf(),
         max_depth: 6,
         install: true,
+        shared: false,
     });
     roots
 }
@@ -331,10 +393,12 @@ fn best_root<'a>(roots: &'a [Root], path: &Path) -> Option<&'a Root> {
 /// groups come first and at most [`MAX_TEMPLATES`] are kept.
 ///
 /// `manifest_files` are install-relative `/`-separated paths of the game's own files.
+/// Changes in [`Root::shared`] folders count only when a folder on their path matches `names`.
 pub(crate) fn group_changes(
     changed: &[PathBuf],
     roots: &[Root],
     manifest_files: &HashSet<String>,
+    names: &GameNames,
 ) -> Vec<PathBuf> {
     let mut counts: BTreeMap<PathBuf, usize> = BTreeMap::new();
     for f in changed {
@@ -359,6 +423,19 @@ pub(crate) fn group_changes(
         }
         let comps: Vec<_> = rel.components().collect();
         let dirs = &comps[..comps.len().saturating_sub(1)];
+        // In a shared folder the group reaches at least down to the folder naming the game,
+        // so `Godot/app_userdata/<Game>` never widens to every Godot game's data.
+        let named = dirs
+            .iter()
+            .position(|d| names.matches(&d.as_os_str().to_string_lossy()));
+        if r.shared && named.is_none() {
+            continue;
+        }
+        let min_take = if r.shared {
+            named.map_or(0, |i| i + 1)
+        } else {
+            0
+        };
         let group = if dirs.is_empty() {
             f.clone()
         } else {
@@ -368,7 +445,7 @@ pub(crate) fn group_changes(
                     && r.max_depth == 4
                     && dirs[0].as_os_str().eq_ignore_ascii_case("documents"),
             );
-            let take = dirs.len().min(GROUP_DEPTH + extra);
+            let take = dirs.len().min((GROUP_DEPTH + extra).max(min_take));
             let mut p = r.path.clone();
             for c in &dirs[..take] {
                 p.push(c.as_os_str());
@@ -398,11 +475,12 @@ pub(crate) fn derive_templates(
     ctx: &PathContext,
     roots: &[Root],
     manifest_files: &HashSet<String>,
+    names: &GameNames,
     before: &Snapshot,
     after: &Snapshot,
 ) -> Vec<String> {
     let changed = changed_files(before, after);
-    let mut out: Vec<String> = group_changes(&changed, roots, manifest_files)
+    let mut out: Vec<String> = group_changes(&changed, roots, manifest_files, names)
         .iter()
         .filter_map(|p| ctx.templatize(p))
         .collect();
@@ -435,7 +513,7 @@ mod tests {
         let roots = proton_roots();
         let changed: Vec<PathBuf> = changed.iter().map(|s| pb(s)).collect();
         let manifest: HashSet<String> = manifest.iter().map(|s| s.to_string()).collect();
-        let mut v: Vec<String> = group_changes(&changed, &roots, &manifest)
+        let mut v: Vec<String> = group_changes(&changed, &roots, &manifest, &GameNames::default())
             .iter()
             .filter_map(|p| ctx.templatize(p))
             .collect();
@@ -583,8 +661,10 @@ mod tests {
             pb("/home/u/.mygame/saves/s1.sav"),
             pb("/home/u/Documents/My Games/Foo/Saves/s.sav"),
             pb("/home/u/.local/share/Foo/logs/x.txt"),
+            pb("/home/u/.config/BrowserCo/profile/cookies.sqlite"),
         ];
-        let mut t: Vec<String> = group_changes(&changed, &roots, &HashSet::new())
+        let names = GameNames::new("Game", "game", Path::new("/lib/g"));
+        let mut t: Vec<String> = group_changes(&changed, &roots, &HashSet::new(), &names)
             .iter()
             .filter_map(|p| ctx.templatize(p))
             .collect();
@@ -598,6 +678,66 @@ mod tests {
                 "<xdgData>/StudioX/Game".to_string(),
             ]
         );
+    }
+
+    /// A native Windows run sees every program's writes to the real profile. Only folders
+    /// that name the game may become save locations (a browser profile once did).
+    #[test]
+    fn native_windows_keeps_only_folders_naming_the_game() {
+        let mut ctx = PathContext::wine("/games/tob".into(), "/home/u".into(), "/unused".into());
+        ctx.wine_prefix = None;
+        ctx.windows_native = true;
+        ctx.win_appdata = Some("/home/u/AppData/Roaming".into());
+        ctx.win_local_appdata = Some("/home/u/AppData/Local".into());
+        let roots = candidate_roots(&ctx, Path::new("/games/tob"));
+        assert!(roots.iter().filter(|r| !r.install).all(|r| r.shared));
+        let changed = vec![
+            pb("/home/u/AppData/Roaming/Claude/state.json"),
+            pb("/home/u/AppData/Roaming/Mozilla/Firefox/Profiles/x/places.sqlite"),
+            pb("/home/u/AppData/Local/Google/Chrome/User Data/Default/History"),
+            pb("/home/u/AppData/Local/dev.plume.launcher/EBWebView/Local State"),
+            pb("/home/u/AppData/LocalLow/EHG/TowersOfBabble/save.json"),
+            pb("/home/u/Documents/My Games/Towers of Babble/settings.ini"),
+        ];
+        let names = GameNames::new(
+            "Towers of Babble",
+            "towers-of-babble",
+            Path::new("/games/tob"),
+        );
+        let mut groups = group_changes(&changed, &roots, &HashSet::new(), &names);
+        groups.sort();
+        assert_eq!(
+            groups,
+            vec![
+                pb("/home/u/AppData/LocalLow/EHG/TowersOfBabble"),
+                pb("/home/u/Documents/My Games/Towers of Babble"),
+            ]
+        );
+        // Nothing at all when no folder names the game.
+        let other = GameNames::new("Noita", "noita", Path::new("/games/noita"));
+        assert!(group_changes(&changed[..4], &roots, &HashSet::new(), &other).is_empty());
+    }
+
+    #[test]
+    fn game_names_match_publisher_style_folders() {
+        let n = GameNames::new(
+            "Psychopomp Gold",
+            "psychopomp-gold",
+            Path::new("/g/Psychopomp Gold"),
+        );
+        assert!(n.matches("Psychopomp"));
+        assert!(n.matches("psychopomp-gold"));
+        assert!(!n.matches("Psy"));
+        let noita = GameNames::new("Noita", "noita", Path::new("/g/noita"));
+        assert!(noita.matches("Nolla_Games_Noita"));
+        assert!(!noita.matches("Mozilla"));
+        let m = GameNames::new(
+            "Moomintroll: Winter's Warmth",
+            "moomintroll-winters-warmth",
+            Path::new("/g/x"),
+        );
+        assert!(m.matches("Moomintroll Winter's Warmth"));
+        assert!(!m.matches("Hyper Games"));
     }
 
     #[test]
@@ -628,6 +768,7 @@ mod tests {
                 path: r.join("install"),
                 max_depth: 6,
                 install: true,
+                shared: false,
             },
         ];
         let before = snapshot(&roots, &[]);
@@ -640,7 +781,7 @@ mod tests {
         let changed = changed_files(&before, &after);
         assert_eq!(changed.len(), 3, "{changed:?}");
         let manifest: HashSet<String> = ["data.pak".to_string()].into();
-        let groups = group_changes(&changed, &roots, &manifest);
+        let groups = group_changes(&changed, &roots, &manifest, &GameNames::default());
         assert_eq!(groups.len(), 2);
         assert!(groups.contains(&r.join("share/Game")));
         assert!(groups.contains(&r.join("install/Saves")));

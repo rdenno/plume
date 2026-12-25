@@ -36,7 +36,7 @@ mod state;
 mod steam;
 mod types;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -107,7 +107,12 @@ pub(crate) struct Inner {
     ach: achievements::Store,
     /// Games run inside other apps (Android): only saves in the game folder are readable.
     sandboxed_saves: AtomicBool,
+    /// When each game's pending save upload was last retried automatically.
+    upload_retries: Mutex<HashMap<String, std::time::Instant>>,
 }
+
+/// Minimum time between two automatic retries of one game's pending save upload.
+const UPLOAD_RETRY_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 impl Inner {
     pub(crate) fn cfg(&self) -> Config {
@@ -273,8 +278,9 @@ impl Inner {
         let pctx = ctx.pctx.clone();
         let roots = plan.roots.clone();
         let manifest = plan.manifest.clone();
+        let names = plan.names.clone();
         let templates = tokio::task::spawn_blocking(move || {
-            detect::derive_templates(&pctx, &roots, &manifest, &before, &after)
+            detect::derive_templates(&pctx, &roots, &manifest, &names, &before, &after)
         })
         .await
         .unwrap_or_default();
@@ -325,6 +331,8 @@ struct DetectPlan {
     skip: Vec<PathBuf>,
     /// Install-relative paths of the game's own files.
     manifest: HashSet<String>,
+    /// What a folder in a shared user folder must be called to count as this game's.
+    names: detect::GameNames,
 }
 
 /// Marks a game as busy until dropped, in this process and (through a file lock) in every
@@ -475,6 +483,7 @@ impl Plume {
                 live_sessions: Mutex::new(HashSet::new()),
                 ach,
                 sandboxed_saves: AtomicBool::new(cfg!(target_os = "android")),
+                upload_retries: Mutex::new(HashMap::new()),
             }),
         })
     }
@@ -615,12 +624,72 @@ impl Plume {
         }
     }
 
-    /// Recover play sessions interrupted by a crash and upload queued ones. Never fails:
-    /// whatever cannot be uploaded stays queued.
+    /// Recover play sessions interrupted by a crash and upload queued ones, and retry save
+    /// uploads that failed after a play session. Never fails: whatever cannot be uploaded stays
+    /// queued.
     pub async fn flush_pending(&self) {
         self.inner.recover_stale_sessions();
         self.inner.flush_sessions(None).await;
         self.inner.flush_achievements(None).await;
+        self.retry_pending_uploads().await;
+    }
+
+    /// Retry the post-exit save upload of every game marked "pending upload", at most once per
+    /// [`UPLOAD_RETRY_EVERY`] per game. Games that are running or syncing are skipped. A
+    /// conflict is never resolved here: it stays pending for the pre-launch dialog. Returns the
+    /// ids that are no longer pending.
+    pub async fn retry_pending_uploads(&self) -> Vec<String> {
+        let pending: Vec<String> = self.inner.read_state(|s| {
+            s.games
+                .values()
+                .filter(|r| r.pending_upload)
+                .map(|r| r.game_id.clone())
+                .collect()
+        });
+        let mut cleared = Vec::new();
+        for id in pending {
+            {
+                let mut last = self
+                    .inner
+                    .upload_retries
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let now = std::time::Instant::now();
+                if last
+                    .get(&id)
+                    .is_some_and(|t| now.duration_since(*t) < UPLOAD_RETRY_EVERY)
+                {
+                    continue;
+                }
+                last.insert(id.clone(), now);
+            }
+            // Busy: the game is running or another sync holds it; try again later.
+            let Ok(_guard) = BusyGuard::acquire(&self.inner, &id) else {
+                continue;
+            };
+            let outcome = async {
+                let rec = self.inner.record(&id)?;
+                let (meta, set) = self.inner.game_data(&id).await?;
+                let mode = self.inner.mode_for(&meta);
+                let ctx = self
+                    .inner
+                    .game_ctx(&id, &rec.title, &rec.install_dir, &meta, &set, mode)
+                    .await;
+                self.inner.post_sync(&ctx).await
+            }
+            .await;
+            match outcome {
+                Ok(SyncOutcome::PendingUpload) => {
+                    tracing::debug!("save upload of {id} still pending");
+                }
+                Ok(o) => {
+                    tracing::info!("pending save upload of {id} resolved: {o:?}");
+                    cleared.push(id);
+                }
+                Err(e) => tracing::warn!("retrying the save upload of {id} failed: {e}"),
+            }
+        }
+        cleared
     }
 
     /// Play time across all devices with per-device and per-platform totals.
@@ -1024,6 +1093,7 @@ impl Plume {
                     .inner
                     .read_state(|s| s.files.get(id).map(|f| f.keys().cloned().collect()))
                     .unwrap_or_default(),
+                names: detect::GameNames::new(&rec.title, id, &rec.install_dir),
             }
         });
         let before = match &plan {
