@@ -941,7 +941,7 @@ async fn saves_paths(plume: &Plume, id: &str) -> Result<(), Error> {
         println!(
             "    {}{}",
             p.display(),
-            if p.exists() {
+            if p.exists() || matches_any(p) {
                 ""
             } else {
                 "  (not created yet)"
@@ -949,6 +949,12 @@ async fn saves_paths(plume: &Plume, id: &str) -> Result<(), Error> {
         );
     }
     Ok(())
+}
+
+/// Whether a resolved save path with wildcards (`Profile*.sav`) matches anything.
+fn matches_any(p: &std::path::Path) -> bool {
+    let s = p.to_string_lossy();
+    s.contains(['*', '?', '[']) && glob::glob(&s).is_ok_and(|mut found| found.any(|f| f.is_ok()))
 }
 
 async fn meta(plume: &Plume, cmd: MetaCmd) -> Result<(), Error> {
