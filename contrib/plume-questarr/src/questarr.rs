@@ -361,7 +361,12 @@ impl QuestarrClient {
             let body = resp.text().await.unwrap_or_default();
             let msg = serde_json::from_str::<serde_json::Value>(&body)
                 .ok()
-                .and_then(|v| v["error"].as_str().map(str::to_string))
+                .and_then(|v| {
+                    v["error"]
+                        .as_str()
+                        .or(v["message"].as_str())
+                        .map(str::to_string)
+                })
                 .unwrap_or_default();
             bail!(StatusError {
                 what: what.to_string(),
@@ -414,7 +419,12 @@ impl QuestarrClient {
                 .json::<serde_json::Value>()
                 .await
                 .ok()
-                .and_then(|v| v["error"].as_str().map(str::to_string))
+                .and_then(|v| {
+                    v["error"]
+                        .as_str()
+                        .or(v["message"].as_str())
+                        .map(str::to_string)
+                })
                 .unwrap_or_default();
             bail!(StatusError {
                 what: "POST /api/auth/setup".into(),

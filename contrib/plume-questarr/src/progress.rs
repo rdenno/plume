@@ -320,10 +320,22 @@ async fn pass(
             continue;
         };
         let downloads = downloads_of(g.id.clone()).await;
-        want.insert(
-            format!("wishlist/{}", item.id),
-            wishlist_stage(g, &downloads, &live),
-        );
+        let mut stage = wishlist_stage(g, &downloads, &live);
+        if matches!(
+            stage.stage,
+            AcquisitionStage::NeedsAttention | AcquisitionStage::Searching
+        ) && g.status == "wanted"
+        {
+            if let Some(picker) = &app.picker {
+                if picker.waiting_for_slot(&g.id).await {
+                    stage = p(
+                        AcquisitionStage::Queued,
+                        "Waiting for a free TorBox download slot; starts when another download finishes",
+                    );
+                }
+            }
+        }
+        want.insert(format!("wishlist/{}", item.id), stage);
     }
 
     for g in &library {
