@@ -1026,6 +1026,16 @@ fn end_process(pid: u32) {
 #[cfg(not(unix))]
 fn end_process(_pid: u32) {}
 
+/// A checksum list (`.sfv`, `.md5`, `.sha1`, `.crc`), by its name.
+fn is_checksum_list(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|x| x.to_str())
+        .is_some_and(|x| {
+            ["sfv", "md5", "sha1", "sha256", "crc"].contains(&x.to_ascii_lowercase().as_str())
+        })
+}
+
 /// Check the files listed in every `.md5` file of `dir` (QuickSFV's lists: `<md5> *<path>`,
 /// paths relative to the list, Windows separators). Files must lie inside `root`. Returns how
 /// many were checked.
@@ -1048,6 +1058,11 @@ pub(crate) fn verify_md5_lists(dir: &Path, root: &Path) -> Res<usize> {
                 continue;
             };
             let name = name.trim_start().trim_start_matches('*').replace('\\', "/");
+            // Another checksum list (`0.sfv`): not a game file, and the installer may leave it
+            // out or rewrite it.
+            if is_checksum_list(&name) {
+                continue;
+            }
             let path = dir.join(&name);
             let ok = path
                 .canonicalize()
@@ -1932,6 +1947,18 @@ mod helper_tests {
         assert!(
             matches!(&e, UnpackError::Failed(m) if m.contains("Data/a.pak")),
             "{e:?}"
+        );
+        // A checksum list named in the list (Stardew Valley's `0.sfv`) is not a game file:
+        // missing or different, it is skipped.
+        list(&format!(
+            "{} *..\\Game.exe\r\n{} *0.sfv\r\n{} *..\\Data\\a.pak\r\n",
+            good("game"),
+            good("whatever"),
+            good("pak")
+        ));
+        assert_eq!(
+            verify_md5_lists(&root.join("_Redist"), tmp.path()).unwrap(),
+            2
         );
         fs::write(tmp.path().join("outside.txt"), b"x").unwrap();
         list(&format!("{} *..\\..\\..\\outside.txt\r\n", good("x")));

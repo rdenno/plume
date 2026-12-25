@@ -6,8 +6,22 @@ mod remote;
 mod state;
 mod sync_ui;
 
+/// Windows groups taskbar buttons and pins by AppUserModelID. The installer's Start menu
+/// shortcut carries the bundle identifier; without the same ID on the process, a pinned
+/// window becomes a second taskbar icon beside the one that runs. Set before any window.
+#[cfg(windows)]
+fn set_app_user_model_id() {
+    let id: Vec<u16> = "dev.plume.launcher".encode_utf16().chain([0]).collect();
+    // SAFETY: a NUL-terminated UTF-16 string that outlives the call.
+    unsafe {
+        windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(id.as_ptr());
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    set_app_user_model_id();
     let builder = tauri::Builder::default().plugin(android::plugin());
     #[cfg(not(target_os = "android"))]
     let builder = builder.manage(state::AppState::load());

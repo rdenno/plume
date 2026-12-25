@@ -120,6 +120,11 @@ the bridge still ranks by seeders and replaces stuck downloads. Only downloads Q
 wishlist games are touched, never anything else in the download client. It needs the Questarr
 login; `DEBRID_PICK=false` turns it off. `/healthz` lists its last actions under `release_picker`.
 
+Questarr's wishlist import takes only IGDB's first hit for a title, and turns it down when its
+title differs ("Doki Doki Literature Club Plus!" for "Doki Doki Literature Club!"). With the
+Questarr login the bridge then searches IGDB through Questarr itself and adds the first result
+with exactly the wishlist title, as Questarr's own Add game dialog does.
+
 ### Progress in Plume
 
 With the Questarr login the bridge also reports, every `PROGRESS_SECONDS` (default 20), what
@@ -129,10 +134,10 @@ Questarr is doing, and Plume's wishlist and game pages show it:
 | --- | --- |
 | Searching | the game is wanted and no release was taken yet |
 | Needs you | releases were found but none could be picked automatically (choose one in Questarr) |
-| Not found | Questarr could not match the title on IGDB |
+| Not found | Questarr could not match the title on IGDB, even through its own IGDB search (below) |
 | Queued, Downloading 43 % · 2m left, Paused | the newest download of the game, with the download client's live progress |
 | Importing | the download finished; Questarr is moving it, or Plume has not scanned it yet |
-| Failed | the download or import failed (Questarr's message) |
+| Failed | the download or import failed (Questarr's message), or Plume could not unpack or install the finished download |
 | Update available / Update: downloading | for games in your library: a newer version Questarr found, or one on its way |
 
 It reads `GET /api/games`, `/api/games/{id}/downloads`, `/api/downloads` and

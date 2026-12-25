@@ -223,6 +223,28 @@ pub(crate) fn match_wish<'a>(
 }
 
 /// The Questarr game for a Plume library game: same folder, Steam id, or title.
+/// Why Plume could not unpack or install the library game that holds Questarr game `q`'s
+/// download, if it could not. The download is done, but the game cannot be played: not
+/// "importing".
+fn failed_install(library: &[GameInfo], games: &[QGame], q: &QGame) -> Option<String> {
+    use plume_core::api::UnpackStatus;
+    library
+        .iter()
+        .filter(|lg| {
+            matches!(
+                lg.source.status,
+                UnpackStatus::Failed | UnpackStatus::Unsupported
+            )
+        })
+        .find(|lg| match_library(games, lg).is_some_and(|m| m.id == q.id))
+        .map(|lg| {
+            lg.source
+                .message
+                .clone()
+                .unwrap_or_else(|| "unpacking failed".into())
+        })
+}
+
 fn match_library<'a>(games: &'a [QGame], g: &GameInfo) -> Option<&'a QGame> {
     let folder = |q: &QGame| {
         q.library_path.as_deref().and_then(|p| {
@@ -321,6 +343,14 @@ async fn pass(
         };
         let downloads = downloads_of(g.id.clone()).await;
         let mut stage = wishlist_stage(g, &downloads, &live);
+        if stage.stage == AcquisitionStage::Importing {
+            if let Some(why) = failed_install(&library, &games, g) {
+                stage = p(
+                    AcquisitionStage::Failed,
+                    format!("Plume could not install the download: {why}"),
+                );
+            }
+        }
         if matches!(
             stage.stage,
             AcquisitionStage::NeedsAttention | AcquisitionStage::Searching
@@ -579,5 +609,32 @@ mod tests {
                 .id,
             "b"
         );
+    }
+
+    #[test]
+    fn a_failed_install_is_not_importing() {
+        let mut q = game("downloading");
+        q.id = "q".into();
+        q.title = "Stardew Valley".into();
+        q.library_path = Some("/games/Stardew Valley".into());
+        let lib = |status: &str| -> GameInfo {
+            serde_json::from_value(serde_json::json!({
+                "id": "stardew-valley", "title": "Stardew Valley", "version": null,
+                "total_size": 0, "file_count": 0, "manifest_hash": "", "has_cover": false,
+                "platforms": [], "meta": {}, "latest_save": null, "updated_at": 0,
+                "source": {"kind": "installer", "files": [], "status": status,
+                           "message": "the download is damaged"}
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            failed_install(&[lib("failed")], std::slice::from_ref(&q), &q).as_deref(),
+            Some("the download is damaged")
+        );
+        assert_eq!(
+            failed_install(&[lib("unpacking")], std::slice::from_ref(&q), &q),
+            None
+        );
+        assert_eq!(failed_install(&[lib("ready")], &[q.clone()], &q), None);
     }
 }
