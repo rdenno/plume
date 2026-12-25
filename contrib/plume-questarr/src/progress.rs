@@ -321,7 +321,21 @@ async fn pass(
         .filter(|i| i.status != WishlistStatus::Available)
     {
         let entry = state.get(&item.id.to_string());
-        if entry.is_some_and(|e| e.outcome == Outcome::NotFound) {
+        // Not found when it was sent, but Questarr has it now (added by hand, or by the
+        // bridge's IGDB search fallback): report what Questarr does with it from here on.
+        let not_found = entry.is_some_and(|e| e.outcome == Outcome::NotFound);
+        let found_later = not_found
+            .then(|| match_wish(&games, item.igdb_id, &item.title, None))
+            .flatten();
+        if let Some(g) = found_later {
+            let mut st = app.state.lock().await;
+            st.record(item.id, &item.title, Outcome::Existing, now);
+            st.set_questarr_id(item.id, g.id.clone());
+            if let Err(e) = st.save() {
+                tracing::warn!(error = %e, "saving state");
+            }
+        }
+        if not_found && found_later.is_none() {
             want.insert(
                 format!("wishlist/{}", item.id),
                 p(
