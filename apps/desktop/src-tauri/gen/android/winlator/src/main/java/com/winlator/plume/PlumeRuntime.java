@@ -19,6 +19,7 @@ import com.winlator.xenvironment.RootFSInstaller;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.List;
 
@@ -69,7 +70,31 @@ public final class PlumeRuntime {
 
     private static String defaultGraphicsDriver(Context context) {
         String[] drivers = GraphicsDrivers.parseIdentifiers(GraphicsDrivers.getDefaultDriver(context));
-        return drivers[0]+","+OPENGL_DRIVER;
+        return usableVulkanDriver(drivers[0])+","+OPENGL_DRIVER;
+    }
+
+    /**
+     * Whether Winlator's bundled Turnip can work here. It shares the game's frames through a dma-buf
+     * heap or ion; with neither (the Steam Frame's Android container, whose Adreno is reached through
+     * Mesa's own Turnip) it cannot map GPU memory, and every game fails to draw. Vortek, which wraps
+     * the system's Vulkan driver, works there.
+     */
+    private static boolean turnipCanShareBuffers() {
+        return new File("/dev/dma_heap/system").exists() || new File("/dev/ion").exists();
+    }
+
+    private static String usableVulkanDriver(String driver) {
+        return GraphicsDrivers.TURNIP.equals(driver) && !turnipCanShareBuffers() ? GraphicsDrivers.VORTEK : driver;
+    }
+
+    /** Move a container off Turnip where Turnip cannot work (see {@link #turnipCanShareBuffers}). */
+    private static void applyVulkanFallback(Container container) {
+        String[] drivers = GraphicsDrivers.parseIdentifiers(container.getGraphicsDriver());
+        String usable = usableVulkanDriver(drivers[0]);
+        if (!usable.equals(drivers[0])) {
+            container.setGraphicsDriver(usable+","+drivers[1]);
+            container.saveData();
+        }
     }
 
     /**
@@ -142,6 +167,7 @@ public final class PlumeRuntime {
         if (container == null) throw new IOException("The built-in Windows runtime is not set up yet.");
         if (isRunning(context)) throw new IOException("A Windows game or the runtime settings are still open. Close them, then press Play again.");
         applyOpenGLDefault(context, container);
+        applyVulkanFallback(container);
         Intent intent = new Intent(context, XServerDisplayActivity.class);
         intent.putExtra("container_id", container.id);
         intent.putExtra("exec_path", exePath);
