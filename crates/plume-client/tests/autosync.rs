@@ -1,0 +1,191 @@
+//! Background save sync (`Plume::auto_sync_pass`): uploads once save files settle, downloads
+//! only for save-only games known not to be running, and never resolves a conflict.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use plume_client::{
+    AutoSyncEvent, Config, ConflictChoice, ConflictInfo, NewSaveOnlyGame, Plume, SyncOutcome,
+    SyncUi,
+};
+
+const APPID: u64 = 918273645;
+const MANIFEST: &str = r#"
+Hollow Test:
+  files:
+    "<home>/HollowTest/saves":
+      tags: [save]
+  steam:
+    id: 918273645
+"#;
+
+struct NoPrompts;
+
+#[async_trait]
+impl SyncUi for NoPrompts {
+    async fn confirm_offline(&self, _: &str, _: &str) -> bool {
+        panic!("unexpected offline prompt")
+    }
+    async fn resolve_conflict(&self, conflict: &ConflictInfo) -> ConflictChoice {
+        panic!("unexpected conflict for {}", conflict.game_id)
+    }
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn device(root: &Path, name: &str, url: &str) -> Plume {
+    let dir = root.join(name);
+    Plume::new(Config {
+        server_url: url.to_string(),
+        device_id: format!("device-{name}"),
+        device_name: name.to_string(),
+        library_dir: dir.join("games"),
+        prefixes_dir: dir.join("prefixes"),
+        data_dir: dir.join("data"),
+        home_override: Some(dir.join("home")),
+        ..Config::default()
+    })
+    .unwrap()
+}
+
+/// Steam has the game installed on this device (nothing runs from that folder).
+fn fake_steam(root: &Path, name: &str) {
+    let apps = root.join(name).join("home/.steam/steam/steamapps");
+    std::fs::create_dir_all(apps.join("common/Hollow Test")).unwrap();
+    write(
+        &apps.join(format!("appmanifest_{APPID}.acf")),
+        &format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"{APPID}\"\n\t\"installdir\"\t\t\"Hollow Test\"\n}}\n"),
+    );
+}
+
+fn save_file(root: &Path, name: &str) -> PathBuf {
+    root.join(name).join("home/HollowTest/saves/slot1.sav")
+}
+
+async fn server(tmp: &Path) -> String {
+    let library = tmp.join("library");
+    std::fs::create_dir_all(&library).unwrap();
+    let data = tmp.join("server");
+    write(&data.join("ludusavi/manifest.yaml"), MANIFEST);
+    let (app, state) = plume_server::build_app(plume_server::Config::for_dirs(&library, &data))
+        .await
+        .unwrap();
+    state.wait_for_ludusavi().await;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+/// Two devices that both synced the save-only game once.
+async fn two_devices(tmp: &Path, steam_on_deck: bool) -> (Plume, Plume) {
+    let url = server(tmp).await;
+    fake_steam(tmp, "pc");
+    if steam_on_deck {
+        fake_steam(tmp, "deck");
+    }
+    let pc = device(tmp, "pc", &url);
+    let deck = device(tmp, "deck", &url);
+    pc.save_only_add(NewSaveOnlyGame {
+        title: "Hollow Test".into(),
+        steam_appid: Some(APPID),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    write(&save_file(tmp, "pc"), "chapter 2");
+    let pushed = pc
+        .sync_saves("hollow-test", Arc::new(NoPrompts))
+        .await
+        .unwrap();
+    assert!(matches!(pushed, SyncOutcome::Pushed { .. }), "{pushed:?}");
+    let pulled = deck
+        .sync_saves("hollow-test", Arc::new(NoPrompts))
+        .await
+        .unwrap();
+    assert!(matches!(pulled, SyncOutcome::Pulled { .. }), "{pulled:?}");
+    (pc, deck)
+}
+
+fn kinds(events: &[AutoSyncEvent]) -> Vec<&'static str> {
+    events
+        .iter()
+        .map(|e| match e {
+            AutoSyncEvent::Uploaded { .. } => "uploaded",
+            AutoSyncEvent::Downloaded { .. } => "downloaded",
+            AutoSyncEvent::Conflict { .. } => "conflict",
+            AutoSyncEvent::Failed { .. } => "failed",
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn uploads_once_saves_settle_and_downloads_where_safe() {
+    let tmp = tempfile::tempdir().unwrap();
+    let t = tmp.path();
+    let (pc, deck) = two_devices(t, true).await;
+
+    // Nothing changed: nothing to do.
+    assert!(pc.auto_sync_pass().await.unwrap().is_empty());
+    assert!(deck.auto_sync_pass().await.unwrap().is_empty());
+
+    // A save written outside Plume goes up once the files are the same two passes in a row.
+    write(&save_file(t, "pc"), "chapter 3");
+    assert!(
+        pc.auto_sync_pass().await.unwrap().is_empty(),
+        "still settling"
+    );
+    assert_eq!(kinds(&pc.auto_sync_pass().await.unwrap()), ["uploaded"]);
+    assert!(pc.auto_sync_pass().await.unwrap().is_empty());
+
+    // The other device, with unchanged saves and the game not running, takes it.
+    assert_eq!(kinds(&deck.auto_sync_pass().await.unwrap()), ["downloaded"]);
+    assert_eq!(
+        std::fs::read_to_string(save_file(t, "deck")).unwrap(),
+        "chapter 3"
+    );
+    assert!(deck.auto_sync_pass().await.unwrap().is_empty());
+
+    // Both change: a conflict, reported once and left alone on both sides.
+    write(&save_file(t, "pc"), "pc's chapter 4");
+    pc.auto_sync_pass().await.unwrap();
+    assert_eq!(kinds(&pc.auto_sync_pass().await.unwrap()), ["uploaded"]);
+    write(&save_file(t, "deck"), "deck's chapter 4");
+    assert_eq!(kinds(&deck.auto_sync_pass().await.unwrap()), ["conflict"]);
+    assert!(deck.auto_sync_pass().await.unwrap().is_empty(), "said once");
+    assert_eq!(
+        std::fs::read_to_string(save_file(t, "deck")).unwrap(),
+        "deck's chapter 4"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn never_downloads_without_knowing_the_game_is_not_running() {
+    let tmp = tempfile::tempdir().unwrap();
+    let t = tmp.path();
+    // The deck has no Steam install of it: where it runs from is unknown.
+    let (pc, deck) = two_devices(t, false).await;
+    write(&save_file(t, "pc"), "chapter 3");
+    pc.auto_sync_pass().await.unwrap();
+    assert_eq!(kinds(&pc.auto_sync_pass().await.unwrap()), ["uploaded"]);
+
+    for _ in 0..3 {
+        assert!(deck.auto_sync_pass().await.unwrap().is_empty());
+    }
+    assert_eq!(
+        std::fs::read_to_string(save_file(t, "deck")).unwrap(),
+        "chapter 2"
+    );
+    // "Sync saves" still brings it down when asked.
+    let pulled = deck
+        .sync_saves("hollow-test", Arc::new(NoPrompts))
+        .await
+        .unwrap();
+    assert!(matches!(pulled, SyncOutcome::Pulled { .. }), "{pulled:?}");
+}

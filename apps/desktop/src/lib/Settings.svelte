@@ -11,11 +11,32 @@
   import type { AppUpdates } from "./types";
 
   const updateChoices: { id: AppUpdates; title: string; blurb: string }[] = [
-    { id: "auto", title: "Automatic", blurb: "Downloads new versions in the background. They install when you quit Plume, or right away with Restart now." },
+    { id: "auto", title: "Automatic", blurb: "Downloads new versions in the background. They install when you quit Plume, while it sits in the tray, or right away with Install & restart." },
     { id: "ask", title: "Ask first", blurb: "Tells you when a new version is out and installs it when you say so." },
     { id: "off", title: "Off", blurb: "Never checks. Check now still works." },
   ];
   let checkingApp = $state(false);
+
+  // Tray mode: start at login is the system's setting, applied right away.
+  let autostart = $state<boolean | null>(null);
+  let bgStatus = $state("");
+  $effect(() => {
+    if (store.android) return;
+    api.autostartEnabled().then((v) => (autostart = v)).catch(() => (autostart = null));
+    api.autoSyncStatus().then((s) => (bgStatus = s)).catch(() => {});
+  });
+  async function toggleAutostart(on: boolean) {
+    try {
+      autostart = await api.setAutostart(on);
+    } catch (e) {
+      store.fail(e);
+      autostart = !on;
+    }
+  }
+  async function syncNow() {
+    await api.autoSyncNow();
+    store.toast("info", "Syncing saves in the background…");
+  }
   async function checkApp() {
     checkingApp = true;
     try { await store.checkAppUpdate(); } finally { checkingApp = false; }
@@ -201,6 +222,39 @@
             onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addSaveOnly(); } }} />
           <input class="appid" bind:value={soAppid} inputmode="numeric" placeholder="Steam app id (optional)" aria-label="Steam app id" />
           <button type="button" class="btn" disabled={!soTitle.trim() || soAdding} onclick={addSaveOnly}>{soAdding ? "Adding…" : "Add"}</button>
+        </div>
+      </fieldset>
+      {/if}
+
+      {#if !store.android && !store.needsSetup()}
+      <fieldset>
+        <legend>Background</legend>
+        <label class="check">
+          <input type="checkbox" bind:checked={draft.run_in_tray} />
+          <span>
+            <strong>Keep running in the tray when the window is closed</strong>
+            <span class="muted small">Plume stays in the system tray, syncing saves and updating itself. Quit it from the tray icon's menu.</span>
+          </span>
+        </label>
+        {#if autostart !== null}
+          <label class="check">
+            <input type="checkbox" checked={autostart} onchange={(e) => toggleAutostart(e.currentTarget.checked)} />
+            <span>
+              <strong>Start Plume when you sign in</strong>
+              <span class="muted small">It starts in the tray, without a window. Applies right away.</span>
+            </span>
+          </label>
+        {/if}
+        <label class="check">
+          <input type="checkbox" bind:checked={draft.auto_sync_saves} />
+          <span>
+            <strong>Sync saves automatically</strong>
+            <span class="muted small">While Plume runs, saves you made outside it (in a game started from Steam, say) go up once their files stop changing. Newer saves come down by themselves only for games without files in Plume, only when the game is not running and this device's saves have not changed. Anything else, such as saves changed on two devices, waits for Sync saves.</span>
+          </span>
+        </label>
+        <div class="row">
+          <p class="muted small">{bgStatus || "Not synced in the background yet"}</p>
+          <div class="btns"><button type="button" class="btn" onclick={syncNow}>Sync saves now</button></div>
         </div>
       </fieldset>
       {/if}

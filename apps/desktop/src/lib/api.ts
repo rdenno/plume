@@ -72,6 +72,10 @@ export const api = {
   /** Downloads if needed, installs and restarts (on Windows the installer takes over). */
   appUpdateInstall: () => invoke<AppUpdateState>("app_update_install"),
   appUpdateSetMode: (mode: AppUpdates) => invoke<AppUpdateState>("app_update_set_mode", { mode }),
+  autostartEnabled: () => invoke<boolean>("autostart_enabled"),
+  setAutostart: (enabled: boolean) => invoke<boolean>("set_autostart", { enabled }),
+  autoSyncStatus: () => invoke<string>("auto_sync_status"),
+  autoSyncNow: () => invoke<void>("auto_sync_now"),
   resolveSyncPrompt: (requestId: string, choice: ConflictChoice | "launch" | "abort") =>
     invoke<void>("resolve_sync_prompt", { requestId, choice }),
 };
