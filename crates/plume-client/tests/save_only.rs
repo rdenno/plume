@@ -135,3 +135,71 @@ async fn a_save_only_game_syncs_between_devices_and_cannot_be_installed() {
     // Removing it touches no save files.
     assert!(home("pc").join("slot1.sav").is_file());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_follows_a_save_only_game_taken_over_under_another_id() {
+    let tmp = tempfile::tempdir().unwrap();
+    let library = tmp.path().join("library");
+    std::fs::create_dir_all(&library).unwrap();
+    let data = tmp.path().join("server");
+    write(&data.join("ludusavi/manifest.yaml"), MANIFEST);
+    let server_cfg = plume_server::Config::for_dirs(&library, &data);
+    let (app, state) = plume_server::build_app(server_cfg).await.unwrap();
+    state.wait_for_ludusavi().await;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let pc = device(tmp.path(), "pc", &url);
+    pc.save_only_add(NewSaveOnlyGame {
+        title: "Hollow Test".into(),
+        steam_appid: Some(918273645),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let home = tmp.path().join("pc/home/HollowTest/saves");
+    write(&home.join("slot1.sav"), "chapter 2");
+    let pushed = pc
+        .sync_saves("hollow-test", Arc::new(NoPrompts))
+        .await
+        .unwrap();
+    assert!(matches!(pushed, SyncOutcome::Pushed { .. }), "{pushed:?}");
+
+    // The files arrive in a folder with another name; plume.toml carries the Steam id.
+    write(&library.join("Hollow GOTY/game.exe"), "MZ");
+    write(
+        &library.join("Hollow GOTY/plume.toml"),
+        "steam_appid = 918273645\n",
+    );
+    let report = state.scan().await.unwrap();
+    assert_eq!(
+        report.adopted,
+        vec![["hollow-test".to_string(), "hollow-goty".to_string()]]
+    );
+
+    // Syncing by the old id carries on with the new game, from where it was.
+    assert_eq!(
+        pc.sync_saves("hollow-test", Arc::new(NoPrompts))
+            .await
+            .unwrap(),
+        SyncOutcome::UpToDate
+    );
+    let synced: Vec<String> = pc
+        .save_only_synced()
+        .into_iter()
+        .map(|r| r.game_id)
+        .collect();
+    assert_eq!(synced, vec!["hollow-goty"]);
+    let view = pc.game("hollow-goty").await.unwrap();
+    assert!(!view.info.save_only && view.install.is_none());
+    assert!(view.save_sync.is_some());
+    write(&home.join("slot1.sav"), "chapter 3");
+    let pushed = pc
+        .sync_saves("hollow-goty", Arc::new(NoPrompts))
+        .await
+        .unwrap();
+    assert!(matches!(pushed, SyncOutcome::Pushed { .. }), "{pushed:?}");
+}

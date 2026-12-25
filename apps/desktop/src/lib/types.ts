@@ -223,6 +223,10 @@ export interface GameInfo {
   linux_compat?: LinuxCompat | null;
   /** Installed outside Plume (on Steam, say): Plume keeps only its saves. */
   save_only?: boolean;
+  /** Ids of save-only games this game took over. */
+  adopted_from?: string[];
+  /** A save-only game's expected size on disk, from its store. */
+  expected_size?: GameSize | null;
 }
 
 export type PlayPlatform = "windows" | "linux" | "macos" | "proton";

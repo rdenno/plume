@@ -75,6 +75,7 @@ pub async fn create(
         tracing::warn!(game = %id, error = %format!("{e:#}"), "matching save paths failed");
     }
     state.enqueue_metadata(&id);
+    state.sizes().wake();
     let info = gameinfo::get(&state, &id)
         .await?
         .ok_or_else(|| AppError::not_found(format!("game {id} not found")))?;
