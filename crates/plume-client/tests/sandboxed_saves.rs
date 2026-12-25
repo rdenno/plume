@@ -217,3 +217,85 @@ async fn a_readable_wine_prefix_makes_profile_saves_reachable() {
         SaveReach::Sandboxed
     );
 }
+
+/// A game run by Android's built-in runtime that nothing knows the saves of: the client
+/// watches the readable prefix around the session, reports what changed, and the upload right
+/// after it pushes the new saves.
+#[tokio::test(flavor = "multi_thread")]
+async fn saves_are_detected_in_a_readable_wine_prefix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let library = tmp.path().join("library");
+    write(
+        &library.join("game/plume.toml"),
+        "[launch.windows]\nexe = \"Game.exe\"\n",
+    );
+    write(&library.join("game/Game.exe"), "MZ");
+    let server_cfg = plume_server::Config::for_dirs(&library, tmp.path().join("server"));
+    let (app, _state) = plume_server::build_app(server_cfg).await.unwrap();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let phone = device(tmp.path(), "phone", &url);
+    let tablet = device(tmp.path(), "tablet", &url);
+    phone.install("game", NullProgress::arc()).await.unwrap();
+    tablet.install("game", NullProgress::arc()).await.unwrap();
+    let prefix = |name: &str| tmp.path().join(name).join("rootfs/home/xuser-1/.wine");
+    let profile = |name: &str| prefix(name).join("drive_c/users/xuser");
+    // Another game's saves and Wine's own files are already in the shared container prefix.
+    write(
+        &profile("phone").join("AppData/Roaming/Other/Game/old.sav"),
+        "x",
+    );
+    write(&prefix("phone").join("user.reg"), "WINE REGISTRY");
+
+    // Without a readable prefix the session is not watched.
+    assert!(phone.begin_save_detection("game").await.unwrap().is_none());
+    phone.set_windows_prefix(Some((prefix("phone"), "xuser".into())));
+    tablet.set_windows_prefix(Some((prefix("tablet"), "xuser".into())));
+    assert_eq!(phone.save_reach("game").await.unwrap(), SaveReach::None);
+
+    let detection = phone
+        .begin_save_detection("game")
+        .await
+        .unwrap()
+        .expect("unknown save locations are detected");
+    // The game runs: it saves, and Wine writes its usual files.
+    let session = phone.start_external_session("game").unwrap();
+    write(
+        &profile("phone").join("AppData/LocalLow/EHG/Game/save.json"),
+        "rank 7",
+    );
+    write(
+        &profile("phone").join("AppData/LocalLow/EHG/Game/Player.log"),
+        "log",
+    );
+    write(&profile("phone").join("AppData/Local/Temp/x.tmp"), "tmp");
+    write(&prefix("phone").join("user.reg"), "WINE REGISTRY 2");
+    session.finish().await.unwrap();
+    let detected = detection.finish().await.unwrap();
+    assert_eq!(detected, vec!["<winLocalAppDataLow>/EHG/Game".to_string()]);
+
+    assert_eq!(
+        phone.save_reach("game").await.unwrap(),
+        SaveReach::Reachable
+    );
+    let pushed = phone.sync_saves("game", Arc::new(NoPrompts)).await.unwrap();
+    assert!(matches!(pushed, SyncOutcome::Pushed { .. }), "{pushed:?}");
+    // The other device learns the location from the server and restores the save there.
+    let pulled = tablet
+        .sync_saves("game", Arc::new(NoPrompts))
+        .await
+        .unwrap();
+    assert!(matches!(pulled, SyncOutcome::Pulled { .. }), "{pulled:?}");
+    assert_eq!(
+        std::fs::read_to_string(profile("tablet").join("AppData/LocalLow/EHG/Game/save.json"))
+            .unwrap(),
+        "rank 7"
+    );
+
+    // Known and holding files now: the next session is not watched.
+    assert!(phone.begin_save_detection("game").await.unwrap().is_none());
+}
