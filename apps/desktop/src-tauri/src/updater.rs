@@ -19,6 +19,10 @@
 //! [`install_and_restart`] and [`set_mode`]; every change is emitted as [`EVENT`] with the
 //! new [`UpdateState`] (`app.listen(EVENT, ..)` in Rust).
 
+// Android builds compile this module (the commands are registered on every platform) but never
+// start it: the app there updates through its APK, so most of it is unused.
+#![cfg_attr(mobile, allow(dead_code, unused_imports))]
+
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
