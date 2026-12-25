@@ -27,6 +27,9 @@ base64 = "0.22"
 plume-client = { path = "../../../crates/plume-client" }
 plume-core = { path = "../../../crates/plume-core" }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }
+
 [profile.release]
 lto = "thin"
 strip = true

@@ -223,6 +223,28 @@ pub(crate) fn match_wish<'a>(
 }
 
 /// The Questarr game for a Plume library game: same folder, Steam id, or title.
+/// Why Plume could not unpack or install the library game that holds Questarr game `q`'s
+/// download, if it could not. The download is done, but the game cannot be played: not
+/// "importing".
+fn failed_install(library: &[GameInfo], games: &[QGame], q: &QGame) -> Option<String> {
+    use plume_core::api::UnpackStatus;
+    library
+        .iter()
+        .filter(|lg| {
+            matches!(
+                lg.source.status,
+                UnpackStatus::Failed | UnpackStatus::Unsupported
+            )
+        })
+        .find(|lg| match_library(games, lg).is_some_and(|m| m.id == q.id))
+        .map(|lg| {
+            lg.source
+                .message
+                .clone()
+                .unwrap_or_else(|| "unpacking failed".into())
+        })
+}
+
 fn match_library<'a>(games: &'a [QGame], g: &GameInfo) -> Option<&'a QGame> {
     let folder = |q: &QGame| {
         q.library_path.as_deref().and_then(|p| {
@@ -299,7 +321,21 @@ async fn pass(
         .filter(|i| i.status != WishlistStatus::Available)
     {
         let entry = state.get(&item.id.to_string());
-        if entry.is_some_and(|e| e.outcome == Outcome::NotFound) {
+        // Not found when it was sent, but Questarr has it now (added by hand, or by the
+        // bridge's IGDB search fallback): report what Questarr does with it from here on.
+        let not_found = entry.is_some_and(|e| e.outcome == Outcome::NotFound);
+        let found_later = not_found
+            .then(|| match_wish(&games, item.igdb_id, &item.title, None))
+            .flatten();
+        if let Some(g) = found_later {
+            let mut st = app.state.lock().await;
+            st.record(item.id, &item.title, Outcome::Existing, now);
+            st.set_questarr_id(item.id, g.id.clone());
+            if let Err(e) = st.save() {
+                tracing::warn!(error = %e, "saving state");
+            }
+        }
+        if not_found && found_later.is_none() {
             want.insert(
                 format!("wishlist/{}", item.id),
                 p(
@@ -320,10 +356,30 @@ async fn pass(
             continue;
         };
         let downloads = downloads_of(g.id.clone()).await;
-        want.insert(
-            format!("wishlist/{}", item.id),
-            wishlist_stage(g, &downloads, &live),
-        );
+        let mut stage = wishlist_stage(g, &downloads, &live);
+        if stage.stage == AcquisitionStage::Importing {
+            if let Some(why) = failed_install(&library, &games, g) {
+                stage = p(
+                    AcquisitionStage::Failed,
+                    format!("Plume could not install the download: {why}"),
+                );
+            }
+        }
+        if matches!(
+            stage.stage,
+            AcquisitionStage::NeedsAttention | AcquisitionStage::Searching
+        ) && g.status == "wanted"
+        {
+            if let Some(picker) = &app.picker {
+                if picker.waiting_for_slot(&g.id).await {
+                    stage = p(
+                        AcquisitionStage::Queued,
+                        "Waiting for a free TorBox download slot; starts when another download finishes",
+                    );
+                }
+            }
+        }
+        want.insert(format!("wishlist/{}", item.id), stage);
     }
 
     for g in &library {
@@ -488,6 +544,11 @@ mod tests {
             live("copying", "tb", 80.0, Some(60.0)),
             live("linkonly", "links", 50.0, None),
             live("plain", "qb", 50.0, Some(30.0)),
+            QLiveDownload {
+                size: Some(87_345_926.0),
+                downloaded: Some(87_345_926.0),
+                ..live("finishing", "tb", 50.0, Some(86_018.0))
+            },
         ];
         split_debrid(&mut l, &clients);
         let got: Vec<_> = l
@@ -505,6 +566,9 @@ mod tests {
                 // Link-only TorBox and ordinary clients keep their own percentage.
                 (50.0, None, None),
                 (50.0, Some(30.0), None),
+                // Fetched, but the files are not ready on TorBox yet: not a copy at 0 % with
+                // TorBox's day of seeding as the ETA.
+                (100.0, None, Some("TorBox is preparing the files")),
             ]
         );
         let mut d = dl("downloading", 1);
@@ -559,5 +623,32 @@ mod tests {
                 .id,
             "b"
         );
+    }
+
+    #[test]
+    fn a_failed_install_is_not_importing() {
+        let mut q = game("downloading");
+        q.id = "q".into();
+        q.title = "Stardew Valley".into();
+        q.library_path = Some("/games/Stardew Valley".into());
+        let lib = |status: &str| -> GameInfo {
+            serde_json::from_value(serde_json::json!({
+                "id": "stardew-valley", "title": "Stardew Valley", "version": null,
+                "total_size": 0, "file_count": 0, "manifest_hash": "", "has_cover": false,
+                "platforms": [], "meta": {}, "latest_save": null, "updated_at": 0,
+                "source": {"kind": "installer", "files": [], "status": status,
+                           "message": "the download is damaged"}
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            failed_install(&[lib("failed")], std::slice::from_ref(&q), &q).as_deref(),
+            Some("the download is damaged")
+        );
+        assert_eq!(
+            failed_install(&[lib("unpacking")], std::slice::from_ref(&q), &q),
+            None
+        );
+        assert_eq!(failed_install(&[lib("ready")], &[q.clone()], &q), None);
     }
 }

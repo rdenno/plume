@@ -750,21 +750,22 @@ async fn browse_search_merges_steam() {
     assert_eq!(w3.steam_appid, Some(292030));
     assert!(w3.drm_free);
 
-    // a Steam-only hit is appended after the GOG results
+    // a Steam-only hit is merged in, and the title that answers the search comes first (the
+    // mock GOG answers every search with its Witcher titles)
     *m.steam_search_override.lock().unwrap() = Some(json!({"total": 1, "items": [
         {"type": "app", "id": 70, "name": "Half-Life", "price": {"currency": "USD", "initial": 999, "final": 499},
          "platforms": {"windows": true, "mac": false, "linux": true}, "metascore": "96"},
         {"type": "bundle", "id": 71, "name": "Half-Life Bundle"}
     ]}));
     let page: BrowsePage = get_json(&s, "/discover/browse?q=half").await;
-    let last = page.items.last().unwrap();
+    let half = page.items.first().unwrap();
     assert_eq!(
-        (last.key.as_str(), last.title.as_str()),
+        (half.key.as_str(), half.title.as_str()),
         ("steam:70", "Half-Life")
     );
-    assert!(!last.drm_free);
-    assert_eq!(last.platforms, ["windows", "linux"]);
-    assert_eq!(last.rating, Some(96.0));
+    assert!(!half.drm_free);
+    assert_eq!(half.platforms, ["windows", "linux"]);
+    assert_eq!(half.rating, Some(96.0));
     assert_eq!(
         page.items
             .iter()

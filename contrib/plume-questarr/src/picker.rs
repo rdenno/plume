@@ -38,6 +38,8 @@ const MAX_RESOLVE: usize = 12;
 /// Backoff after a search that found nothing to grab.
 const BACKOFF_FIRST: i64 = 15 * 60;
 const BACKOFF_MAX: i64 = 4 * 3600;
+/// When the service has no free download slot, try again this soon.
+const SLOT_RETRY: i64 = 5 * 60;
 /// Actions kept for `/healthz`.
 const LOG_LEN: usize = 20;
 
@@ -70,6 +72,8 @@ struct Inner {
     watches: HashMap<String, Watch>,
     /// Game id -> (next search allowed at, searches that found nothing).
     backoff: HashMap<String, (i64, u32)>,
+    /// Games whose last grab found every download slot of the service in use.
+    slot_wait: HashSet<String>,
     report: Report,
 }
 
@@ -151,50 +155,233 @@ pub fn is_repack(title: &str) -> bool {
     REPACK_MARKERS.iter().any(|m| t.contains(m))
 }
 
+/// What follows `game`'s title at the start of `release` (`Some("")` for the bare title), or
+/// `None` when the release does not start with the title, e.g. "Ultimate Doom, Doom II ...
+/// Doom 64 ..." for "Doom 64". Punctuation and case are ignored, and the title must end on a
+/// word boundary ("Doom 640" is not "Doom 64").
+fn after_title<'a>(game: &str, release: &'a str) -> Option<&'a str> {
+    let key = normalize_title(game);
+    if key.is_empty() {
+        return None;
+    }
+    let mut seen = String::new();
+    for (at, c) in release.char_indices() {
+        if c.is_alphanumeric() {
+            if seen == key {
+                // The title ended inside a word ("Doom 640").
+                return None;
+            }
+            seen.extend(c.to_lowercase());
+            if !key.starts_with(&seen) {
+                return None;
+            }
+        } else if seen == key {
+            return Some(&release[at..]);
+        }
+    }
+    (seen == key).then_some("")
+}
+
+/// Words that mark a release for another platform, or a mod or tool rather than the game.
+/// "Native" is how trackers tag a native Linux port ("[Native] [x86]").
+/// Only looked for after the game's title, so a title holding one ("Switch 'N' Shoot") is fine.
+const NOT_THE_PC_GAME: &[&str] = &[
+    "nsp", "nsz", "xci", "switch", "pkg", "ps3", "ps4", "ps5", "psp", "vita", "xbox", "linux",
+    "native", "macos", "osx", "android", "apk", "mod", "mods", "addon", "trainer",
+];
+
+fn words(s: &str) -> impl Iterator<Item = String> + '_ {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+}
+
+/// Whether the release is for another platform, or a mod, by the words after the title (all of
+/// it when it does not start with the title).
+fn not_the_pc_game(game: &str, release: &str) -> bool {
+    let rest = after_title(game, release).unwrap_or(release);
+    words(rest).any(|w| NOT_THE_PC_GAME.contains(&w.as_str()))
+}
+
+/// A version or build: "v1.5.6", "1.2.1", "Build 8972373", "b8972373", "20652841". Not a bare
+/// small number, which is more likely a sequel ("shapez 2").
+fn is_version(word: &str) -> bool {
+    let w = word.to_ascii_lowercase();
+    if w == "build" {
+        return true;
+    }
+    let digits = w
+        .strip_prefix('v')
+        .or_else(|| w.strip_prefix('b'))
+        .unwrap_or(&w);
+    let Some(first) = digits.chars().next() else {
+        return false;
+    };
+    first.is_ascii_digit() && (w.starts_with('v') || digits.contains('.') || digits.len() >= 5)
+}
+
+/// Whether the text after the title only describes this game: nothing, a bracket of details
+/// ("[Win x64 Multi Portable]", "(v1.16.105 & All DLCs)"), a version or build, an edition name
+/// ("Deluxe Edition"), or the game with its DLC ("+ All DLC"), possibly after a separator
+/// ("- 1.2.1"). A word that continues the name ("Doom 64 EX", "Vampire Survivors: Emergency
+/// Meeting") or a bare number ("shapez 2") means another game, a sequel or a DLC.
+fn same_game_rest(rest: &str) -> bool {
+    let mut r = rest.trim_start();
+    // One separator: "Game - 1.2.1", "Game: GOTY Edition", "Game.Deluxe.Edition-RUNE".
+    if let Some(t) = r.strip_prefix(['-', ':', '.', '_', '|', '\u{2013}', '\u{2014}']) {
+        r = t.trim_start();
+    }
+    if r.is_empty() || r.starts_with(['[', '(', '{']) {
+        return true;
+    }
+    if let Some(t) = r.strip_prefix(['+', '&']) {
+        return with_dlc(t);
+    }
+    let lower: String = r
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '\'' {
+                c.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    if EDITIONS.iter().any(|ed| lower.starts_with(ed)) {
+        return true;
+    }
+    // A named edition EDITIONS does not list ("Voidheart Edition", "Royal Edition").
+    if lower.split_whitespace().take(3).any(|w| w == "edition") {
+        return true;
+    }
+    // The first word, dots kept so "1.5.6" reads as a version.
+    let first: String = r
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '.')
+        .collect();
+    is_version(first.trim_end_matches('.'))
+}
+
+/// Words that, right after the title, name another product: an enhanced re-release ("Doki Doki
+/// Literature Club Plus!"), a sequel ("Hades II", "shapez 2"), a demo or prologue, or the music.
+const OTHER_PRODUCT: &[&str] = &[
+    "plus",
+    "ii",
+    "iii",
+    "iv",
+    "v",
+    "demo",
+    "prologue",
+    "soundtrack",
+    "ost",
+    "artbook",
+    "dlc",
+];
+
+/// Whether the text after the title starts another product (see [`OTHER_PRODUCT`]), or a bare
+/// small number (a sequel). Scene tags and versions ("PROPER-SiMPLEX", "v1 1 0-Razor1911") do
+/// not count.
+fn other_product(rest: &str) -> bool {
+    // A subtitle: "Hollow Knight: Silksong", "Doom 64 - Absolution". Scene names attach their
+    // group with a bare dash ("-Razor1911"), never ": " or " - ". A version, edition or bracket
+    // after the separator ("Game: GOTY Edition", "Game - 1.2.1") is still the game.
+    let t = rest.trim_start();
+    let subtitle = t.starts_with(':') || rest.starts_with(" - ") || rest.starts_with(" \u{2013} ");
+    if subtitle && !same_game_rest(rest) {
+        return true;
+    }
+    // The first word, dots kept so "(1.14.105)" reads as a version, not as "1".
+    let first: String = rest
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '.')
+        .collect::<String>()
+        .trim_end_matches('.')
+        .to_lowercase();
+    if first.is_empty() {
+        return false;
+    }
+    OTHER_PRODUCT.contains(&first.as_str())
+        || (first.len() <= 2 && first.chars().all(|c| c.is_ascii_digit()) && !is_version(&first))
+}
+
+/// "All DLC", "DLC", "7 DLC", "All DLCs", "Bonus Content": the game with its extras.
+fn with_dlc(s: &str) -> bool {
+    let mut w = words(s).skip_while(|w| w == "all" || w.chars().all(|c| c.is_ascii_digit()));
+    matches!(w.next().as_deref(), Some("dlc" | "dlcs" | "bonus"))
+}
+
+/// Whether `release` is `game` with only details after its title: a version, build, edition,
+/// bracket of details or its DLC. See [`same_game_rest`].
+pub fn is_same_game(game: &str, release: &str) -> bool {
+    after_title(game, release).is_some_and(same_game_rest)
+}
+
 /// Whether `release` is `game` plus an edition name and nothing before it, e.g. "Snufkin
 /// Melody of Moominvalley Digital Deluxe Edition v20240308": the same game, not a spin-off.
 pub fn is_edition_of(game: &str, release: &str) -> bool {
-    let key = normalize_title(game);
-    if key.is_empty() {
-        return false;
-    }
-    // Separators differ between indexers ("Deluxe.Edition", "Deluxe_Edition").
-    let r: String = release
-        .chars()
-        .map(|c| match c {
-            '.' | '_' | '-' | ':' | '(' | '[' => ' ',
-            c => c.to_ascii_lowercase(),
+    is_same_game(game, release)
+        && after_title(game, release).is_some_and(|rest| {
+            let lower: String = rest
+                .chars()
+                .map(|c| {
+                    if c.is_alphanumeric() || c == '\'' {
+                        c.to_ascii_lowercase()
+                    } else {
+                        ' '
+                    }
+                })
+                .collect();
+            EDITIONS.iter().any(|ed| lower.contains(ed))
         })
-        .collect();
-    EDITIONS.iter().any(|ed| {
-        r.match_indices(ed)
-            .any(|(at, _)| normalize_title(&r[..at]) == key)
-    })
 }
 
-/// Whether auto-download may take the release for `game`: a torrent of the full game that
-/// Questarr accepted and matched to its title, as Questarr's own auto-download requires; or an
-/// edition of the game (Deluxe, GOTY, ...) that Questarr only turned down as a spin-off. A
-/// repack only when `repacks` is on.
+/// Whether auto-download may take the release for `game`: a torrent of the full PC game whose
+/// name is the game's title with only details after it.
+///
+/// - Questarr accepted it with an exact title match: taken, as Questarr's own auto-download
+///   would.
+/// - Questarr accepted it as a partial ("contains") match: only when the name starts with the
+///   title, since Questarr also matches the title anywhere in a long list ("Ultimate Doom,
+///   Doom II ... Doom 64 ...").
+/// - Questarr turned it down only for its score, after calling it a spin-off: taken when the
+///   rest of the name is only a version, edition, details or DLC ("Vampire Survivors (v1.16.105
+///   & All DLCs)", "shapez [P] [RUS + ENG + 21] (2020, Puzzle) (1.5.6) [Portable]"). Questarr
+///   often calls those spin-offs and lowers their score. Then a release Questarr filed under
+///   DLC counts too, when its name says it holds the game and its DLC.
+///
+/// Never a release for a console, Linux or macOS, nor a mod; a repack only when `repacks` is
+/// on.
 pub fn eligible(r: &QRelease, game: &str, repacks: bool) -> bool {
     let torrent = r.download_type.as_deref().unwrap_or("torrent") == "torrent";
-    if !torrent || (!repacks && is_repack(&r.title)) {
+    if !torrent || (!repacks && is_repack(&r.title)) || not_the_pc_game(game, &r.title) {
         return false;
     }
     let Some(e) = &r.evaluation else {
         return false;
     };
     let full_game = |cats: &[&str]| e.category.is_empty() || cats.contains(&e.category.as_str());
-    if e.accepted && matches!(e.title_match.as_str(), "exact" | "contains") && full_game(&["main"])
-    {
-        return true;
+    let same = is_same_game(game, &r.title);
+    if e.accepted && full_game(&["main"]) {
+        match e.title_match.as_str() {
+            // Questarr's exact match ignores some words after the title ("Plus").
+            "exact" if after_title(game, &r.title).is_some_and(other_product) => return false,
+            "exact" => return true,
+            "contains" if same => return true,
+            _ => {}
+        }
     }
     // Turned down only for its score, which the spin-off match pulled down.
     let score_only = !e.accepted && e.rejections.iter().all(|x| x.code == "below_min_score");
+    let game_and_dlc = e.category == "dlc"
+        && after_title(game, &r.title).is_some_and(|rest| {
+            let l = rest.to_lowercase();
+            l.contains("dlc") && (l.contains('+') || l.contains('&') || l.contains("all dlc"))
+        });
     (e.accepted || score_only)
         && matches!(e.title_match.as_str(), "spinoff" | "exact" | "contains")
-        && full_game(&["main", "extra"])
-        && is_edition_of(game, &r.title)
+        && (full_game(&["main", "extra"]) || game_and_dlc)
+        && same
 }
 
 /// Best first: cached (by score, then seeders), then uncached with at least `min_seeders` (by
@@ -266,6 +453,13 @@ fn base32_hex(s: &str) -> Option<String> {
 }
 
 /// Whether the download client is a debrid service, which fetches torrents for us.
+/// Whether a grab was refused because the service's download slots are all in use. Questarr
+/// words it "TorBox queued the torrent instead of starting it (active download limit)".
+fn slots_full(e: &anyhow::Error) -> bool {
+    let m = format!("{e:#}").to_lowercase();
+    m.contains("download limit") || m.contains("queued the torrent")
+}
+
 fn is_debrid(d: &QDownloader) -> bool {
     matches!(d.kind.as_str(), "torbox" | "realdebrid" | "alldebrid")
 }
@@ -503,10 +697,18 @@ impl Picker {
                 .await;
         } else {
             let mut i = self.inner.lock().await;
-            let e = i.backoff.entry(game.id.clone()).or_insert((0, 0));
-            let wait = (BACKOFF_FIRST << e.1.min(8)).min(BACKOFF_MAX);
-            *e = (now + wait, e.1 + 1);
-            tracing::info!(game = %game.title, retry_in_secs = wait, "no release to grab yet");
+            if i.slot_wait.contains(&game.id) {
+                // Not the releases' fault: try again once a slot may be free, without backing
+                // off further.
+                let tries = i.backoff.get(&game.id).map_or(0, |e| e.1);
+                i.backoff.insert(game.id.clone(), (now + SLOT_RETRY, tries));
+                tracing::info!(game = %game.title, retry_in_secs = SLOT_RETRY, "no free download slot; waiting");
+            } else {
+                let e = i.backoff.entry(game.id.clone()).or_insert((0, 0));
+                let wait = (BACKOFF_FIRST << e.1.min(8)).min(BACKOFF_MAX);
+                *e = (now + wait, e.1 + 1);
+                tracing::info!(game = %game.title, retry_in_secs = wait, "no release to grab yet");
+            }
         }
         Ok(())
     }
@@ -695,13 +897,29 @@ impl Picker {
                 })
                 .await;
             match res {
-                Ok(()) => return Some(c),
+                Ok(()) => {
+                    self.inner.lock().await.slot_wait.remove(&game.id);
+                    return Some(c);
+                }
+                Err(e) if slots_full(&e) => {
+                    // Every other release would be refused the same way.
+                    tracing::info!(game = %game.title, release = %c.release.title, "the download service has no free slot");
+                    self.inner.lock().await.slot_wait.insert(game.id.clone());
+                    return None;
+                }
                 Err(e) => {
                     tracing::warn!(game = %game.title, release = %c.release.title, error = %format!("{e:#}"), "grab failed; trying the next release")
                 }
             }
         }
+        self.inner.lock().await.slot_wait.remove(&game.id);
         None
+    }
+
+    /// Whether the last try to grab a release for the game found every download slot of the
+    /// service in use (TorBox's active download limit).
+    pub async fn waiting_for_slot(&self, game_id: &str) -> bool {
+        self.inner.lock().await.slot_wait.contains(game_id)
     }
 
     /// Drop a download: blacklist its release for the game, remove it from the client, forget
@@ -875,6 +1093,153 @@ mod tests {
             game,
             false
         ));
+    }
+
+    fn judged(title: &str, accepted: bool, title_match: &str, category: &str) -> QRelease {
+        let mut r = rel(title, 20, if accepted { 100.0 } else { -150.0 });
+        let e = r.evaluation.as_mut().unwrap();
+        e.accepted = accepted;
+        e.title_match = title_match.into();
+        e.category = category.into();
+        if !accepted {
+            e.rejections = vec![crate::questarr::QRejection {
+                code: "below_min_score".into(),
+            }];
+        }
+        r
+    }
+
+    // Titles and verdicts as Questarr gave them in real searches.
+    #[test]
+    fn partial_matches_must_start_with_the_title() {
+        let ok = |t: &str| eligible(&judged(t, true, "contains", "main"), "Doom 64", true);
+        assert!(ok(
+            "DOOM 64 (MULTi5) [FitGirl Repack, Selective Download from 45.6 MB]"
+        ));
+        assert!(ok("DOOM 64 [ENG] [+BP 5.05]"));
+        assert!(ok("DOOM 64 - b8972373 - MULTi5"));
+        for t in [
+            "Ultimate Doom, Doom II (2): Hell on Earth (GZDoom) [P] [RUS + ENG] (1993-1994, FPS) [Ashes Afterglow, Doom 64]",
+            "RetroPie 4.8 [Raspberry Pi 4b] (Ports: Ultimate Doom, Doom 2, SIGIL, Doom 64)",
+            "DOOM 64 EX + The Lost Levels [P] [ENG] (1997, FPS) [P2P]",
+            "Doom 64 - Absolution (Win32 Port)",
+            "Doom 64 [Brutal Mod] [x86, amd64] [ENG] [Native]",
+            "DOOM 64 (A0100 V0100) (CUSA16296) PS4 PKG [AUCTOR.TV]",
+            "DOOM 64 - b8972373 - MULTi5 - GNU/Linux Wine - jc141",
+            "Doom 640",
+        ] {
+            assert!(!ok(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn other_products_are_skipped_even_on_an_exact_match() {
+        let exact = |t: &str, g: &str| eligible(&judged(t, true, "exact", "main"), g, false);
+        assert!(!exact(
+            "Doki Doki Literature Club Plus! v17.07.2022",
+            "Doki Doki Literature Club!"
+        ));
+        assert!(!exact("shapez 2", "shapez"));
+        assert!(!exact("Hades II v1.0", "Hades"));
+        assert!(!exact("Celeste Demo", "Celeste"));
+        assert!(exact(
+            "Doki Doki Literature Club! v1.1.1",
+            "Doki Doki Literature Club!"
+        ));
+        assert!(!exact(
+            "Hollow Knight: Silksong v1.0.28324",
+            "Hollow Knight"
+        ));
+        assert!(!exact("Hollow Knight - Silksong", "Hollow Knight"));
+        assert!(!exact("Doom 64 - Absolution (Win32 Port)", "Doom 64"));
+        assert!(exact("Hollow Knight: Voidheart Edition", "Hollow Knight"));
+        assert!(exact("Gravity Circuit - 1.2.1 - MULTi8", "Gravity Circuit"));
+        assert!(exact("Gravity Circuit-Razor1911", "Gravity Circuit"));
+        assert!(exact("DOOM.64-GoldBerg", "Doom 64"));
+        assert!(exact(
+            "Vampire Survivors (1.14.105) [amd64] [Multi] [Unity3D]",
+            "Vampire Survivors"
+        ));
+        assert!(exact("Gravity Circuit Build 12344060", "Gravity Circuit"));
+    }
+
+    #[test]
+    fn console_releases_are_skipped_even_on_an_exact_match() {
+        let exact = |t: &str, g: &str| eligible(&judged(t, true, "exact", "main"), g, false);
+        assert!(!exact("DOOM 64 [NSP][ENG]", "Doom 64"));
+        assert!(!exact("Gravity Circuit [NSZ][ENG]", "Gravity Circuit"));
+        assert!(!exact(
+            "Gravity Circuit [1.2.1] [amd64] [ENG + 6] [Native] [GOG] [Love2d]",
+            "Gravity Circuit"
+        ));
+        assert!(exact("Doom 64 PROPER-SiMPLEX", "Doom 64"));
+        assert!(exact("Gravity Circuit v1 1 0-Razor1911", "Gravity Circuit"));
+        // The words only count after the title.
+        assert!(exact("Switch N Shoot v1.2", "Switch N Shoot"));
+    }
+
+    #[test]
+    fn versions_and_details_are_the_game_not_a_spinoff() {
+        let spin =
+            |t: &str, g: &str, cat: &str| eligible(&judged(t, false, "spinoff", cat), g, false);
+        let vs = "Vampire Survivors";
+        assert!(spin("Vampire Survivors (v1.16.105 & All DLCs)", vs, "main"));
+        assert!(spin("Vampire Survivors v1.10.105a", vs, "main"));
+        assert!(spin(
+            "Vampire Survivors [P] [RUS + ENG + 10] (2022, Arcade) (20652841 + 7 DLC) [Portable]",
+            vs,
+            "dlc"
+        ));
+        assert!(spin(
+            "Vampire Survivors v1.12.105 - ALL DLC [Win x64 Multi Portable]",
+            vs,
+            "dlc"
+        ));
+        assert!(spin(
+            "shapez [P] [RUS + ENG + 21] (2020, Puzzle) (1.5.6) [Portable]",
+            "shapez",
+            "main"
+        ));
+        assert!(spin(
+            "Gravity Circuit - 1.2.1 - MULTi8",
+            "Gravity Circuit",
+            "main"
+        ));
+        assert!(spin("DOOM 64 Build 8972373", "Doom 64", "main"));
+        for (t, cat) in [
+            // A DLC, a different game, a sequel, Linux builds, a bare DLC listing.
+            ("Vampire Survivors: Emergency Meeting", "main"),
+            (
+                "Vampire Crawlers: The Turbo Wildcard from Vampire Survivors",
+                "main",
+            ),
+            (
+                "Vampire Survivors - 0.5.205 [ENG] [Goldberg] [GNU/Linux Native] [johncena141]",
+                "main",
+            ),
+            ("Vampire Survivors v1.12.105", "dlc"),
+        ] {
+            assert!(!spin(t, vs, cat), "{t}");
+        }
+        assert!(!spin("shapez 2", "shapez", "main"));
+        assert!(!spin("shapez 2 v1.0", "shapez", "main"));
+        assert!(!spin("shapez.io v1.4.0", "shapez", "main"));
+        assert!(!spin(
+            "shapez.io (UPDATE v1.2.2 (07.12.2020)",
+            "shapez",
+            "update"
+        ));
+    }
+
+    #[test]
+    fn a_full_download_service_is_told_apart() {
+        let e = anyhow::anyhow!(
+            "questarr: POST /api/downloads returned HTTP 500: All downloaders failed. Errors: TorBox: TorBox queued the torrent instead of starting it (active download limit)"
+        );
+        assert!(slots_full(&e));
+        assert!(!slots_full(&anyhow::anyhow!(
+            "questarr: the download client refused \"x\": dead link"
+        )));
     }
 
     #[test]
