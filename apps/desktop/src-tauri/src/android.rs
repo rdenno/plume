@@ -542,7 +542,9 @@ async fn play_windows(
     }
 
     let (compat, direct) = match (runner, builtin) {
-        (_, Some(launch)) => return play_builtin(app, plume, game, launch, pre_sync, sync).await,
+        (_, Some(launch)) => {
+            return play_builtin(app, plume, game, launch, pre_sync, sync, skip_sync).await
+        }
         (WindowsRunner::App(compat, direct), None) => (compat, direct),
         (WindowsRunner::Builtin, None) => unreachable!("the built-in runner always has a launch"),
     };
@@ -575,8 +577,8 @@ async fn play_windows(
     })
 }
 
-/// Run the game in the built-in runtime and wait for it to end, counting play time and
-/// uploading its saves afterwards, as on desktop.
+/// Run the game in the built-in runtime and wait for it to end, counting play time, finding
+/// its save locations when they are unknown, and uploading its saves afterwards, as on desktop.
 async fn play_builtin(
     app: &AppHandle,
     plume: &Plume,
@@ -584,8 +586,19 @@ async fn play_builtin(
     launch: android::BuiltinLaunch,
     pre_sync: SyncOutcome,
     sync: bool,
+    skip_sync: bool,
 ) -> Result<Played, String> {
     let id = game.record.game_id.as_str();
+    // Save locations nobody knows yet (or known ones still empty): watch the runtime's Wine
+    // prefix during the session. A failure here never stops the game.
+    show_status(app, id, "Preparing save detection...");
+    let detection = match plume.begin_save_detection(id).await {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("save detection for {id} could not start: {e}");
+            None
+        }
+    };
     show_status(app, id, "Launching game...");
     run(
         app,
@@ -645,7 +658,17 @@ async fn play_builtin(
         String::new()
     };
 
-    let post_sync = if sync {
+    // Before the upload, so saves found in new places go up in this session.
+    let mut detected = false;
+    if let Some(detection) = detection {
+        show_status(app, id, "Detecting save locations...");
+        match detection.finish().await {
+            Ok(templates) => detected = !templates.is_empty(),
+            Err(e) => eprintln!("save detection for {id} failed: {e}"),
+        }
+    }
+
+    let post_sync = if sync || (detected && !skip_sync) {
         show_status(app, id, "Syncing saves...");
         let ui = Arc::new(TauriSyncUi::new(app.clone()));
         Some(match plume.sync_saves(id, ui).await {
