@@ -250,6 +250,10 @@ fn same_game_rest(rest: &str) -> bool {
     if EDITIONS.iter().any(|ed| lower.starts_with(ed)) {
         return true;
     }
+    // A named edition EDITIONS does not list ("Voidheart Edition", "Royal Edition").
+    if lower.split_whitespace().take(3).any(|w| w == "edition") {
+        return true;
+    }
     // The first word, dots kept so "1.5.6" reads as a version.
     let first: String = r
         .chars()
@@ -278,6 +282,14 @@ const OTHER_PRODUCT: &[&str] = &[
 /// small number (a sequel). Scene tags and versions ("PROPER-SiMPLEX", "v1 1 0-Razor1911") do
 /// not count.
 fn other_product(rest: &str) -> bool {
+    // A subtitle: "Hollow Knight: Silksong", "Doom 64 - Absolution". Scene names attach their
+    // group with a bare dash ("-Razor1911"), never ": " or " - ". A version, edition or bracket
+    // after the separator ("Game: GOTY Edition", "Game - 1.2.1") is still the game.
+    let t = rest.trim_start();
+    let subtitle = t.starts_with(':') || rest.starts_with(" - ") || rest.starts_with(" \u{2013} ");
+    if subtitle && !same_game_rest(rest) {
+        return true;
+    }
     // The first word, dots kept so "(1.14.105)" reads as a version, not as "1".
     let first: String = rest
         .trim_start_matches(|c: char| !c.is_alphanumeric())
@@ -1134,6 +1146,15 @@ mod tests {
             "Doki Doki Literature Club! v1.1.1",
             "Doki Doki Literature Club!"
         ));
+        assert!(!exact(
+            "Hollow Knight: Silksong v1.0.28324",
+            "Hollow Knight"
+        ));
+        assert!(!exact("Hollow Knight - Silksong", "Hollow Knight"));
+        assert!(!exact("Doom 64 - Absolution (Win32 Port)", "Doom 64"));
+        assert!(exact("Hollow Knight: Voidheart Edition", "Hollow Knight"));
+        assert!(exact("Gravity Circuit - 1.2.1 - MULTi8", "Gravity Circuit"));
+        assert!(exact("Gravity Circuit-Razor1911", "Gravity Circuit"));
         assert!(exact("DOOM.64-GoldBerg", "Doom 64"));
         assert!(exact(
             "Vampire Survivors (1.14.105) [amd64] [Multi] [Unity3D]",
