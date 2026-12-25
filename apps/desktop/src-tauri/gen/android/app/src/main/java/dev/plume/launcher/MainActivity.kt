@@ -1,11 +1,11 @@
 package dev.plume.launcher
 
+import android.annotation.SuppressLint
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.View
-import android.view.WindowInsets
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
@@ -45,15 +45,18 @@ class MainActivity : TauriActivity() {
   /**
    * How far the navigation bar covers the bottom of this window when Android did not say so.
    * Android 11 gives a freeform window no navigation bar insets, even one that fills the screen
-   * and reaches under the bar (the Steam Frame's Android container runs every app that way), so
-   * the bottom of the page, such as Settings' Save button, would sit under the bar's buttons.
-   * The display's own insets still report the bar; this compares them with where the window ends.
+   * and reaches under the bar (the Steam Frame's Android container runs every app that way, and
+   * reports no bar in the display's insets either), so the bottom of the page, such as Settings'
+   * Save button, would sit under the bar's buttons. The bar is as tall as the system's
+   * `navigation_bar_height`; this compares that with where the window ends.
    */
+  @SuppressLint("DiscouragedApi", "InternalInsetResource")
   private fun unreportedNavBar(): Int {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isInMultiWindowMode) return 0
-    val display = windowManager.maximumWindowMetrics
-    val bar = display.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
-    val below = display.bounds.bottom - windowManager.currentWindowMetrics.bounds.bottom
+    val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+    if (id == 0) return 0
+    val bar = resources.getDimensionPixelSize(id)
+    val below = windowManager.maximumWindowMetrics.bounds.bottom - windowManager.currentWindowMetrics.bounds.bottom
     val overlap = (bar - below).coerceAtLeast(0)
     Log.i("Plume", "freeform window: navigation bar $bar px, window ends $below px above the screen's bottom, padding $overlap px")
     return overlap
