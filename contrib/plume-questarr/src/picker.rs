@@ -258,6 +258,41 @@ fn same_game_rest(rest: &str) -> bool {
     is_version(first.trim_end_matches('.'))
 }
 
+/// Words that, right after the title, name another product: an enhanced re-release ("Doki Doki
+/// Literature Club Plus!"), a sequel ("Hades II", "shapez 2"), a demo or prologue, or the music.
+const OTHER_PRODUCT: &[&str] = &[
+    "plus",
+    "ii",
+    "iii",
+    "iv",
+    "v",
+    "demo",
+    "prologue",
+    "soundtrack",
+    "ost",
+    "artbook",
+    "dlc",
+];
+
+/// Whether the text after the title starts another product (see [`OTHER_PRODUCT`]), or a bare
+/// small number (a sequel). Scene tags and versions ("PROPER-SiMPLEX", "v1 1 0-Razor1911") do
+/// not count.
+fn other_product(rest: &str) -> bool {
+    // The first word, dots kept so "(1.14.105)" reads as a version, not as "1".
+    let first: String = rest
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '.')
+        .collect::<String>()
+        .trim_end_matches('.')
+        .to_lowercase();
+    if first.is_empty() {
+        return false;
+    }
+    OTHER_PRODUCT.contains(&first.as_str())
+        || (first.len() <= 2 && first.chars().all(|c| c.is_ascii_digit()) && !is_version(&first))
+}
+
 /// "All DLC", "DLC", "7 DLC", "All DLCs", "Bonus Content": the game with its extras.
 fn with_dlc(s: &str) -> bool {
     let mut w = words(s).skip_while(|w| w == "all" || w.chars().all(|c| c.is_ascii_digit()));
@@ -317,6 +352,8 @@ pub fn eligible(r: &QRelease, game: &str, repacks: bool) -> bool {
     let same = is_same_game(game, &r.title);
     if e.accepted && full_game(&["main"]) {
         match e.title_match.as_str() {
+            // Questarr's exact match ignores some words after the title ("Plus").
+            "exact" if after_title(game, &r.title).is_some_and(other_product) => return false,
             "exact" => return true,
             "contains" if same => return true,
             _ => {}
@@ -1081,6 +1118,28 @@ mod tests {
         ] {
             assert!(!ok(t), "{t}");
         }
+    }
+
+    #[test]
+    fn other_products_are_skipped_even_on_an_exact_match() {
+        let exact = |t: &str, g: &str| eligible(&judged(t, true, "exact", "main"), g, false);
+        assert!(!exact(
+            "Doki Doki Literature Club Plus! v17.07.2022",
+            "Doki Doki Literature Club!"
+        ));
+        assert!(!exact("shapez 2", "shapez"));
+        assert!(!exact("Hades II v1.0", "Hades"));
+        assert!(!exact("Celeste Demo", "Celeste"));
+        assert!(exact(
+            "Doki Doki Literature Club! v1.1.1",
+            "Doki Doki Literature Club!"
+        ));
+        assert!(exact("DOOM.64-GoldBerg", "Doom 64"));
+        assert!(exact(
+            "Vampire Survivors (1.14.105) [amd64] [Multi] [Unity3D]",
+            "Vampire Survivors"
+        ));
+        assert!(exact("Gravity Circuit Build 12344060", "Gravity Circuit"));
     }
 
     #[test]
