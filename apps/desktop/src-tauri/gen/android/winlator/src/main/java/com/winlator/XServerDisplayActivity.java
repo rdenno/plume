@@ -304,7 +304,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        android.util.Log.i("PlumeXView", "activity focus "+hasFocus);
 
         if (hasFocus) {
             if (capturePointerOnExternalMouse) {
@@ -325,7 +324,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     public void onResume() {
         super.onResume();
-        android.util.Log.i("PlumeXView", "activity onResume, environment "+(environment != null));
         if (environment != null) {
             xServerView.onResume();
             environment.onResume();
@@ -335,7 +333,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public void onPause() {
-        android.util.Log.i("PlumeXView", "activity onPause, environment "+(environment != null));
         ForegroundService.onPauseSession(this);
         super.onPause();
         if (environment != null && !isInPictureInPictureMode()) {

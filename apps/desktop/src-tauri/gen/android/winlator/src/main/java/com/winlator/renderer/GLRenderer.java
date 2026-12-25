@@ -83,7 +83,6 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-        android.util.Log.i("PlumeXView", "renderer onSurfaceCreated");
         GPUHelper.setGlobalEGLContext();
 
         GLES20.glFrontFace(GLES20.GL_CCW);
@@ -101,17 +100,14 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     @Override
     public void onSurfaceChanged(GL10 gl, int width, int height) {
-        android.util.Log.i("PlumeXView", "renderer onSurfaceChanged "+width+"x"+height);
         surfaceWidth = (short)width;
         surfaceHeight = (short)height;
         viewTransformation.update(width, height, xServer.screenInfo.width, xServer.screenInfo.height);
         viewportNeedsUpdate = true;
     }
 
-    private int debugFrames;
     @Override
     public void onDrawFrame(GL10 gl) {
-        if (debugFrames++ % 300 == 0) android.util.Log.i("PlumeXView", "renderer frame "+debugFrames);
         if (toggleFullscreen) {
             fullscreen = !fullscreen;
             toggleFullscreen = false;
