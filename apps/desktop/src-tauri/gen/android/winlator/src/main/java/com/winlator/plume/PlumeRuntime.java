@@ -58,6 +58,36 @@ public final class PlumeRuntime {
         return rootFS.isValid() && rootFS.getVersion() >= RootFSInstaller.LATEST_VERSION;
     }
 
+    /**
+     * The OpenGL driver Plume runs games with: Mesa's Zink (OpenGL on the Vulkan driver). Winlator's
+     * default, Gladio, translates OpenGL to OpenGL ES and lacks calls that Godot 3 and other
+     * desktop-OpenGL games need (they showed grey or black screens); with Zink they run. Direct3D
+     * games go through DXVK on Vulkan and never load it.
+     */
+    private static final String OPENGL_DRIVER = GraphicsDrivers.ZINK;
+    /** Which OpenGL default this install has applied, so each change happens once. */
+    private static final String OPENGL_DEFAULT_KEY = "plume_opengl_default";
+
+    private static String defaultGraphicsDriver(Context context) {
+        String[] drivers = GraphicsDrivers.parseIdentifiers(GraphicsDrivers.getDefaultDriver(context));
+        return drivers[0]+","+OPENGL_DRIVER;
+    }
+
+    /**
+     * Move a container still on Winlator's default OpenGL driver to Plume's, once. A driver chosen
+     * in Winlator's settings (before or after) is left alone.
+     */
+    private static void applyOpenGLDefault(Context context, Container container) {
+        SharedPreferences prefs = prefs(context);
+        if (OPENGL_DRIVER.equals(prefs.getString(OPENGL_DEFAULT_KEY, null))) return;
+        String[] drivers = GraphicsDrivers.parseIdentifiers(container.getGraphicsDriver());
+        if (GraphicsDrivers.GLADIO.equals(drivers[1])) {
+            container.setGraphicsDriver(drivers[0]+","+OPENGL_DRIVER);
+            container.saveData();
+        }
+        prefs.edit().putString(OPENGL_DEFAULT_KEY, OPENGL_DRIVER).apply();
+    }
+
     private static Container container(Context context, ContainerManager manager) {
         int id = prefs(context).getInt(CONTAINER_KEY, 0);
         return id > 0 ? manager.getContainerById(id) : null;
@@ -105,10 +135,10 @@ public final class PlumeRuntime {
             try {
                 JSONObject data = new JSONObject();
                 data.put("name", "Plume");
-                data.put("graphicsDriver", GraphicsDrivers.getDefaultDriver(context));
+                data.put("graphicsDriver", defaultGraphicsDriver(context));
                 Container created = manager.createContainer(data);
                 if (created == null) throw new IOException("Creating the Windows environment failed. Is there enough free storage?");
-                prefs(context).edit().putInt(CONTAINER_KEY, created.id).commit();
+                prefs(context).edit().putInt(CONTAINER_KEY, created.id).putString(OPENGL_DEFAULT_KEY, OPENGL_DRIVER).commit();
             }
             catch (JSONException e) {
                 throw new IOException(e);
@@ -124,6 +154,7 @@ public final class PlumeRuntime {
         Container container = container(context, new ContainerManager(context));
         if (container == null) throw new IOException("The built-in Windows runtime is not set up yet.");
         if (isRunning(context)) throw new IOException("A Windows game or the runtime settings are still open. Close them, then press Play again.");
+        applyOpenGLDefault(context, container);
         Intent intent = new Intent(context, XServerDisplayActivity.class);
         intent.putExtra("container_id", container.id);
         intent.putExtra("exec_path", exePath);
