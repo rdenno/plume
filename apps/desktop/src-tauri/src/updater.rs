@@ -186,11 +186,12 @@ fn is_public_key(pubkey: &str) -> bool {
 /// Why this build cannot update itself, if it cannot.
 fn disabled_reason(debug: bool, mobile: bool, pubkey: &str) -> Option<String> {
     if mobile {
-        Some("updates of the Android app come with the APK".into())
+        Some("The Android app updates with each new APK.".into())
     } else if debug {
-        Some("development build".into())
+        Some("Development builds don't update themselves.".into())
     } else if !is_public_key(pubkey) {
-        Some("this build has no update signing key (see updater.rs)".into())
+        // No public key in tauri.conf.json (`tauri signer generate`): see the release workflow.
+        Some("Automatic updates aren't set up for this build.".into())
     } else {
         None
     }
@@ -664,7 +665,7 @@ mod desktop {
         /// The plugin reads `plugins.updater` when the app starts: it must parse, and the
         /// committed placeholder key must leave the updater off rather than half on.
         #[test]
-        fn shipped_config_parses_and_placeholder_is_off() {
+        fn shipped_config_parses_and_carries_the_public_key() {
             let conf: serde_json::Value =
                 serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
             let updater = conf["plugins"]["updater"].clone();
@@ -674,10 +675,14 @@ mod desktop {
             assert!(parsed.endpoints[0]
                 .as_str()
                 .ends_with("/releases/latest/download/latest.json"));
+            // Release builds update themselves only with the real key (key id 60C716C98FD4C523,
+            // whose private half signs releases through the TAURI_SIGNING_* secrets).
             let key = updater["pubkey"].as_str().unwrap();
-            if !is_public_key(key) {
-                assert!(disabled_reason(false, false, key).is_some());
-            }
+            assert!(
+                is_public_key(key),
+                "tauri.conf.json lost the updater public key"
+            );
+            assert_eq!(disabled_reason(false, false, key), None);
         }
     }
 }
@@ -703,10 +708,10 @@ mod tests {
 
         assert!(disabled_reason(false, false, placeholder)
             .unwrap()
-            .contains("signing key"));
+            .contains("aren't set up"));
         assert_eq!(
             disabled_reason(true, false, &made_up).as_deref(),
-            Some("development build")
+            Some("Development builds don't update themselves.")
         );
         assert!(disabled_reason(false, true, &made_up).is_some());
         assert_eq!(disabled_reason(false, false, &made_up), None);
