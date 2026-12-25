@@ -478,11 +478,30 @@ impl AppState {
     pub async fn size_pass(&self) -> anyhow::Result<usize> {
         let days = self.config().sizes.refresh_days;
         let mut done = 0;
+        let mut wanted: Vec<(Option<u64>, Option<u64>)> = Vec::new();
         for w in crate::db::list_wishlist(self.db()).await? {
             if w.status == WishlistStatus::Available.as_str() {
                 continue;
             }
-            let (steam, gog) = (w.steam_appid.map(|v| v as u64), w.gog_id.map(|v| v as u64));
+            wanted.push((w.steam_appid.map(|v| v as u64), w.gog_id.map(|v| v as u64)));
+        }
+        // Save-only games show their expected size too.
+        for g in crate::db::list_games(self.db()).await? {
+            if !g.save_only {
+                continue;
+            }
+            let md: Option<plume_core::api::GameMetadata> =
+                crate::db::get_metadata(self.db(), &g.id)
+                    .await?
+                    .and_then(|m| m.metadata_json)
+                    .and_then(|j| serde_json::from_str(&j).ok());
+            let steam = g
+                .steam_appid
+                .map(|v| v as u64)
+                .or(md.and_then(|m| m.steam_appid));
+            wanted.push((steam, None));
+        }
+        for (steam, gog) in wanted {
             let Some(key) = steam.map(steam_key).or(gog.map(gog_key)) else {
                 continue;
             };

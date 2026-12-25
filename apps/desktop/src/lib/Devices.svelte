@@ -9,6 +9,9 @@
 
   const REFRESH_MS = 4000;
   const FINISHED_SHOWN = 4;
+  /** A device with more games than this shows a filter and only the first COLLAPSED_SHOWN. */
+  const COLLAPSE_OVER = 6;
+  const COLLAPSED_SHOWN = 5;
 
   let devices = $state<Device[] | null>(null);
   let error = $state<string | null>(null);
@@ -16,6 +19,9 @@
   let pick = $state<Record<string, string>>({});
   /** `<device>` or `<device>/<game>` waiting for a second click. */
   let confirming = $state<string | null>(null);
+  /** Per device: its whole game list shown, and the filter typed into it. */
+  let expanded = $state<Record<string, boolean>>({});
+  let filter = $state<Record<string, string>>({});
 
   const thisDevice = $derived(store.config?.device_id);
   /** Android without file access: games already on the phone cannot be seen. */
@@ -63,6 +69,20 @@
   }
 
   const title = (id: string) => store.games.find((g) => g.info.id === id)?.info.title ?? id;
+  const long = (d: Device) => d.installed.length > COLLAPSE_OVER;
+  /** The games of a device to list: those needing attention (an update, a queued action)
+   *  first, then by title; filtered, or cut short until "Show all". */
+  function listed(d: Device) {
+    const busy = (id: string, hash: string) => !!openFor(d, id) || outdated(id, hash);
+    const all = [...d.installed].sort(
+      (a, b) =>
+        Number(busy(b.game_id, b.manifest_hash)) - Number(busy(a.game_id, a.manifest_hash)) ||
+        title(a.game_id).localeCompare(title(b.game_id)),
+    );
+    const q = (filter[d.id] ?? "").trim().toLowerCase();
+    if (q) return all.filter((g) => title(g.game_id).toLowerCase().includes(q));
+    return long(d) && !expanded[d.id] ? all.slice(0, COLLAPSED_SHOWN) : all;
+  }
   const isOpen = (c: DeviceCommand) => c.status === "pending" || c.status === "running";
   const openFor = (d: Device, game: string) => d.commands.find((c) => c.game_id === game && isOpen(c));
   const outdated = (game: string, hash: string) => {
@@ -189,8 +209,14 @@
         </div>
 
         {#if d.installed.length}
+          {#if long(d)}
+            <div class="listbar">
+              <span class="muted small">{d.installed.length} games · {bytes(d.installed.reduce((n, g) => n + g.size_bytes, 0))}</span>
+              <input type="search" class="filter" placeholder="Filter games…" aria-label="Filter games on {d.name}" bind:value={filter[d.id]} />
+            </div>
+          {/if}
           <ul>
-            {#each d.installed as g (g.game_id)}
+            {#each listed(d) as g (g.game_id)}
               {@const queued = openFor(d, g.game_id)}
               <li>
                 <span class="name">{title(g.game_id)}</span>
@@ -210,8 +236,15 @@
                   {/if}
                 {/if}
               </li>
+            {:else}
+              <li class="none muted small">No game matches “{filter[d.id]}”.</li>
             {/each}
           </ul>
+          {#if long(d) && !(filter[d.id] ?? "").trim()}
+            <button class="btn ghost more" onclick={() => (expanded[d.id] = !expanded[d.id])}>
+              {expanded[d.id] ? "Show fewer" : `Show all ${d.installed.length}`}
+            </button>
+          {/if}
         {:else}
           <p class="muted small">No games installed.</p>
           {#if blind && d.id === thisDevice}
@@ -288,4 +321,8 @@
   form { display: flex; gap: 8px; }
   form > :global(.sel-root) { flex: 1; min-width: 0; }
   .stats { font-variant-numeric: tabular-nums; }
+  .listbar { display: flex; align-items: center; gap: 10px; }
+  .listbar .filter { margin-left: auto; width: min(260px, 50%); }
+  li.none { background: none; min-height: 0; padding-left: 0; }
+  .more { justify-self: start; }
 </style>

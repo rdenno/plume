@@ -2,7 +2,7 @@
   import { api } from "./api";
   import { store } from "./store.svelte";
   import type { GameView, SaveReach, SaveRevision, SavePathReport } from "./types";
-  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, short, statusLabel, statusMessage, unpackLabel, unpackProgress, when } from "./format";
+  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, short, sizeLabel, sizeTitle, statusLabel, statusMessage, unpackLabel, unpackProgress, when } from "./format";
   import { platformLabel } from "./icons";
   import Art from "./Art.svelte";
   import { theme } from "./theme.svelte";
@@ -296,6 +296,9 @@
       {#if year}<dt>Released</dt><dd>{year}</dd>{/if}
       {#if genres.length}<dt>Genres</dt><dd>{genres.join(", ")}</dd>{/if}
       {#if md?.rating != null}<dt>Rating</dt><dd>{Math.round(md.rating)} / 100 <span class="muted">· {md.source === "igdb" ? "IGDB" : md.source === "steam" ? "Steam" : "manual"}</span></dd>{/if}
+      {#if saveOnly && info.expected_size}
+        <dt>Size</dt><dd title={sizeTitle(info.expected_size)}>{sizeLabel(info.expected_size)}{#if info.expected_size.dlc_bytes}<br /><span class="muted">DLC: {bytes(info.expected_size.dlc_bytes)} more</span>{/if}</dd>
+      {/if}
       {#if !saveOnly}
         <dt>Version</dt><dd>{info.version ?? "—"}{#if game.install && game.install.version !== info.version} <span class="muted">(installed {game.install.version ?? "—"})</span>{/if}</dd>
         <dt>Download size</dt><dd>{bytes(info.total_size)} · {info.file_count} files</dd>
@@ -394,8 +397,10 @@
   h2 { font-size: 24px; text-shadow: 0 2px 10px #000; line-height: 1.15; }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; }
   .body { padding: 18px; display: grid; gap: 16px; align-content: start; }
-  .playrow { display: flex; gap: 10px; align-items: center; }
-  .menuwrap { position: relative; }
+  /* Buttons in the row share one height, whatever their own padding. */
+  .playrow { display: flex; gap: 10px; align-items: stretch; }
+  .playrow > :not(.btn):not(.menuwrap) { align-self: center; }
+  .menuwrap { position: relative; display: flex; }
   .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 200px; background: var(--panel); border: 1px solid var(--line); border-radius: calc(10px * var(--rs)); padding: 6px; box-shadow: 0 16px 40px #000c; display: grid; }
   .menu button { background: none; border: 0; text-align: left; padding: 8px 10px; border-radius: calc(6px * var(--rs)); cursor: pointer; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
   .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--panel-2); }

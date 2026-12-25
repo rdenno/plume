@@ -1,5 +1,6 @@
 //! SQLite access: pool setup, row types and queries (runtime-checked `sqlx` queries).
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -149,6 +150,100 @@ pub async fn delete_game_records(pool: &SqlitePool, id: &str) -> sqlx::Result<()
         .execute(&mut *tx)
         .await?;
     tx.commit().await
+}
+
+/// A save-only game `from` taken over by the library game `to` (another id): its save history,
+/// play time, achievements and wishes move to `to`, `from` is forgotten and kept as an alias of
+/// `to`. The save head becomes the newer of the two heads; older revisions stay in the history.
+pub async fn adopt_save_only(
+    pool: &SqlitePool,
+    from: &str,
+    to: &str,
+    now: i64,
+) -> sqlx::Result<()> {
+    let mut tx = pool.begin().await?;
+    let head_of = "SELECT h.revision_id, s.created_at FROM save_heads h \
+         JOIN save_states s ON s.game_id = h.game_id AND s.revision_id = h.revision_id \
+         WHERE h.game_id = ?";
+    let from_head: Option<(String, i64)> = sqlx::query_as(head_of)
+        .bind(from)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let to_head: Option<(String, i64)> = sqlx::query_as(head_of)
+        .bind(to)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let head = match (from_head, to_head) {
+        (Some(f), Some(t)) => Some(if f.1 > t.1 { f.0 } else { t.0 }),
+        (f, t) => f.or(t).map(|h| h.0),
+    };
+    for sql in [
+        "UPDATE OR IGNORE save_states SET game_id = ?2 WHERE game_id = ?1",
+        "UPDATE play_sessions SET game_id = ?2 WHERE game_id = ?1",
+        "DELETE FROM now_playing WHERE game_id = ?1",
+        "UPDATE OR IGNORE achievement_unlocks SET game_id = ?2 WHERE game_id = ?1",
+        "DELETE FROM achievement_unlocks WHERE game_id = ?1",
+        "UPDATE OR IGNORE game_stats SET game_id = ?2 WHERE game_id = ?1",
+        "DELETE FROM game_stats WHERE game_id = ?1",
+        "DELETE FROM achievement_schemas WHERE game_id = ?1",
+        "DELETE FROM achievement_rarity WHERE game_id = ?1",
+        "UPDATE wishlist SET game_id = ?2 WHERE game_id = ?1",
+        "UPDATE game_aliases SET game_id = ?2 WHERE game_id = ?1",
+        "DELETE FROM save_heads WHERE game_id IN (?1, ?2)",
+    ] {
+        sqlx::query(sql)
+            .bind(from)
+            .bind(to)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(rev) = head {
+        sqlx::query("INSERT INTO save_heads (game_id, revision_id) VALUES (?, ?)")
+            .bind(to)
+            .bind(rev)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query(
+        "INSERT INTO game_aliases (old_id, game_id, created_at) VALUES (?, ?, ?) \
+         ON CONFLICT(old_id) DO UPDATE SET game_id = excluded.game_id",
+    )
+    .bind(from)
+    .bind(to)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    for table in [
+        "game_files",
+        "game_metadata",
+        "game_save_paths",
+        "detected_save_paths",
+        "game_launch",
+        "launch_pins",
+    ] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE game_id = ?"))
+            .bind(from)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("DELETE FROM games WHERE id = ? AND save_only = 1")
+        .bind(from)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+/// Old ids of games taken over by another (see [`adopt_save_only`]), by the game they now are.
+pub async fn aliases(pool: &SqlitePool) -> sqlx::Result<HashMap<String, Vec<String>>> {
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT old_id, game_id FROM game_aliases ORDER BY created_at, old_id")
+            .fetch_all(pool)
+            .await?;
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for (old, game) in rows {
+        out.entry(game).or_default().push(old);
+    }
+    Ok(out)
 }
 
 /// Add a save-only game (see [`plume_core::api::NewSaveOnlyGame`]): no files, an empty

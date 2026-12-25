@@ -66,6 +66,8 @@ struct Ctx {
     achievements: HashMap<String, AchievementSummary>,
     progress: HashMap<String, plume_core::api::AcquisitionProgress>,
     compat: HashMap<u64, plume_core::api::LinuxCompat>,
+    aliases: HashMap<String, Vec<String>>,
+    sizes: crate::sizes::Sizes,
 }
 
 /// Per-game extras beyond metadata / save paths (launch detection, pins, unpack source).
@@ -79,6 +81,10 @@ struct Extra<'a> {
     acquisition: Option<plume_core::api::AcquisitionProgress>,
     /// Ratings by Steam app id (the game's id is only known once its meta is merged).
     compat: Option<&'a HashMap<u64, plume_core::api::LinuxCompat>>,
+    /// Old ids of save-only games this game took over.
+    adopted_from: Vec<String>,
+    /// Kept store sizes (for a save-only game's expected size).
+    sizes: Option<&'a crate::sizes::Sizes>,
 }
 
 async fn load_ctx(state: &AppState) -> anyhow::Result<Ctx> {
@@ -123,6 +129,8 @@ async fn load_ctx(state: &AppState) -> anyhow::Result<Ctx> {
         achievements: crate::achievements::all_summaries(pool).await?,
         progress: db::list_progress(pool, now).await?,
         compat: crate::compat::all(pool).await?,
+        aliases: db::aliases(pool).await?,
+        sizes: crate::sizes::all(pool).await?,
     })
 }
 
@@ -175,6 +183,10 @@ fn build(
     if source.status == UnpackStatus::Unpacking {
         source.progress = state.unpack().progress(&row.id);
     }
+    let expected_size = row
+        .save_only
+        .then(|| extra.sizes?.get(meta.steam_appid, None))
+        .flatten();
     Ok(GameInfo {
         id: row.id,
         title,
@@ -200,6 +212,8 @@ fn build(
         acquisition: extra.acquisition,
         linux_compat,
         save_only: row.save_only,
+        adopted_from: extra.adopted_from,
+        expected_size,
         updated_at: row.updated_at,
     })
 }
@@ -228,6 +242,8 @@ pub async fn list(state: &AppState) -> anyhow::Result<Vec<GameInfo>> {
                 achievements: ctx.achievements.remove(&row.id),
                 acquisition: ctx.progress.remove(&db::progress_target_game(&row.id)),
                 compat: Some(&ctx.compat),
+                adopted_from: ctx.aliases.remove(&row.id).unwrap_or_default(),
+                sizes: Some(&ctx.sizes),
             };
             build(state, row, head, m, s, d, extra)
         })
@@ -254,6 +270,7 @@ pub async fn get(state: &AppState, id: &str) -> anyhow::Result<Option<GameInfo>>
     let job = unpack::get_job(state.db(), id).await?;
     let now = chrono::Utc::now().timestamp();
     let compat = crate::compat::all(state.db()).await?;
+    let sizes = crate::sizes::all(state.db()).await?;
     let extra = Extra {
         launch: lrow.as_ref(),
         pins: &pins,
@@ -262,6 +279,11 @@ pub async fn get(state: &AppState, id: &str) -> anyhow::Result<Option<GameInfo>>
         achievements: Some(crate::achievements::summary(state.db(), id).await?),
         acquisition: db::get_progress(state.db(), &db::progress_target_game(id), now).await?,
         compat: Some(&compat),
+        adopted_from: db::aliases(state.db())
+            .await?
+            .remove(id)
+            .unwrap_or_default(),
+        sizes: Some(&sizes),
     };
     build(state, row, head, m.as_ref(), s.as_ref(), &d, extra).map(Some)
 }

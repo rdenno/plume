@@ -216,3 +216,86 @@ async fn removing_a_save_only_game_keeps_its_history_for_later() {
     assert_eq!(report.removed, vec!["hollow-knight"]);
     assert!(s.library.join("celeste").is_dir());
 }
+
+#[tokio::test]
+async fn a_library_game_with_the_same_store_id_takes_it_over_under_its_own_id() {
+    let s = TestServer::start().await;
+    let r = create(&s, json!({ "title": "Hades II", "steam_appid": 1145350 })).await;
+    assert_eq!(r.status(), StatusCode::CREATED);
+    let b = bundle(&[("Profile1.sav", b"from steam")]);
+    assert_eq!(
+        upload(&s, "hades-ii", &b).await.status(),
+        StatusCode::CREATED
+    );
+
+    // The files arrive under a name that gives another id; plume.toml carries the Steam id.
+    write_game(
+        &s.library,
+        "Underworld Sequel",
+        &[("Hades2.exe", b"MZ")],
+        Some("steam_appid = 1145350"),
+    );
+    let report = s.state.scan().await.unwrap();
+    assert_eq!(report.added, vec!["underworld-sequel"]);
+    assert_eq!(
+        report.adopted,
+        vec![["hades-ii".to_string(), "underworld-sequel".to_string()]]
+    );
+
+    let g = info(&s, "underworld-sequel").await;
+    assert!(!g.save_only);
+    assert_eq!(g.adopted_from, vec!["hades-ii"]);
+    assert_eq!(
+        g.latest_save.map(|r| r.revision_id),
+        Some(b.revision.clone())
+    );
+    let history: Vec<SaveRevision> = s
+        .get("/games/underworld-sequel/saves")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(history.len(), 1);
+    // The save still downloads from its new game.
+    let r = s
+        .get(&format!("/games/underworld-sequel/saves/{}", b.revision))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.bytes().await.unwrap().to_vec(), b.bytes);
+    // The save-only record is gone.
+    let r = s.get("/games/hades-ii").send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+
+    // A later scan leaves it be.
+    let report = s.state.scan().await.unwrap();
+    assert!(report.adopted.is_empty());
+}
+
+#[tokio::test]
+async fn a_library_game_with_another_store_id_does_not_take_it_over() {
+    let s = TestServer::start().await;
+    create(&s, json!({ "title": "Hades II", "steam_appid": 1145350 })).await;
+    write_game(
+        &s.library,
+        "Hades II",
+        &[("Hades2.exe", b"MZ")],
+        Some("steam_appid = 999"),
+    );
+    let report = s.state.scan().await.unwrap();
+    // Same id: the folder takes the record over, as before; nothing is adopted across ids.
+    assert!(report.adopted.is_empty());
+    write_game(
+        &s.library,
+        "Some Other Game",
+        &[("game.exe", b"MZ")],
+        Some("title = \"Hades\"\nsteam_appid = 999"),
+    );
+    create(&s, json!({ "title": "Hades", "steam_appid": 1145360 })).await;
+    let report = s.state.scan().await.unwrap();
+    assert!(report.adopted.is_empty());
+    assert!(info(&s, "hades").await.save_only);
+}
