@@ -121,6 +121,14 @@ fn shared_root(path: PathBuf, max_depth: usize) -> Root {
 pub(crate) fn candidate_roots(ctx: &PathContext, install_dir: &Path) -> Vec<Root> {
     let mut roots = Vec::new();
     if let Some(prefix) = &ctx.wine_prefix {
+        // Not `shared`, so no name check. A Proton prefix belongs to one game. The built-in
+        // runtime on Android has one prefix (`<rootfs>/home/xuser-<n>/.wine`) for every game,
+        // but only one game runs at a time, the diff only covers this session, and nothing
+        // but Wine and the game writes there (no browsers or chat apps as in a real profile).
+        // So every change is the game's, and saves in publisher folders that do not name the
+        // game (`<winLocalAppDataLow>/EHG/TOB`) are kept. What Wine and Winlator write
+        // meanwhile is noise: `Microsoft`, `Temp`, `wine`, `cnc-ddraw`, `*.reg` and the
+        // installs below `windows/`, which is not a root.
         let c = prefix.join("drive_c");
         let user = c.join("users").join(&ctx.wine_user);
         for sub in [
@@ -246,6 +254,8 @@ const IGNORED_DIRS: &[&str] = &[
     "trash",
     "node_modules",
     ".git",
+    // Winlator copies the cnc-ddraw wrapper's shaders to `ProgramData` on every launch.
+    "cnc-ddraw",
 ];
 
 const IGNORED_FILES: &[&str] = &[
@@ -269,6 +279,11 @@ const IGNORED_EXTENSIONS: &[&str] = &[
     "dmp",
     "mdmp",
     "plume-part",
+    // Programs are never saves: Winlator puts a `version.dll` next to Unity 6 games, and
+    // launchers and updaters rewrite their own executables.
+    "exe",
+    "dll",
+    "dxvk-cache",
 ];
 
 fn ignored_dir_name(name: &str) -> bool {
@@ -716,6 +731,99 @@ mod tests {
         // Nothing at all when no folder names the game.
         let other = GameNames::new("Noita", "noita", Path::new("/games/noita"));
         assert!(group_changes(&changed[..4], &roots, &HashSet::new(), &other).is_empty());
+    }
+
+    const CONTAINER: &str = "/data/rootfs/home/xuser-1/.wine";
+    const XUSER: &str = "/data/rootfs/home/xuser-1/.wine/drive_c/users/xuser";
+
+    /// Android's built-in runtime: one Winlator container prefix for every game, user `xuser`.
+    fn container_ctx() -> PathContext {
+        let mut ctx =
+            PathContext::wine("/sdcard/Plume/tob".into(), "/data".into(), CONTAINER.into());
+        ctx.wine_user = "xuser".into();
+        ctx
+    }
+
+    fn derive_container(changed: &[&str], names: &GameNames) -> Vec<String> {
+        let ctx = container_ctx();
+        let roots = candidate_roots(&ctx, Path::new("/sdcard/Plume/tob"));
+        let changed: Vec<PathBuf> = changed.iter().map(|s| pb(s)).collect();
+        let mut v: Vec<String> = group_changes(&changed, &roots, &HashSet::new(), names)
+            .iter()
+            .filter_map(|p| ctx.templatize(p))
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn container_prefix_roots_are_the_xuser_profile_and_not_shared() {
+        let roots = candidate_roots(&container_ctx(), Path::new("/sdcard/Plume/tob"));
+        let paths: Vec<_> = roots.iter().map(|r| r.path.clone()).collect();
+        for sub in [
+            "AppData/Roaming",
+            "AppData/Local",
+            "AppData/LocalLow",
+            "Documents",
+        ] {
+            assert!(paths.contains(&pb(&format!("{XUSER}/{sub}"))), "{sub}");
+        }
+        assert!(paths.contains(&pb(&format!("{CONTAINER}/drive_c/ProgramData"))));
+        assert!(roots.iter().all(|r| !r.shared), "{roots:?}");
+        assert_eq!(
+            roots.iter().filter(|r| r.install).count(),
+            1,
+            "the install dir is watched too"
+        );
+    }
+
+    #[test]
+    fn container_prefix_saves_need_no_name_match() {
+        // The folders name neither the title nor the id: still the game's (one game at a time).
+        let names = GameNames::new("Towers of Babble", "towers-of-babble", Path::new("/x/tob"));
+        let t = derive_container(
+            &[
+                &format!("{XUSER}/AppData/LocalLow/EHG/TOB/save.json"),
+                &format!("{XUSER}/AppData/LocalLow/EHG/TOB/Player.log"),
+                &format!("{XUSER}/Documents/My Games/Babble/slot1.sav"),
+                "/sdcard/Plume/tob/Saves/s0.dat",
+            ],
+            &names,
+        );
+        assert_eq!(
+            t,
+            vec![
+                "<base>/Saves".to_string(),
+                "<winDocuments>/My Games/Babble".to_string(),
+                "<winLocalAppDataLow>/EHG/TOB".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn container_prefix_wine_and_winlator_housekeeping_is_ignored() {
+        let t = derive_container(
+            &[
+                &format!("{XUSER}/AppData/Local/Temp/winhandler.tmp"),
+                &format!("{XUSER}/AppData/Local/Temp/abc/x.bin"),
+                &format!("{XUSER}/AppData/Roaming/Microsoft/Windows/Start Menu/Game.lnk"),
+                &format!("{XUSER}/AppData/Local/Microsoft/Windows/INetCache/a"),
+                &format!("{XUSER}/AppData/Local/wine/mono/x"),
+                &format!("{XUSER}/AppData/LocalLow/Unity/Caches/c.bin"),
+                &format!("{XUSER}/AppData/LocalLow/EHG/TOB/Player-prev.log"),
+                &format!("{CONTAINER}/drive_c/ProgramData/cnc-ddraw/Shaders/a.glsl"),
+                &format!("{CONTAINER}/drive_c/ProgramData/cnc-ddraw/ddraw.ini"),
+                &format!("{CONTAINER}/drive_c/ProgramData/Microsoft/Windows/Start Menu/x.lnk"),
+                // Not under any root: registry and Wine's own installs.
+                &format!("{CONTAINER}/user.reg"),
+                &format!("{CONTAINER}/drive_c/windows/system32/d3d11.dll"),
+                // Winlator's Unity 6 pointer fix and DXVK's cache next to the executable.
+                "/sdcard/Plume/tob/version.dll",
+                "/sdcard/Plume/tob/Game.dxvk-cache",
+            ],
+            &GameNames::default(),
+        );
+        assert!(t.is_empty(), "{t:?}");
     }
 
     #[test]
