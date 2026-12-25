@@ -125,7 +125,7 @@
   <div class="body">
     {#if remoteFirst}<RemoteInstall {game} primary />{/if}
     <div class="playrow">
-      <button class="btn big play" class:primary={!remoteFirst} onclick={primary} disabled={busy}>
+      <button class="btn big play" class:primary={!remoteFirst} class:go={!act && !gone && !!game.install} onclick={primary} disabled={busy}>
         {playLabel}
       </button>
       {#if game.install && game.update_available && !busy}

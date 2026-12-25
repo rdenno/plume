@@ -1,8 +1,11 @@
 package dev.plume.launcher
 
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.View
+import android.view.WindowInsets
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
@@ -33,8 +36,26 @@ class MainActivity : TauriActivity() {
           WindowInsetsCompat.Type.displayCutout() or
           WindowInsetsCompat.Type.ime()
       )
-      view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+      val bottom = if (bars.bottom > 0) bars.bottom else unreportedNavBar()
+      view.setPadding(bars.left, bars.top, bars.right, bottom)
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  /**
+   * How far the navigation bar covers the bottom of this window when Android did not say so.
+   * Android 11 gives a freeform window no navigation bar insets, even one that fills the screen
+   * and reaches under the bar (the Steam Frame's Android container runs every app that way), so
+   * the bottom of the page, such as Settings' Save button, would sit under the bar's buttons.
+   * The display's own insets still report the bar; this compares them with where the window ends.
+   */
+  private fun unreportedNavBar(): Int {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isInMultiWindowMode) return 0
+    val display = windowManager.maximumWindowMetrics
+    val bar = display.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
+    val below = display.bounds.bottom - windowManager.currentWindowMetrics.bounds.bottom
+    val overlap = (bar - below).coerceAtLeast(0)
+    Log.i("Plume", "freeform window: navigation bar $bar px, window ends $below px above the screen's bottom, padding $overlap px")
+    return overlap
   }
 }
