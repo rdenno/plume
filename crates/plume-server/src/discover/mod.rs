@@ -617,6 +617,42 @@ async fn build_home(gog: Option<Gog>, steam: Option<Steam>) -> anyhow::Result<Fe
     })
 }
 
+/// Words of a title for matching a search: lower case, split on anything not a letter or digit.
+fn search_words(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// How well `title` answers the search `q`, best first: the title itself, the title followed by
+/// more ("Psychopomp 2"), every word of the search in it ("A Psychopomp Besieged"), the search
+/// somewhere in it, then the rest.
+fn search_rank(title: &str, q: &str) -> u8 {
+    let (t, q) = (search_words(title), search_words(q));
+    if q.is_empty() {
+        return 4;
+    }
+    if t == q {
+        0
+    } else if t.starts_with(&q) {
+        1
+    } else if q.iter().all(|w| t.contains(w)) {
+        2
+    } else if normalize_title(title).contains(&q.concat()) {
+        3
+    } else {
+        4
+    }
+}
+
+/// A search page holds GOG's page (in GOG's order, which for a search includes loose matches)
+/// and Steam's matches after it. Put the titles that match the search first, each source's order
+/// kept within a rank.
+fn order_by_search(items: &mut [DiscoverItem], q: &str) {
+    items.sort_by_key(|i| search_rank(&i.title, q));
+}
+
 async fn build_browse(
     gog: Option<Gog>,
     steam: Option<Steam>,
@@ -671,6 +707,9 @@ async fn build_browse(
             partial = true;
         }
         None => {}
+    }
+    if let Some(q) = &b.q {
+        order_by_search(&mut items, q);
     }
     let page = BrowsePage {
         items,
@@ -868,6 +907,39 @@ pub fn annotate_detail(a: &annotate::Annotator, d: &mut DiscoverDetail) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_ranks_the_matches_first() {
+        let titles = [
+            "Hello Neighbor 2",
+            "Knock on the Coffin Lid",
+            "Psychopomp GOLD",
+            "Psychopomp 2",
+            "Psychopomp OST Vol. 1 + 2",
+            "Psychopomp",
+            "A Psychopomp Besieged",
+            "Dark Fall: Lost Souls",
+        ];
+        let mut ranked: Vec<&str> = titles.to_vec();
+        ranked.sort_by_key(|t| search_rank(t, "psychopomp"));
+        assert_eq!(
+            ranked,
+            [
+                "Psychopomp",
+                "Psychopomp GOLD",
+                "Psychopomp 2",
+                "Psychopomp OST Vol. 1 + 2",
+                "A Psychopomp Besieged",
+                "Hello Neighbor 2",
+                "Knock on the Coffin Lid",
+                "Dark Fall: Lost Souls",
+            ]
+        );
+        assert_eq!(search_rank("Baldur's Gate 3", "baldurs gate"), 3);
+        assert_eq!(search_rank("Baldur's Gate 3", "baldur's gate"), 1);
+        assert_eq!(search_rank("Shapez 2", "SHAPEZ"), 1);
+        assert_eq!(search_rank("Gate of Baldur", "baldur gate"), 2);
+    }
 
     #[test]
     fn loose_keys() {
