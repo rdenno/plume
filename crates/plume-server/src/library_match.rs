@@ -84,7 +84,12 @@ impl LibraryIndex {
             .map(|(g, gog, steam)| (g, (gog, steam)))
             .collect();
         let mut index = LibraryIndex::default();
-        for g in db::list_games(pool).await? {
+        // A save-only game is installed elsewhere: it neither fulfils a wish nor is "In library".
+        for g in db::list_games(pool)
+            .await?
+            .into_iter()
+            .filter(|g| !g.save_only)
+        {
             let (learned_gog, learned_steam) = learned.get(&g.id).copied().unwrap_or_default();
             let (md, looked_up) = metas
                 .get(&g.id)

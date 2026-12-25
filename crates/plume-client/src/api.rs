@@ -403,6 +403,21 @@ impl ApiClient {
         resp.json().await.map_err(map_send_error)
     }
 
+    pub async fn save_only_add(&self, req: &NewSaveOnlyGame) -> Result<GameInfo> {
+        let url = self.url(&["api", "v1", "save-only-games"])?;
+        let resp = self
+            .send(self.req(Method::POST, url).timeout(JSON_TIMEOUT).json(req))
+            .await?;
+        resp.json().await.map_err(map_send_error)
+    }
+
+    pub async fn save_only_remove(&self, id: &str) -> Result<()> {
+        let url = self.url(&["api", "v1", "save-only-games", id])?;
+        self.send(self.req(Method::DELETE, url).timeout(JSON_TIMEOUT))
+            .await?;
+        Ok(())
+    }
+
     pub async fn wishlist_remove(&self, id: i64) -> Result<()> {
         let id = id.to_string();
         let url = self.url(&["api", "v1", "wishlist", &id])?;

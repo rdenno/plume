@@ -199,6 +199,7 @@ fn build(
         achievements: extra.achievements.unwrap_or_default(),
         acquisition: extra.acquisition,
         linux_compat,
+        save_only: row.save_only,
         updated_at: row.updated_at,
     })
 }

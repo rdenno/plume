@@ -158,6 +158,14 @@ pub async fn create_command(
     if !known {
         return Err(AppError::not_found(format!("game {game_id} not found")));
     }
+    if new.action == CommandAction::Install {
+        if let Some(g) = db::get_game(state.db(), game_id)
+            .await?
+            .filter(|g| g.save_only)
+        {
+            return Err(super::games::save_only_refusal(&g.title));
+        }
+    }
     if !dev.accepts_commands {
         return Err(AppError::bad_request(format!(
             "device '{}' does not accept remote commands",

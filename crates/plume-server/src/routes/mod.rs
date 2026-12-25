@@ -9,6 +9,7 @@ mod integrations;
 mod launch;
 mod metadata;
 mod playtime;
+mod save_only;
 mod saves;
 mod wishlist;
 
@@ -98,6 +99,8 @@ pub fn router(state: AppState) -> Router {
             "/webhooks/{name}",
             put(integrations::webhook_put).delete(integrations::webhook_delete),
         )
+        .route("/save-only-games", post(save_only::create))
+        .route("/save-only-games/{id}", delete(save_only::delete))
         .route("/library/scan", post(games::scan))
         .route("/devices", get(devices::list))
         .route(

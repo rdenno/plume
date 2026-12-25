@@ -14,6 +14,8 @@
   const act = $derived(store.activity[id]);
   const ready = $derived(game ? isReady(game) : true);
   const gone = $derived(!!game?.removed_from_server);
+  /** Installed outside Plume (on Steam, say): only its saves are Plume's. */
+  const saveOnly = $derived(!!info?.save_only && !game?.install);
   const st = $derived(info?.source?.status ?? "ready");
   const unpacking = $derived(info ? unpackProgress(info) : null);
   const target = $derived(info ? launchTargetFor(info) : null);
@@ -37,6 +39,7 @@
     if (!game) return "";
     if (!act && !game.install && !ready) return statusLabel(st);
     if (!act && gone) return "Uninstall…";
+    if (!act && saveOnly) return "Sync saves";
     if (!act) return game.install ? "Play" : "Install";
     if (act.kind === "installing") return act.progress?.phase === "finalizing" ? "Finalizing…" : act.verify ? "Verifying…" : "Installing…";
     if (act.kind === "syncing") return act.message || "Syncing…";
@@ -46,6 +49,7 @@
   function primary() {
     if (!game) return;
     if (gone) onoptions(id);
+    else if (saveOnly) void store.syncOnly(id);
     else if (game.install) void store.play(id);
     else void store.install(id);
   }
@@ -72,7 +76,7 @@
       <div class="main">
         <div class="logo"><Art {info} kind="logo" alt={info.title}><h1>{info.title}</h1></Art></div>
         <div class="chips">
-          {#if game.install}<span class="chip ok">Installed</span>{:else}<span class="chip">Not installed</span>{/if}
+          {#if game.install}<span class="chip ok">Installed</span>{:else if saveOnly}<span class="chip info">Saves only</span>{:else}<span class="chip">Not installed</span>{/if}
           {#if gone}<span class="chip warn">Removed from server</span>{/if}
           {#if game.update_available}<span class="chip warn">Update available</span>{/if}
           {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
@@ -83,12 +87,13 @@
           {#if year}<span>{year}</span>{/if}
           {#if developer}<span>{developer}</span>{/if}
           {#if genres.length}<span>{genres.slice(0, 3).join(" · ")}</span>{/if}
-          <span>{bytes(info.total_size)}</span>
+          {#if !saveOnly}<span>{bytes(info.total_size)}</span>{/if}
           {#if played}<span>{duration(played)} played · {ago(info.playtime?.last_played_at ?? game.install?.last_played_at)}</span>{/if}
           {#if info.achievements?.total}<span>🏆 {info.achievements.unlocked}/{info.achievements.total}</span>{/if}
         </p>
         {#if summary}<p class="summary">{summary}</p>{/if}
         {#if !ready}<p class="notice {st}"><b>{unpackLabel(info)}</b> {statusMessage(game)}</p>{/if}
+        {#if saveOnly}<p class="notice"><b>Saves only</b> Installed outside Plume, on Steam for example. Sync saves after playing, and on your other devices before playing.</p>{/if}
         {#if unpacking}<div class="unpacking"><UnpackBar p={unpacking} /></div>{/if}
         {#if target}<p class="launch">Launches <b>{target.exe.split("/").pop()}</b> · {launchSourceLabel(target.source)}</p>{/if}
         <p class="saves" class:auto={info.save_paths?.source && info.save_paths.source !== "none"}><span class="dot"></span>{saveStatus(info.save_paths?.source)}</p>

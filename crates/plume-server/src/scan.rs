@@ -82,6 +82,7 @@ struct ExistingGame {
     manifest_hash: String,
     meta_json: String,
     cover_file: Option<String>,
+    save_only: bool,
 }
 
 #[derive(FromRow)]
@@ -269,7 +270,7 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
     items.sort_by(|a, b| a.0.cmp(&b.0));
 
     let existing: HashMap<String, ExistingGame> = sqlx::query_as::<_, ExistingGame>(
-        "SELECT id, manifest_hash, meta_json, cover_file FROM games",
+        "SELECT id, manifest_hash, meta_json, cover_file, save_only FROM games",
     )
     .fetch_all(pool)
     .await?
@@ -377,7 +378,8 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
 
         let meta_json = serde_json::to_string(&inspected.meta)?;
         let unchanged = existing.get(&slug).is_some_and(|old| {
-            old.manifest_hash == inspected.manifest.manifest_hash
+            !old.save_only
+                && old.manifest_hash == inspected.manifest.manifest_hash
                 && old.meta_json == meta_json
                 && old.cover_file == inspected.cover
         });
@@ -385,7 +387,13 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
             report.unchanged += 1;
             continue;
         }
-        let is_new = !existing.contains_key(&slug);
+        // A folder with the id of a save-only game takes it over: the game now has files (and
+        // keeps its save history, metadata and match, which are stored by id).
+        let took_over = existing.get(&slug).is_some_and(|old| old.save_only);
+        if took_over {
+            tracing::info!(game = %slug, "a library folder took over the save-only game");
+        }
+        let is_new = !existing.contains_key(&slug) || took_over;
         // A directory renamed to a slug keeps its own name as the default title.
         let title = inspected
             .meta
@@ -418,9 +426,11 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         }
     }
 
+    // Save-only games have no folder: never gone.
     let mut gone: Vec<&String> = existing
-        .keys()
-        .filter(|id| !present.contains(*id))
+        .values()
+        .filter(|g| !g.save_only && !present.contains(&g.id))
+        .map(|g| &g.id)
         .collect();
     let deleted = state.settle().take_deleted(&gone);
     gone.sort();
@@ -465,28 +475,7 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         }
     }
     for id in gone {
-        let mut tx = pool.begin().await?;
-        sqlx::query("DELETE FROM game_files WHERE game_id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("DELETE FROM games WHERE id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        for table in [
-            "game_metadata",
-            "game_save_paths",
-            "detected_save_paths",
-            "game_launch",
-            "launch_pins",
-        ] {
-            sqlx::query(&format!("DELETE FROM {table} WHERE game_id = ?"))
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-        }
-        tx.commit().await?;
+        db::delete_game_records(pool, id).await?;
         let _ = tokio::fs::remove_dir_all(state.config().art_dir().join(id)).await;
         tracing::info!(game = %id, "game removed");
         report.removed.push(id.clone());
@@ -598,7 +587,7 @@ async fn store_game(
          manifest_hash = excluded.manifest_hash, total_size = excluded.total_size, \
          file_count = excluded.file_count, cover_file = excluded.cover_file, \
          igdb_id = excluded.igdb_id, steam_appid = excluded.steam_appid, \
-         updated_at = excluded.updated_at",
+         updated_at = excluded.updated_at, save_only = 0",
     )
     .bind(slug)
     .bind(title)

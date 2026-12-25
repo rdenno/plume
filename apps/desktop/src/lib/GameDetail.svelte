@@ -20,6 +20,10 @@
   const ready = $derived(isReady(game));
   /** Deleted from the server but still installed here: only Uninstall works. */
   const gone = $derived(!!game.removed_from_server);
+  /** Installed outside Plume (on Steam, say): only its saves are Plume's. */
+  const saveOnly = $derived(!!info.save_only && !game.install);
+  /** This device's save sync state: of the install, or of a save-only game. */
+  const synced = $derived(game.install ?? game.save_sync ?? null);
   const st = $derived(info.source?.status ?? "ready");
   const unpacking = $derived(unpackProgress(info));
   const target = $derived(launchTargetFor(info));
@@ -51,19 +55,22 @@
   let history = $state<SaveRevision[]>([]);
   let historyErr = $state<string | null>(null);
   let confirmUninstall = $state(false);
+  let confirmRemove = $state(false);
   let removePrefix = $state(false);
   /** Android: whether this device can read the game's saves at all. */
   let reach = $state<SaveReach | null>(null);
   /** Android, and installing elsewhere is what the app is mainly for. */
-  const remoteFirst = $derived(store.android && prefs.primary === "manage" && !game.install);
+  const remoteFirst = $derived(store.android && prefs.primary === "manage" && !game.install && !saveOnly);
   $effect(() => { if (menuOpen) return backLayer(() => (menuOpen = false), 2); });
   $effect(() => { if (confirmUninstall) return backLayer(() => (confirmUninstall = false), 2); });
+  $effect(() => { if (confirmRemove) return backLayer(() => (confirmRemove = false), 2); });
 
   $effect(() => {
     const id = info.id;
     // refetch when the head changes too
     void info.latest_save?.revision_id;
     confirmUninstall = false;
+    confirmRemove = false;
     menuOpen = false;
     savePaths = null;
     reach = null;
@@ -78,6 +85,7 @@
   const playLabel = $derived.by(() => {
     if (!act && !game.install && !ready) return statusLabel(st);
     if (!act && gone) return "Uninstall…";
+    if (!act && saveOnly) return "Sync saves";
     if (!act) return game.install ? "Play" : store.android ? "Install on this device" : "Install";
     if (act.kind === "installing") return act.progress?.phase === "finalizing" ? "Finalizing…" : act.verify ? "Verifying…" : "Installing…";
     if (act.kind === "syncing") return act.message || "Syncing…";
@@ -86,6 +94,7 @@
 
   function primary() {
     if (gone) confirmUninstall = true;
+    else if (saveOnly) store.syncOnly(info.id);
     else if (game.install) store.play(info.id);
     else store.install(info.id);
   }
@@ -111,6 +120,7 @@
         </div>
         <div class="chips">
           {#if game.install}<span class="chip ok">Installed</span>{/if}
+          {#if saveOnly}<span class="chip info" title="Installed outside Plume: Plume keeps its saves">Saves only</span>{/if}
           {#if gone}<span class="chip warn">Removed from server</span>{/if}
           {#if game.update_available}<span class="chip warn">Update available</span>{/if}
           {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
@@ -149,7 +159,7 @@
               <hr />
             {/if}
             {#if !gone}
-              <button role="menuitem" disabled={!ready} onclick={() => { menuOpen = false; store.launchFor = info.id; }} title={target ? `${target.exe} · ${launchSourceLabel(target.source)}` : undefined}>Choose executable…{#if target}<span class="cur">{target.exe.split("/").pop()}</span>{/if}</button>
+              {#if !saveOnly}<button role="menuitem" disabled={!ready} onclick={() => { menuOpen = false; store.launchFor = info.id; }} title={target ? `${target.exe} · ${launchSourceLabel(target.source)}` : undefined}>Choose executable…{#if target}<span class="cur">{target.exe.split("/").pop()}</span>{/if}</button>{/if}
               <button role="menuitem" onclick={() => { menuOpen = false; store.refreshMetadata(info.id); }}>Refresh metadata</button>
               <button role="menuitem" onclick={() => { menuOpen = false; store.matchFor = info.id; }}>Fix metadata match…</button>
             {/if}
@@ -157,12 +167,19 @@
               {#if !gone}<hr />{/if}
               <button role="menuitem" class="danger" disabled={busy} onclick={() => { menuOpen = false; confirmUninstall = true; }}>Uninstall…</button>
             {/if}
+            {#if saveOnly}
+              <hr />
+              <button role="menuitem" class="danger" disabled={busy} onclick={() => { menuOpen = false; confirmRemove = true; }}>Remove from Plume…</button>
+            {/if}
           </div>
         {/if}
       </div>
       {#if theme.graphite}
         <dl class="g-stats">
-          {#if game.install}
+          {#if saveOnly}
+            <div><dt>Installed</dt><dd>Outside Plume</dd></div>
+            <div><dt>Cloud saves</dt><dd>{game.pending_upload ? "Upload pending" : synced?.last_synced_rev ? `Synced ${ago(synced.last_synced_at)}` : "Not synced yet"}</dd></div>
+          {:else if game.install}
             <div><dt>Last played</dt><dd>{ago(lastPlayed)}</dd></div>
             {#if !store.android || totalSecs}<div><dt>Play time</dt><dd>{duration(totalSecs)}</dd></div>{/if}
             <div><dt>Cloud saves</dt><dd>{game.pending_upload ? "Upload pending" : game.install.last_synced_rev ? `Synced ${ago(game.install.last_synced_at)}` : "Not synced yet"}</dd></div>
@@ -174,7 +191,26 @@
       {/if}
     </div>
 
-    {#if store.android && !remoteFirst && !gone}<RemoteInstall {game} primary={false} />{/if}
+    {#if store.android && !remoteFirst && !gone && !saveOnly}<RemoteInstall {game} primary={false} />{/if}
+
+    {#if saveOnly}
+      <div class="notice" role="status">
+        <span class="ico" aria-hidden="true">i</span>
+        <div>
+          <strong>Saves only</strong>
+          <p>This game is installed outside Plume, on Steam for example. Plume keeps its saves: press Sync saves after playing, and on your other devices before playing.</p>
+        </div>
+      </div>
+      {#if confirmRemove}
+        <div class="confirm">
+          <p>Remove <strong>{info.title}</strong> from Plume? Its cloud saves stay on your server, and the game and its save files on this device are not touched.</p>
+          <div class="actions">
+            <button class="btn danger" onclick={() => { confirmRemove = false; store.removeSaveOnly(info.id); }}>Remove</button>
+            <button class="btn ghost" onclick={() => (confirmRemove = false)}>Keep</button>
+          </div>
+        </div>
+      {/if}
+    {/if}
 
     {#if store.android && info.platforms.length && !info.platforms.includes("windows")}
       <p class="muted nowin">No Windows build: this runs on Android only if its files include an Android app (.apk).</p>
@@ -254,8 +290,10 @@
       {#if year}<dt>Released</dt><dd>{year}</dd>{/if}
       {#if genres.length}<dt>Genres</dt><dd>{genres.join(", ")}</dd>{/if}
       {#if md?.rating != null}<dt>Rating</dt><dd>{Math.round(md.rating)} / 100 <span class="muted">· {md.source === "igdb" ? "IGDB" : md.source === "steam" ? "Steam" : "manual"}</span></dd>{/if}
-      <dt>Version</dt><dd>{info.version ?? "—"}{#if game.install && game.install.version !== info.version} <span class="muted">(installed {game.install.version ?? "—"})</span>{/if}</dd>
-      <dt>Download size</dt><dd>{bytes(info.total_size)} · {info.file_count} files</dd>
+      {#if !saveOnly}
+        <dt>Version</dt><dd>{info.version ?? "—"}{#if game.install && game.install.version !== info.version} <span class="muted">(installed {game.install.version ?? "—"})</span>{/if}</dd>
+        <dt>Download size</dt><dd>{bytes(info.total_size)} · {info.file_count} files</dd>
+      {/if}
       {#if game.install}
         <dt>Installed at</dt><dd class="path" title={game.install.install_dir}>{game.install.install_dir}</dd>
       {/if}
@@ -302,8 +340,8 @@
       <dl class="facts">
         <dt>This device</dt>
         <dd>
-          {#if game.install?.last_synced_rev}
-            <span class="mono">{short(game.install.last_synced_rev)}</span> · {ago(game.install.last_synced_at)}
+          {#if synced?.last_synced_rev}
+            <span class="mono">{short(synced.last_synced_rev)}</span> · {ago(synced.last_synced_at)}
           {:else}<span class="muted">Not synced yet</span>{/if}
           {#if game.pending_upload}<span class="chip info">pending upload</span>{/if}
         </dd>

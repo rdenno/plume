@@ -97,10 +97,12 @@ pub struct GameRow {
     pub igdb_id: Option<i64>,
     pub steam_appid: Option<i64>,
     pub updated_at: i64,
+    /// Added by hand to keep its saves; no library folder, nothing to install.
+    pub save_only: bool,
 }
 
 const GAME_COLS: &str = "id, title, version, meta_json, manifest_hash, total_size, file_count, \
-                         cover_file, igdb_id, steam_appid, updated_at";
+                         cover_file, igdb_id, steam_appid, updated_at, save_only";
 
 pub async fn list_games(pool: &SqlitePool) -> sqlx::Result<Vec<GameRow>> {
     sqlx::query_as(&format!(
@@ -123,6 +125,59 @@ pub async fn game_exists(pool: &SqlitePool, id: &str) -> sqlx::Result<bool> {
         .fetch_one(pool)
         .await?;
     Ok(n > 0)
+}
+
+/// Remove a game and what is stored about it by id (files, metadata, save paths, launch
+/// choices). Save history, play time and achievements stay: they come back with the game.
+pub async fn delete_game_records(pool: &SqlitePool, id: &str) -> sqlx::Result<()> {
+    let mut tx = pool.begin().await?;
+    for table in [
+        "game_files",
+        "game_metadata",
+        "game_save_paths",
+        "detected_save_paths",
+        "game_launch",
+        "launch_pins",
+    ] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE game_id = ?"))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("DELETE FROM games WHERE id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+/// Add a save-only game (see [`plume_core::api::NewSaveOnlyGame`]): no files, an empty
+/// manifest. `false` when the id is taken.
+pub async fn insert_save_only_game(
+    pool: &SqlitePool,
+    id: &str,
+    title: &str,
+    meta: &plume_core::meta::GameMeta,
+    now: i64,
+) -> anyhow::Result<bool> {
+    let manifest = plume_core::manifest::GameManifest::new(id, None, Vec::new());
+    let r = sqlx::query(
+        "INSERT INTO games (id, title, version, meta_json, manifest_json, manifest_hash, \
+         total_size, file_count, cover_file, igdb_id, steam_appid, added_at, updated_at, save_only) \
+         VALUES (?, ?, NULL, ?, ?, ?, 0, 0, NULL, ?, ?, ?, ?, 1) ON CONFLICT(id) DO NOTHING",
+    )
+    .bind(id)
+    .bind(title)
+    .bind(serde_json::to_string(meta)?)
+    .bind(serde_json::to_string(&manifest)?)
+    .bind(&manifest.manifest_hash)
+    .bind(meta.igdb_id.map(|v| v as i64))
+    .bind(meta.steam_appid.map(|v| v as i64))
+    .bind(now)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() > 0)
 }
 
 pub async fn get_manifest_json(pool: &SqlitePool, id: &str) -> sqlx::Result<Option<String>> {

@@ -11,7 +11,9 @@ use plume_client::{
     MetadataMatchRequest, PlayOptions, PlayReport, Plume, ProgressSink, SavePathReport, SaveReach,
     SteamLauncher, SteamShortcutResult, SteamStatus, SyncOutcome,
 };
-use plume_core::api::{NewWishlistItem, SaveRevision, ScanReport, ServerInfo, WishlistItem};
+use plume_core::api::{
+    NewSaveOnlyGame, NewWishlistItem, SaveRevision, ScanReport, ServerInfo, WishlistItem,
+};
 use plume_core::sync::ConflictChoice;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -613,6 +615,21 @@ pub async fn wishlist_add(
 #[tauri::command]
 pub async fn wishlist_remove(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
     state.plume()?.wishlist_remove(id).await.map_err(err)
+}
+
+/// Add a game installed outside Plume (on Steam, say) whose saves Plume keeps.
+#[tauri::command]
+pub async fn save_only_add(
+    state: State<'_, AppState>,
+    game: NewSaveOnlyGame,
+) -> CmdResult<GameInfo> {
+    state.plume()?.save_only_add(game).await.map_err(err)
+}
+
+/// Forget a save-only game; its cloud saves stay on the server.
+#[tauri::command]
+pub async fn save_only_remove(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.plume()?.save_only_remove(&id).await.map_err(err)
 }
 
 /// The Discover store front (sections + categories). The frontend caches it for the session.

@@ -517,6 +517,32 @@ class Store {
     }
   }
 
+  /** Keep the saves of a game installed outside Plume (on Steam, say). Opens it on success. */
+  async addSaveOnly(title: string, steamAppid: number | null): Promise<boolean> {
+    try {
+      const info = await api.saveOnlyAdd({ title, steam_appid: steamAppid });
+      this.toast("success", `${info.title} added: Sync saves keeps its saves in Plume`);
+      await this.refresh();
+      this.selectedId = info.id;
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
+  }
+
+  /** Forget a save-only game. Its cloud saves stay on the server. */
+  async removeSaveOnly(id: string) {
+    try {
+      await api.saveOnlyRemove(id);
+      this.toast("success", "Removed. Its cloud saves stay on your server.");
+      this.games = this.games.filter((g) => g.info.id !== id);
+      if (this.selectedId === id) this.selectedId = null;
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
   async syncOnly(id: string) {
     this.activity[id] = { kind: "syncing", message: "Syncing saves…" };
     try {
