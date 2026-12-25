@@ -286,7 +286,7 @@ mod tests {
         let c =
             build_launch_command(&cfg(), "g", &m, Path::new("/lib/g"), Platform::Linux).unwrap();
         assert_eq!(c.mode, RunMode::Native(Platform::Linux));
-        assert_eq!(c.program, "/lib/g/run.sh");
+        assert_eq!(Path::new(&c.program), Path::new("/lib/g").join("run.sh"));
     }
 
     #[test]
@@ -317,8 +317,15 @@ PROTON_NO_ESYNC = "1"
         .unwrap();
         assert_eq!(c.mode, RunMode::Proton);
         assert_eq!(c.program, "umu-run");
-        assert_eq!(c.args, vec!["/lib/celeste/Celeste.exe", "--x"]);
-        assert_eq!(c.env["WINEPREFIX"], "/pfx/celeste");
+        assert_eq!(
+            Path::new(&c.args[0]),
+            Path::new("/lib/celeste").join("Celeste.exe")
+        );
+        assert_eq!(c.args[1..], ["--x"]);
+        assert_eq!(
+            Path::new(&c.env["WINEPREFIX"]),
+            Path::new("/pfx").join("celeste")
+        );
         assert_eq!(c.env["GAMEID"], "umu-504230");
         assert_eq!(c.env["PROTONPATH"], "GE-Proton9-20");
         assert_eq!(c.env["STORE"], "gog");
@@ -328,7 +335,10 @@ PROTON_NO_ESYNC = "1"
             c.cwd,
             PathBuf::from("/lib/celeste/Celeste.exe").parent().unwrap()
         );
-        assert_eq!(c.argv(), vec!["umu-run", "/lib/celeste/Celeste.exe", "--x"]);
+        assert_eq!(
+            c.argv(),
+            [c.program.clone(), c.args[0].clone(), c.args[1].clone()]
+        );
     }
 
     #[test]
