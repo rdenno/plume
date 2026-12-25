@@ -192,6 +192,10 @@ pub struct RuntimeStatus {
     pub error: Option<String>,
     /// A game (or the runtime's own settings) is open.
     pub running: bool,
+    /// The container's Wine prefix (holds `drive_c`), once set up.
+    pub windows_prefix: Option<String>,
+    /// The Windows user games run as in that prefix.
+    pub windows_user: Option<String>,
 }
 
 impl RuntimeStatus {
@@ -217,6 +221,32 @@ impl RuntimeStatus {
 
 pub async fn runtime_status(app: &AppHandle) -> Result<RuntimeStatus, String> {
     call(app, "runtimeStatus", json!({})).await
+}
+
+/// Tell the client where Windows games keep their files. The built-in runtime runs them in
+/// Plume's own storage, so their saves sync wherever they are; another app's are out of
+/// reach except inside the game folder.
+fn apply_windows_prefix(plume: &Plume, installed: &[(String, bool)], runtime: &RuntimeStatus) {
+    let builtin = matches!(
+        android::choose_runner(plume.config().android_compat_app.as_deref(), installed),
+        WindowsRunner::Builtin
+    );
+    let prefix = match (&runtime.windows_prefix, &runtime.windows_user) {
+        (Some(p), Some(u)) if builtin => Some((PathBuf::from(p), u.clone())),
+        _ => None,
+    };
+    plume.set_windows_prefix(prefix);
+}
+
+/// [`apply_windows_prefix`] with fresh answers from the device. Best effort.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub async fn refresh_windows_prefix(app: &AppHandle, plume: &Plume) {
+    let (Ok(installed), Ok(runtime)) =
+        (installed_compat_apps(app).await, runtime_status(app).await)
+    else {
+        return;
+    };
+    apply_windows_prefix(plume, &installed, &runtime);
 }
 
 /// Start setting up the runtime in the background (a no-op when it is ready or under way).
@@ -306,12 +336,14 @@ pub async fn status(app: &AppHandle, plume: &Plume) -> Result<AndroidStatus, Str
             }
         })
         .collect();
+    let runtime = runtime_status(app).await?;
+    apply_windows_prefix(plume, &installed, &runtime);
     Ok(AndroidStatus {
         storage_access: info.storage_access,
         can_install_packages: info.can_install_packages,
         library_dir: plume.config().library_dir,
         apps,
-        runtime: runtime_status(app).await?,
+        runtime,
     })
 }
 
@@ -495,6 +527,7 @@ async fn play_windows(
     if builtin.is_some() {
         ensure_runtime(app, id).await?;
     }
+    apply_windows_prefix(plume, &installed, &runtime_status(app).await?);
 
     let reach = plume.save_reach(id).await.map_err(|e| e.to_string())?;
     let sync = reach == SaveReach::Reachable && !skip_sync;

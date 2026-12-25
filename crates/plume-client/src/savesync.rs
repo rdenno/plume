@@ -30,6 +30,9 @@ pub(crate) struct GameCtx {
     /// Platform whose templates apply (`Windows` under Proton).
     pub platform: Platform,
     pub pctx: PathContext,
+    /// Save paths exist but this device cannot read them (a sandbox): "no roots" then does
+    /// not mean "nothing to upload".
+    pub hidden: bool,
 }
 
 /// Snapshot of the save files currently on disk.
@@ -167,8 +170,10 @@ impl Inner {
     pub(crate) async fn pre_sync(&self, g: &GameCtx, ui: &dyn SyncUi) -> Result<SyncOutcome> {
         if g.roots.is_empty() {
             // Nothing can be uploaded, so nothing is pending (an earlier, wrong save path may
-            // have left the flag set).
-            self.set_pending_upload(&g.id, false)?;
+            // have left the flag set), unless the paths are only out of reach right now.
+            if !g.hidden {
+                self.set_pending_upload(&g.id, false)?;
+            }
             return Ok(SyncOutcome::NoSavePaths);
         }
         ui.on_status(&g.id, "Checking cloud saves...");
@@ -316,7 +321,9 @@ impl Inner {
     /// Post-exit: upload if the saves changed since the last sync.
     pub(crate) async fn post_sync(&self, g: &GameCtx) -> Result<SyncOutcome> {
         if g.roots.is_empty() {
-            self.set_pending_upload(&g.id, false)?;
+            if !g.hidden {
+                self.set_pending_upload(&g.id, false)?;
+            }
             return Ok(SyncOutcome::NoSavePaths);
         }
         let local = self.local_saves(g).await?;

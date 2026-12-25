@@ -66,7 +66,7 @@ use crate::api::ApiClient;
 use crate::savesync::GameCtx;
 use crate::state::{State, StateStore};
 use plume_core::meta::GameMeta;
-use plume_core::savepath::{effective_templates, resolve_roots};
+use plume_core::savepath::{effective_templates, resolve_roots, PathContext};
 
 fn icon_type(path: &str) -> &'static str {
     let lower = path.to_ascii_lowercase();
@@ -109,6 +109,8 @@ pub(crate) struct Inner {
     sandboxed_saves: AtomicBool,
     /// When each game's pending save upload was last retried automatically.
     upload_retries: Mutex<HashMap<String, std::time::Instant>>,
+    /// Android: the readable Wine prefix Windows games run in (built-in runtime), and its user.
+    windows_prefix: RwLock<Option<(PathBuf, String)>>,
 }
 
 /// Minimum time between two automatic retries of one game's pending save upload.
@@ -248,11 +250,22 @@ impl Inner {
             .as_ref()
             .and_then(|i| saves::find_ludusavi(i, meta, title));
         let mut templates = effective_templates(meta, Some(set), platform, lud);
-        if self.sandboxed() {
+        let prefix = self.readable_prefix(platform);
+        let mut hidden = false;
+        if self.sandboxed() && prefix.is_none() {
+            hidden = !templates.is_empty();
             templates = android::templates_in_install_dir(templates);
+            hidden &= templates.is_empty();
         }
         let source = saves::template_source(meta, set, platform, lud.is_some());
-        let pctx = saves::path_context(&cfg, id, install_dir, mode);
+        let pctx = match prefix {
+            Some((prefix, user)) => {
+                let mut ctx = PathContext::wine(install_dir.to_path_buf(), cfg.home_dir(), prefix);
+                ctx.wine_user = user;
+                ctx
+            }
+            None => saves::path_context(&cfg, id, install_dir, mode),
+        };
         let roots = resolve_roots(&pctx, &templates);
         GameCtx {
             id: id.to_string(),
@@ -262,6 +275,7 @@ impl Inner {
             source,
             platform,
             pctx,
+            hidden,
         }
     }
 
@@ -311,6 +325,17 @@ impl Inner {
 
     fn sandboxed(&self) -> bool {
         self.sandboxed_saves.load(Ordering::Relaxed)
+    }
+
+    /// In a sandbox, the Wine prefix Windows saves of `platform` resolve in, when readable.
+    fn readable_prefix(&self, platform: Platform) -> Option<(PathBuf, String)> {
+        if !self.sandboxed() || platform != Platform::Windows {
+            return None;
+        }
+        self.windows_prefix
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn mode_for(&self, meta: &plume_core::meta::GameMeta) -> launch::RunMode {
@@ -484,6 +509,7 @@ impl Plume {
                 ach,
                 sandboxed_saves: AtomicBool::new(cfg!(target_os = "android")),
                 upload_retries: Mutex::new(HashMap::new()),
+                windows_prefix: RwLock::new(None),
             }),
         })
     }
@@ -492,6 +518,17 @@ impl Plume {
     /// read; games that save elsewhere are not synced at all. Always on for Android builds.
     pub fn set_sandboxed_saves(&self, on: bool) {
         self.inner.sandboxed_saves.store(on, Ordering::Relaxed);
+    }
+
+    /// The Wine prefix (the folder holding `drive_c`) and Windows user that Windows games run
+    /// with when this app runs them itself (Android's built-in runtime). Their saves then sync
+    /// wherever they are, not only inside the game folder. `None` when another app runs them.
+    pub fn set_windows_prefix(&self, prefix: Option<(PathBuf, String)>) {
+        *self
+            .inner
+            .windows_prefix
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = prefix;
     }
 
     /// Install record and launch metadata of an installed game (cached when offline).
@@ -508,7 +545,10 @@ impl Plume {
         let known = effective_templates(&meta, Some(&set), platform, None);
         Ok(if known.is_empty() {
             SaveReach::None
-        } else if self.inner.sandboxed() && android::templates_in_install_dir(known).is_empty() {
+        } else if self.inner.sandboxed()
+            && self.inner.readable_prefix(platform).is_none()
+            && android::templates_in_install_dir(known).is_empty()
+        {
             SaveReach::Sandboxed
         } else {
             SaveReach::Reachable
