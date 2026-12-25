@@ -115,15 +115,16 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs out/plume-arm64.apk
           sha256sum out/plume-arm64.apk | tee out/plume-arm64.apk.sha256
       - name: Check the built-in Windows runtime is packaged
+        # Reports go to the job's temp dir: everything in out/ is uploaded and published.
         run: |
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging out/plume-arm64.apk \
-            | grep -E "^(package|sdkVersion|targetSdkVersion|uses-permission)" | tee out/badging.txt
-          grep -q "targetSdkVersion:'28'" out/badging.txt || { echo "::error::the APK must target API 28"; exit 1; }
+            | grep -E "^(package|sdkVersion|targetSdkVersion|uses-permission)" | tee "$RUNNER_TEMP/badging.txt"
+          grep -q "targetSdkVersion:'28'" "$RUNNER_TEMP/badging.txt" || { echo "::error::the APK must target API 28"; exit 1; }
           unzip -l out/plume-arm64.apk 'assets/plume/unity6-ptrfix/version.dll' || { echo "::error::the Unity 6 pointer fix is missing"; exit 1; }
-          unzip -l out/plume-arm64.apk 'lib/arm64-v8a/*' | tee out/native-libs.txt
+          unzip -l out/plume-arm64.apk 'lib/arm64-v8a/*' | tee "$RUNNER_TEMP/native-libs.txt"
           for lib in winlator vortekrenderer virglrenderer gladiorenderer midihandler pulseaudio \
                      main_hook hook_impl file_redirect_hook gsl_alloc_hook c++_shared; do
-            grep -q "lib/arm64-v8a/lib$lib.so" out/native-libs.txt || { echo "::error::lib$lib.so is missing"; exit 1; }
+            grep -q "lib/arm64-v8a/lib$lib.so" "$RUNNER_TEMP/native-libs.txt" || { echo "::error::lib$lib.so is missing"; exit 1; }
           done
       - uses: actions/upload-artifact@v4
         with:
