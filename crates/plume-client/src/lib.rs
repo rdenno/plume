@@ -20,6 +20,7 @@
 mod achievements;
 pub mod android;
 mod api;
+mod autosync;
 pub mod config;
 mod detect;
 mod devices;
@@ -55,6 +56,7 @@ pub use plume_core::api::{
 pub use plume_core::meta::Platform;
 pub use plume_core::sync::ConflictChoice;
 
+pub use crate::autosync::AutoSyncEvent;
 pub use crate::config::{AppUpdates, Config};
 pub use crate::error::{Error, Result};
 pub use crate::steam::default_launcher;
@@ -109,6 +111,8 @@ pub(crate) struct Inner {
     sandboxed_saves: AtomicBool,
     /// When each game's pending save upload was last retried automatically.
     upload_retries: Mutex<HashMap<String, std::time::Instant>>,
+    /// What background save-sync passes remember between runs.
+    auto: Mutex<autosync::AutoSyncMemo>,
     /// Android: the readable Wine prefix Windows games run in (built-in runtime), and its user.
     windows_prefix: RwLock<Option<(PathBuf, String)>>,
 }
@@ -727,6 +731,7 @@ impl Plume {
                 ach,
                 sandboxed_saves: AtomicBool::new(cfg!(target_os = "android")),
                 upload_retries: Mutex::new(HashMap::new()),
+                auto: Mutex::new(autosync::AutoSyncMemo::default()),
                 windows_prefix: RwLock::new(None),
             }),
         })
@@ -874,6 +879,17 @@ impl Plume {
     /// `GET /api/v1/info` (works without a token).
     pub async fn server_info(&self) -> Result<ServerInfo> {
         self.inner.api().info().await
+    }
+
+    /// Something (a launch, install, uninstall or sync) is using a game in this process right
+    /// now: not the moment to restart the app.
+    pub fn busy(&self) -> bool {
+        !self
+            .inner
+            .busy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
     }
 
     /// All library games, merged with local install state. Games installed here that the

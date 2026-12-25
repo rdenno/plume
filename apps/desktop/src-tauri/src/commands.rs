@@ -215,7 +215,11 @@ pub async fn get_config(state: State<'_, AppState>) -> CmdResult<Config> {
 /// Persists the config, then verifies the server connection. The config is saved even when
 /// the connection test fails (the error is returned so the UI can show it).
 #[tauri::command]
-pub async fn save_config(state: State<'_, AppState>, mut config: Config) -> CmdResult<ServerInfo> {
+pub async fn save_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mut config: Config,
+) -> CmdResult<ServerInfo> {
     let plume = state.plume()?;
     // Not a setting: the form may have been opened before the id changed (Android).
     let current = plume.config();
@@ -225,6 +229,10 @@ pub async fn save_config(state: State<'_, AppState>, mut config: Config) -> CmdR
     plume.set_config(config).map_err(err)?;
     state.art.lock().map_err(err)?.clear();
     state.sync_now.notify_one();
+    #[cfg(desktop)]
+    crate::tray::settings_changed(&app);
+    #[cfg(mobile)]
+    let _ = app;
     plume
         .server_info()
         .await

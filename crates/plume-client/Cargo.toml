@@ -41,6 +41,10 @@ crc32fast = "1"
 fs4 = "0.13"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
+# Background save sync: is a game (run by Steam, say) running from its install folder?
+[target.'cfg(not(target_os = "android"))'.dependencies]
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+
 [dev-dependencies]
 plume-server.workspace = true
 axum.workspace = true

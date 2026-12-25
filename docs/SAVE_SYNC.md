@@ -86,7 +86,7 @@ offline progress is uploaded. If another device pushed in the meantime, it is a 
 A game installed some other way (a Steam copy, say) can keep its saves in Plume too: add it as a
 **save-only game** (`plume save-only add "Hades II" [--steam-appid 1145350]`, the "Saves only" box
 in the app's settings, or `POST /api/v1/save-only-games`). It is a game record with no library
-folder and no files: it is listed with `save_only: true` and a "Saves only" label, cannot be
+folder and no files: it is listed with `save_only: true` and a "No game files" label, cannot be
 installed, verified or launched, and syncs with `plume sync <id>` (or the app's Sync saves) like
 any game. Its save locations come from the server as below (matched by title and Steam app id).
 On the device, `<base>` is the folder Steam installed it to (found through Steam's
@@ -104,6 +104,25 @@ game Steam runs through Proton resolves Windows paths in Steam's prefix for it
 - `plume save-only remove <id>` (or `DELETE /api/v1/save-only-games/{id}`) forgets it. Its save
   history stays on the server (adding the same title again brings it back), and nothing on the
   device is touched.
+
+## Background sync (desktop app)
+
+While the desktop app runs (also hidden in the system tray, where closing its window leaves it
+when `run_in_tray` is on), it syncs saves in the background every minute when `auto_sync_saves`
+is on (default). It covers games installed here and save-only games this device has synced
+before, runs the same [decision](#decision-table) as the pre-launch sync, and does less of it,
+because no one is there to answer a question:
+
+| Decision | In the background |
+| --- | --- |
+| Upload | Once this device's save files are the same two passes in a row (the game stopped writing), and the game is not running from its install folder (when that folder is known). |
+| Download | Only for save-only games, only when this device's saves are unchanged since the last sync (or empty), and only when the game is known not to run: its Steam install folder is known and no process runs from it. Local saves are backed up first, as always. |
+| Conflict | Never resolved: a notification asks to press Sync saves. Said once per pair of revisions. |
+
+A game that a launch, install or sync is using, in this app or another Plume process (a
+`--play` session Steam started), is skipped until it is free. "Sync saves now" in the tray menu
+or Settings does a pass at once, without waiting for files to settle; everything else stays as
+careful. `Plume::auto_sync_pass` in `plume-client` is the same pass for other front ends.
 
 ## Finding save locations (automatic)
 

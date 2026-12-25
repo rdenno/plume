@@ -189,7 +189,9 @@ when offline, abort on save conflicts). Config keys for `config set`: `server_ur
 `device_name`, `library_dir`, `prefixes_dir`, `data_dir`, `umu_run`, `default_proton`,
 `ludusavi_manifest` (optional offline fallback; normally unneeded because the server owns the
 Ludusavi manifest), `download_concurrency`, `remote_manage` (`true`/`false`, default `false`),
-`galaxy_stand_in` (`true`/`false`: capture achievements of GOG builds, default `true`).
+`galaxy_stand_in` (`true`/`false`: capture achievements of GOG builds, default `true`),
+`app_updates` (`auto`/`ask`/`off`), `run_in_tray` and `auto_sync_saves` (desktop app, both
+default `true`).
 The config file lives in the platform config dir
 (`~/.config/plume/config.toml` on Linux); data (games, prefixes, `save-backups/`, `state.json`)
 in `~/.local/share/plume/`.
@@ -239,7 +241,10 @@ npm run tauri build     # installers
 Linux needs `webkit2gtk-4.1`, `libayatana-appindicator3`, `librsvg2` and `libxdo` development
 packages. Running Windows games on Linux requires `umu-run` on `PATH`. The app switches to a
 controller-first Big Picture layout on Steam Deck/SteamOS (or with `--big-picture`, F11, Select);
-`plume-desktop --play <id>` is the entry point for Steam shortcuts. See
+`plume-desktop --play <id>` is the entry point for Steam shortcuts. Closing the window keeps the
+app running in the system tray (Settings → Background: tray, start at login with `--tray`,
+background save sync, see [docs/SAVE_SYNC.md](docs/SAVE_SYNC.md#background-sync-desktop-app)),
+and a second start brings the running one forward. See
 [docs/STEAMOS.md](docs/STEAMOS.md).
 
 ## Repository layout
