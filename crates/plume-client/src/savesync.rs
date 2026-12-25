@@ -166,6 +166,9 @@ impl Inner {
     /// Pre-launch sync (also used by `sync_saves`). See `plume_core::sync::decide`.
     pub(crate) async fn pre_sync(&self, g: &GameCtx, ui: &dyn SyncUi) -> Result<SyncOutcome> {
         if g.roots.is_empty() {
+            // Nothing can be uploaded, so nothing is pending (an earlier, wrong save path may
+            // have left the flag set).
+            self.set_pending_upload(&g.id, false)?;
             return Ok(SyncOutcome::NoSavePaths);
         }
         ui.on_status(&g.id, "Checking cloud saves...");
@@ -313,11 +316,14 @@ impl Inner {
     /// Post-exit: upload if the saves changed since the last sync.
     pub(crate) async fn post_sync(&self, g: &GameCtx) -> Result<SyncOutcome> {
         if g.roots.is_empty() {
+            self.set_pending_upload(&g.id, false)?;
             return Ok(SyncOutcome::NoSavePaths);
         }
         let local = self.local_saves(g).await?;
         let last = self.read_state(|s| s.games.get(&g.id).and_then(|r| r.last_synced_rev.clone()));
         let Some(parent) = post_exit_upload(&local.revision, last.as_deref()) else {
+            // Unchanged since the last sync, or no saves at all: nothing left to upload.
+            self.set_pending_upload(&g.id, false)?;
             return Ok(SyncOutcome::UpToDate);
         };
         match self.push(g, parent.as_deref(), false).await {
