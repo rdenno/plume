@@ -49,6 +49,8 @@ jobs:
           npm ci
           npm run check
           npm run build
+      - name: Release scripts
+        run: node --test .github/scripts/updater-manifest.test.mjs
       - name: Tauri backend
         run: cargo build
         working-directory: apps/desktop/src-tauri

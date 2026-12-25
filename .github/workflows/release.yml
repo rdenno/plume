@@ -5,6 +5,12 @@ name: Release
 # patch number counted up from the last release of that MAJOR.MINOR: v0.1.0, v0.1.1, ... Raise
 # the version in Cargo.toml (e.g. to 0.2.0) to start a new series. Nothing is published unless
 # every build succeeds.
+#
+# Desktop self-update: with the TAURI_SIGNING_PRIVATE_KEY secret (and its password in
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD), the desktop bundles are signed and the release carries
+# `latest.json`, which installed apps poll. The public half of the key is `plugins.updater.pubkey`
+# in apps/desktop/src-tauri/tauri.conf.json. Without the secret, releases go out unsigned and
+# installed apps do not see them.
 on:
   push:
     branches: [main]
@@ -130,15 +136,30 @@ jobs:
           cache-dependency-path: apps/desktop/package-lock.json
       - name: Build
         working-directory: apps/desktop
+        env:
+          UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          UPDATER_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           npm ci
-          npm run tauri build
+          if [ -n "$UPDATER_KEY" ]; then
+            # Also writes `<bundle>.sig` next to each bundle, for latest.json.
+            export TAURI_SIGNING_PRIVATE_KEY="$UPDATER_KEY"
+            export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$UPDATER_KEY_PASSWORD"
+            npm run tauri -- build --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          else
+            echo "::notice::No TAURI_SIGNING_PRIVATE_KEY secret: desktop bundles are not signed for self-update."
+            npm run tauri build
+          fi
       - name: Collect bundles
         run: |
           mkdir -p out
           b=apps/desktop/src-tauri/target/release/bundle
           shopt -s nullglob
           for f in "$b"/msi/*.msi "$b"/nsis/*.exe "$b"/deb/*.deb "$b"/rpm/*.rpm "$b"/appimage/*.AppImage "$b"/dmg/*.dmg; do
+            cp "$f" out/
+          done
+          # Updater signatures (signed builds only), and the macOS app archive they cover.
+          for f in "$b"/*/*.sig "$b"/macos/*.app.tar.gz; do
             cp "$f" out/
           done
           ls -l out
@@ -163,10 +184,13 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Desktop update manifest
+        run: node .github/scripts/updater-manifest.mjs dist "$VERSION" "$GITHUB_REPOSITORY"
       - name: Name the APK and write checksums
         run: |
           cd dist
