@@ -47,19 +47,28 @@ pub struct Tray {
     /// Said once per run: "Plume is still running in the tray".
     told_hidden: AtomicBool,
     last: Mutex<String>,
+    /// The update version whose background install failed: not tried again on its own.
+    gave_up_on: Mutex<Option<String>>,
 }
 
-/// Started into the tray: by login (`--tray`), or by an update installed from the tray.
+fn marker(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let dir = app.path().app_local_data_dir().ok()?.join("updates");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join(BACK_TO_TRAY))
+}
+
+/// Started into the tray: by login (`--tray`), or by an update installed from the tray a
+/// moment ago (an older marker is left over from something else and ignored).
 pub fn start_hidden(app: &AppHandle) -> bool {
-    let marker = app
-        .path()
-        .app_local_data_dir()
-        .ok()
-        .map(|d| d.join("updates").join(BACK_TO_TRAY));
-    let once = marker
-        .as_ref()
-        .is_some_and(|m| std::fs::remove_file(m).is_ok());
-    once || std::env::args().any(|a| a == TRAY_ARG)
+    let fresh = marker(app).is_some_and(|m| {
+        let age = std::fs::metadata(&m)
+            .and_then(|md| md.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok());
+        let removed = std::fs::remove_file(&m).is_ok();
+        removed && age.is_some_and(|a| a < Duration::from_secs(10 * 60))
+    });
+    fresh || std::env::args().any(|a| a == TRAY_ARG)
 }
 
 fn config(app: &AppHandle) -> Option<Config> {
@@ -81,6 +90,9 @@ pub fn show_main(app: &AppHandle) {
 fn quit(app: &AppHandle) {
     if let Some(t) = app.try_state::<Tray>() {
         t.quitting.store(true, Ordering::SeqCst);
+    }
+    if let Some(m) = marker(app) {
+        let _ = std::fs::remove_file(m);
     }
     app.exit(0);
 }
@@ -145,6 +157,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
         quitting: AtomicBool::new(false),
         told_hidden: AtomicBool::new(false),
         last: Mutex::new(String::new()),
+        gave_up_on: Mutex::new(None),
     });
 
     let handle = app.handle().clone();
@@ -175,8 +188,6 @@ pub fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) 
             "It keeps syncing your saves from the tray. Quit it from the tray icon's menu.",
         );
     }
-    // Sitting in the tray is the moment for a waiting update.
-    maybe_install_update(app);
 }
 
 /// A second start of Plume (Start menu, desktop icon) shows this one instead.
@@ -227,7 +238,8 @@ fn spawn_sync(app: AppHandle) {
         tokio::time::sleep(FIRST_PASS_AFTER).await;
         loop {
             pass(&app).await;
-            maybe_install_update(&app);
+            // After a pass, never during one: sitting in the tray is the moment for an update.
+            maybe_install_update(&app).await;
             let tray = app.state::<Tray>();
             tokio::select! {
                 () = tokio::time::sleep(PASS_EVERY) => {}
@@ -308,15 +320,13 @@ fn on_update_state(app: &AppHandle) {
     };
     let _ = t.update.set_text(text);
     let _ = t.update.set_enabled(enabled);
-    if u.phase == Phase::Ready {
-        maybe_install_update(app);
-    }
 }
 
 /// In automatic mode, a downloaded update installs while Plume sits unused in the tray (its
-/// window hidden, nothing installing) and comes back to the tray; otherwise it waits for quit
-/// or the menu, as before.
-fn maybe_install_update(app: &AppHandle) {
+/// window hidden, no game launched, installed or synced by it, none started from Steam through
+/// it) and comes back to the tray; otherwise it waits for quit or the menu, as before. Called
+/// from the sync loop between passes. A version whose install failed is left to the user.
+async fn maybe_install_update(app: &AppHandle) {
     let u = updater::state(app);
     if u.phase != Phase::Ready
         || u.mode != AppUpdates::Auto
@@ -324,41 +334,45 @@ fn maybe_install_update(app: &AppHandle) {
     {
         return;
     }
+    let tray = app.state::<Tray>();
+    if tray
+        .gave_up_on
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_deref()
+        == u.version.as_deref()
+    {
+        return;
+    }
     if main_window(app).is_some_and(|w| w.is_visible().unwrap_or(true)) {
         return;
     }
     let state = app.state::<AppState>();
-    if !state
+    let installing = !state
         .installs
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .is_empty()
-    {
+        .is_empty();
+    if installing || state.plume().is_ok_and(|p| p.busy()) {
         return;
     }
-    if let Some(marker) = app
-        .path()
-        .app_local_data_dir()
-        .ok()
-        .map(|d| d.join("updates"))
-    {
-        let _ = std::fs::create_dir_all(&marker);
-        let _ = std::fs::write(marker.join(BACK_TO_TRAY), b"");
+    let m = marker(app);
+    if let Some(m) = &m {
+        let _ = std::fs::write(m, b"");
     }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        // Refused (a game started from Steam is running, say): tried again next pass.
-        if updater::install_and_restart(&app).await.is_err() {
-            if let Some(m) = app
-                .path()
-                .app_local_data_dir()
-                .ok()
-                .map(|d| d.join("updates").join(BACK_TO_TRAY))
-            {
-                let _ = std::fs::remove_file(m);
+    // Refused (a game started from Steam is running, say) or failed: the marker goes.
+    if let Err(e) = updater::install_and_restart(app).await {
+        if let Some(m) = &m {
+            let _ = std::fs::remove_file(m);
+        }
+        eprintln!("plume: background update install did not happen: {e}");
+        if updater::state(app).phase == Phase::Ready {
+            // Not refused for a running game: it failed. Leave this version to the user.
+            if !e.contains("still running") {
+                *tray.gave_up_on.lock().unwrap_or_else(|e| e.into_inner()) = u.version.clone();
             }
         }
-    });
+    }
 }
 
 #[tauri::command]

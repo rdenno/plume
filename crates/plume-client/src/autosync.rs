@@ -23,11 +23,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use plume_core::api::GameInfo;
-use plume_core::sync::{decide, ConflictChoice, RemoteState, SyncDecision, SyncInput};
+use plume_core::bundle::EMPTY_REV;
+use plume_core::sync::{decide, RemoteState, SyncDecision, SyncInput};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::types::{FixedUi, SyncOutcome};
+use crate::savesync::PushResult;
 use crate::{steam, BusyGuard, Inner, Plume};
 
 /// What a background pass did that someone may want to know about.
@@ -105,13 +106,26 @@ impl Processes {
     /// `None` when that cannot be told.
     fn any_under(&self, dir: &Path) -> Option<bool> {
         let list = self.0.as_ref()?;
-        let d = norm(&dir.to_string_lossy());
-        let d = d.trim_end_matches('/');
-        if d.len() < 4 {
-            return None;
+        // Also the folder's real path: processes show resolved paths (on SteamOS
+        // `~/.steam/steam` is a link to `~/.local/share/Steam`).
+        let mut dirs = vec![norm(&dir.to_string_lossy())];
+        if let Ok(real) = std::fs::canonicalize(dir) {
+            let real = real.to_string_lossy();
+            dirs.push(norm(real.strip_prefix(r"\\?\").unwrap_or(&real)));
         }
-        let prefix = format!("{d}/");
-        Some(list.iter().any(|p| p.contains(&prefix) || p == d))
+        let mut known = false;
+        for d in &dirs {
+            let d = d.trim_end_matches('/');
+            if d.len() < 4 {
+                continue;
+            }
+            known = true;
+            let prefix = format!("{d}/");
+            if list.iter().any(|p| p.contains(&prefix) || p == d) {
+                return Some(true);
+            }
+        }
+        known.then_some(false)
     }
 }
 
@@ -119,7 +133,8 @@ impl Processes {
 /// Windows.
 fn norm(p: &str) -> String {
     let mut s = p.replace('\\', "/");
-    if s.len() > 2 && s[..2].eq_ignore_ascii_case("z:") && s.as_bytes()[2] == b'/' {
+    let b = s.as_bytes();
+    if b.len() > 2 && b[0].eq_ignore_ascii_case(&b'z') && b[1] == b':' && b[2] == b'/' {
         s = s[2..].to_string();
     }
     if cfg!(windows) {
@@ -175,7 +190,6 @@ impl Plume {
                 });
             installed.chain(save_only).collect()
         });
-        let mut processes: Option<Processes> = None;
         let mut events = Vec::new();
         for mut c in candidates {
             let Some(info) = by_id.get(c.id.as_str()) else {
@@ -188,7 +202,7 @@ impl Plume {
                     .and_then(|appid| steam::steam_app(&home, appid))
                     .and_then(|app| app.install_dir);
             }
-            match self.auto_sync_one(&c, info, &mut processes, now).await {
+            match self.auto_sync_one(&c, info, now).await {
                 Ok(Some(ev)) => events.push(ev),
                 Ok(None) => {}
                 Err(Error::Unreachable(_)) => break,
@@ -211,7 +225,6 @@ impl Plume {
         &self,
         c: &Candidate,
         info: &GameInfo,
-        processes: &mut Option<Processes>,
         now: bool,
     ) -> Result<Option<AutoSyncEvent>> {
         // Running from Plume, being installed or synced (here or in another Plume process).
@@ -239,73 +252,84 @@ impl Plume {
             last_synced_rev: last.clone(),
             remote,
         });
-        let mut running = |dir: &Option<PathBuf>| -> Option<bool> {
-            let dir = dir.as_deref()?;
-            processes.get_or_insert_with(Processes::take).any_under(dir)
+        // A fresh look each time: right before acting is what counts.
+        let running = |dir: &Option<PathBuf>| -> Option<bool> {
+            Processes::take().any_under(dir.as_deref()?)
         };
+        let conflict = |local: &str, remote: &str| {
+            self.inner
+                .report_once(&c.id, &format!("conflict:{local}:{remote}"))
+                .then(|| AutoSyncEvent::Conflict {
+                    game_id: c.id.clone(),
+                    title: c.title.clone(),
+                })
+        };
+        // Act on exactly what was decided: the files are read again right before anything is
+        // written, and anything that changed waits for the next pass.
         match decision {
             SyncDecision::UpToDate { .. } | SyncDecision::OfflineWarning => {
                 self.inner.forget_report(&c.id);
-                return Ok(None);
+                Ok(None)
             }
             SyncDecision::Conflict {
                 local_rev,
                 remote_rev,
-            } => {
-                return Ok(self
-                    .inner
-                    .report_once(&c.id, &format!("conflict:{local_rev}:{remote_rev}"))
-                    .then(|| AutoSyncEvent::Conflict {
-                        game_id: c.id.clone(),
-                        title: c.title.clone(),
-                    }));
-            }
-            SyncDecision::Push { .. } => {
+            } => Ok(conflict(&local_rev, &remote_rev)),
+            SyncDecision::Push { local_rev, parent } => {
                 if !stable || running(&c.install_dir) == Some(true) {
                     return Ok(None);
                 }
+                if self.inner.local_saves(&ctx).await?.revision != local_rev {
+                    return Ok(None);
+                }
+                match self.inner.push(&ctx, parent.as_deref(), false).await? {
+                    PushResult::Done(resp) => {
+                        let revision = resp.revision.revision_id;
+                        self.inner.record_synced(&c.id, &revision)?;
+                        self.inner.remember_local(&c.id, &revision);
+                        Ok(Some(AutoSyncEvent::Uploaded {
+                            game_id: c.id.clone(),
+                            title: c.title.clone(),
+                            revision,
+                        }))
+                    }
+                    // The cloud moved on since the listing: both sides changed.
+                    PushResult::Conflict(head) => {
+                        let head = head.map(|h| h.revision_id).unwrap_or_default();
+                        Ok(conflict(&local_rev, &head))
+                    }
+                    PushResult::Unreachable => {
+                        Err(Error::Unreachable("lost the server while uploading".into()))
+                    }
+                }
             }
-            SyncDecision::Pull { .. } => {
+            SyncDecision::Pull { remote_rev } => {
                 if !c.save_only || !stable || running(&c.install_dir) != Some(false) {
                     return Ok(None);
                 }
+                let bytes = self.inner.api().get_bundle(&c.id, &remote_rev).await?;
+                // The download took a while: nothing may have started or written meanwhile.
+                if running(&c.install_dir) != Some(false)
+                    || self.inner.local_saves(&ctx).await?.revision != local
+                {
+                    return Ok(None);
+                }
+                if local != EMPTY_REV {
+                    self.inner.backup_local(&ctx).await?;
+                }
+                self.inner
+                    .apply_downloaded(&ctx, &remote_rev, bytes)
+                    .await?;
+                self.inner.record_synced(&c.id, &remote_rev)?;
+                // The files just changed on purpose: not a local change to upload.
+                self.inner.remember_local(&c.id, &remote_rev);
+                Ok(Some(AutoSyncEvent::Downloaded {
+                    game_id: c.id.clone(),
+                    title: c.title.clone(),
+                    revision: remote_rev,
+                }))
             }
         }
-        // The same steps as "Sync saves", with every question answered "not now".
-        let ui = FixedUi {
-            launch_offline: false,
-            conflict: ConflictChoice::Cancel,
-        };
-        let outcome = self.inner.pre_sync(&ctx, &ui).await?;
-        Ok(match outcome {
-            SyncOutcome::Pushed { revision } => {
-                self.inner.remember_local(&c.id, &revision);
-                Some(AutoSyncEvent::Uploaded {
-                    game_id: c.id.clone(),
-                    title: c.title.clone(),
-                    revision,
-                })
-            }
-            SyncOutcome::Pulled { revision } => {
-                // The files just changed on purpose: not a local change to upload.
-                self.inner.remember_local(&c.id, &revision);
-                Some(AutoSyncEvent::Downloaded {
-                    game_id: c.id.clone(),
-                    title: c.title.clone(),
-                    revision,
-                })
-            }
-            // The cloud moved on between the listing and the upload.
-            SyncOutcome::Cancelled => {
-                self.inner
-                    .report_once(&c.id, "conflict")
-                    .then(|| AutoSyncEvent::Conflict {
-                        game_id: c.id.clone(),
-                        title: c.title.clone(),
-                    })
-            }
-            _ => None,
-        })
     }
 }
 
@@ -356,5 +380,9 @@ mod tests {
         // Too short to mean anything, or no process list: unknown, never "not running".
         assert_eq!(ps.any_under(Path::new("/")), None);
         assert_eq!(Processes(None).any_under(hades), None);
+        // Any argument, in any script, is safe to compare.
+        for arg in ["日本語", "🎮x", "z", "Z:", "é/"] {
+            let _ = norm(arg);
+        }
     }
 }

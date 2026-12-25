@@ -881,6 +881,17 @@ impl Plume {
         self.inner.api().info().await
     }
 
+    /// Something (a launch, install, uninstall or sync) is using a game in this process right
+    /// now: not the moment to restart the app.
+    pub fn busy(&self) -> bool {
+        !self
+            .inner
+            .busy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    }
+
     /// All library games, merged with local install state. Games installed here that the
     /// server no longer has come last, marked [`GameView::removed_from_server`].
     pub async fn list_games(&self) -> Result<Vec<GameView>> {

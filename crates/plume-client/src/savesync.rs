@@ -43,7 +43,7 @@ pub(crate) struct LocalSaves {
     newest_mtime: Option<i64>,
 }
 
-enum PushResult {
+pub(crate) enum PushResult {
     Done(SaveUploadResponse),
     Conflict(Option<Box<SaveRevision>>),
     Unreachable,
@@ -75,7 +75,7 @@ impl Inner {
         .await
     }
 
-    fn record_synced(&self, id: &str, revision: &str) -> Result<()> {
+    pub(crate) fn record_synced(&self, id: &str, revision: &str) -> Result<()> {
         self.with_state(|s| {
             // "Nothing synced yet" is represented as None, never as the empty revision:
             // the server has no such parent.
@@ -103,7 +103,7 @@ impl Inner {
     }
 
     /// Back up the current local saves to `save-backups/<id>/`.
-    async fn backup_local(&self, g: &GameCtx) -> Result<()> {
+    pub(crate) async fn backup_local(&self, g: &GameCtx) -> Result<()> {
         let cfg = self.cfg();
         let roots = g.roots.clone();
         let id = g.id.clone();
@@ -135,6 +135,16 @@ impl Inner {
     /// Download revision `remote_rev` and replace the local saves with it.
     async fn pull(&self, g: &GameCtx, remote_rev: &str) -> Result<()> {
         let bytes = self.api().get_bundle(&g.id, remote_rev).await?;
+        self.apply_downloaded(g, remote_rev, bytes).await
+    }
+
+    /// Replace the local saves with a downloaded bundle of revision `remote_rev`.
+    pub(crate) async fn apply_downloaded(
+        &self,
+        g: &GameCtx,
+        remote_rev: &str,
+        bytes: Vec<u8>,
+    ) -> Result<()> {
         let roots = g.roots.clone();
         let expected = remote_rev.to_string();
         blocking(move || {
@@ -157,7 +167,12 @@ impl Inner {
         .await
     }
 
-    async fn push(&self, g: &GameCtx, parent: Option<&str>, force: bool) -> Result<PushResult> {
+    pub(crate) async fn push(
+        &self,
+        g: &GameCtx,
+        parent: Option<&str>,
+        force: bool,
+    ) -> Result<PushResult> {
         let roots = g.roots.clone();
         let bundle = blocking(move || Ok(create_bundle(&roots)?)).await?;
         let revision = bundle.revision.clone();

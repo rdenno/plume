@@ -189,3 +189,51 @@ async fn never_downloads_without_knowing_the_game_is_not_running() {
         .unwrap();
     assert!(matches!(pulled, SyncOutcome::Pulled { .. }), "{pulled:?}");
 }
+
+/// A stand-in for the game: a harmless system program copied into the install folder.
+fn run_from(dir: &Path) -> std::process::Child {
+    #[cfg(windows)]
+    let (src, args) = (
+        PathBuf::from(r"C:\Windows\System32\PING.EXE"),
+        vec!["-n", "60", "127.0.0.1"],
+    );
+    #[cfg(not(windows))]
+    let (src, args) = (PathBuf::from("/bin/sleep"), vec!["60"]);
+    let exe = dir.join(src.file_name().unwrap());
+    std::fs::copy(&src, &exe).unwrap();
+    std::process::Command::new(&exe)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn never_downloads_while_the_game_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let t = tmp.path();
+    let (pc, deck) = two_devices(t, true).await;
+    write(&save_file(t, "pc"), "chapter 3");
+    pc.auto_sync_pass().await.unwrap();
+    assert_eq!(kinds(&pc.auto_sync_pass().await.unwrap()), ["uploaded"]);
+
+    let game = t.join("deck/home/.steam/steam/steamapps/common/Hollow Test");
+    let mut running = run_from(&game);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    for _ in 0..3 {
+        assert!(deck.auto_sync_pass().await.unwrap().is_empty());
+    }
+    assert_eq!(
+        std::fs::read_to_string(save_file(t, "deck")).unwrap(),
+        "chapter 2"
+    );
+    running.kill().unwrap();
+    running.wait().unwrap();
+
+    // Once it has exited, the newer saves come down.
+    assert_eq!(kinds(&deck.auto_sync_pass().await.unwrap()), ["downloaded"]);
+    assert_eq!(
+        std::fs::read_to_string(save_file(t, "deck")).unwrap(),
+        "chapter 3"
+    );
+}
