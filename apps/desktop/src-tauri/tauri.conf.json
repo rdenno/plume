@@ -41,7 +41,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "UNCONFIGURED: replace with the updater public key (tauri signer generate), see src/updater.rs",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYwQzcxNkM5OEZENEM1MjMKUldRanhkU1B5UmJIWVA5bU1raFJZVUhhZnM4M0ZnSzZqZFpSTFBTb1ljNms4RGtONjVKYk5mQ1YK",
       "endpoints": ["https://github.com/rdenno/plume/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }
