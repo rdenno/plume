@@ -81,6 +81,8 @@ pub fn run() {
             commands::exit_app,
             commands::wishlist,
             commands::wishlist_add,
+            commands::save_only_add,
+            commands::save_only_remove,
             commands::wishlist_remove,
             commands::discover_home,
             commands::discover_browse,

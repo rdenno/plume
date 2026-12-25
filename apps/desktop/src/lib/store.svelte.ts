@@ -554,6 +554,72 @@ class Store {
     }
   }
 
+  /** Keep the saves of a game installed outside Plume (on Steam, say). Opens it on success. */
+  async addSaveOnly(title: string, steamAppid: number | null): Promise<boolean> {
+    try {
+      const info = await api.saveOnlyAdd({ title, steam_appid: steamAppid });
+      this.toast("success", `${info.title} added: Sync saves keeps its saves in Plume`);
+      await this.refresh();
+      this.selectedId = info.id;
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
+  }
+
+  /** The wishlist item asking for a save-only game's files, if there is one (same store id,
+   *  or the same title). Load the wishlist first. */
+  wishFor(info: GameInfo): WishlistItem | null {
+    const steam = info.meta.steam_appid ?? info.metadata?.steam_appid ?? null;
+    const igdb = info.meta.igdb_id ?? info.metadata?.igdb_id ?? null;
+    const loose = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const title = loose(info.title);
+    return (
+      this.wishlist.find(
+        (w) =>
+          (steam != null && w.steam_appid === steam) ||
+          (igdb != null && w.igdb_id === igdb) ||
+          w.game_id === info.id ||
+          loose(w.title) === title,
+      ) ?? null
+    );
+  }
+
+  /** Put a save-only game on the wishlist, so its files are fetched for Plume, or take it off.
+   *  When the files arrive under the same id they take the save-only record over, saves and all. */
+  async toggleWishFor(info: GameInfo) {
+    const w = this.wishFor(info);
+    try {
+      if (w) {
+        await api.wishlistRemove(w.id);
+        this.toast("info", `Removed ${info.title} from your wishlist`);
+      } else {
+        await api.wishlistAdd({
+          title: info.title,
+          steam_appid: info.meta.steam_appid ?? info.metadata?.steam_appid ?? null,
+          igdb_id: info.meta.igdb_id ?? info.metadata?.igdb_id ?? null,
+        });
+        this.toast("success", `Added ${info.title} to your wishlist: its saves stay with it when the files arrive`);
+      }
+    } catch (e) {
+      this.fail(e);
+    }
+    await this.loadWishlist();
+  }
+
+  /** Forget a save-only game. Its cloud saves stay on the server. */
+  async removeSaveOnly(id: string) {
+    try {
+      await api.saveOnlyRemove(id);
+      this.toast("success", "Removed. Its cloud saves stay on your server.");
+      this.games = this.games.filter((g) => g.info.id !== id);
+      if (this.selectedId === id) this.selectedId = null;
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
   async syncOnly(id: string) {
     this.activity[id] = { kind: "syncing", message: "Syncing saves…" };
     try {

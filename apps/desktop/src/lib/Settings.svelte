@@ -32,6 +32,23 @@
   const installedIds = $derived(store.games.filter((g) => g.install).map((g) => g.info.id));
   // Games the server deleted have no artwork to add with; they can still be taken out of Steam.
   const addableIds = $derived(store.games.filter((g) => g.install && !g.removed_from_server).map((g) => g.info.id));
+  // A game installed outside Plume whose saves Plume should keep.
+  let soTitle = $state("");
+  let soAppid = $state("");
+  let soAdding = $state(false);
+
+  async function addSaveOnly() {
+    const title = soTitle.trim();
+    if (!title || soAdding) return;
+    const appid = /^\d+$/.test(soAppid.trim()) ? Number(soAppid.trim()) : null;
+    soAdding = true;
+    if (await store.addSaveOnly(title, appid)) {
+      soTitle = "";
+      soAppid = "";
+      store.view = "library";
+    }
+    soAdding = false;
+  }
 
   $effect(() => {
     if (!store.needsSetup() && !store.android) void store.loadSteam();
@@ -172,6 +189,19 @@
         <label class="field"><span>Download concurrency</span>
           <input type="number" min="1" max="16" bind:value={draft.download_concurrency} />
         </label>
+      </fieldset>
+      {/if}
+
+      {#if !store.android && !store.needsSetup()}
+      <fieldset>
+        <legend>Add a game without its files</legend>
+        <p class="muted small flat">Keep the saves of a game installed outside Plume, on Steam for example. It shows in your library with a Sync saves button; nothing is downloaded. The Steam app id helps find where it saves.</p>
+        <div class="addrow">
+          <input bind:value={soTitle} placeholder="Game title, e.g. Hades II" aria-label="Game title"
+            onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addSaveOnly(); } }} />
+          <input class="appid" bind:value={soAppid} inputmode="numeric" placeholder="Steam app id (optional)" aria-label="Steam app id" />
+          <button type="button" class="btn" disabled={!soTitle.trim() || soAdding} onclick={addSaveOnly}>{soAdding ? "Adding…" : "Add"}</button>
+        </div>
       </fieldset>
       {/if}
 
@@ -337,6 +367,9 @@
   .path { font-family: ui-monospace, monospace; }
   .warnbox { margin: 0; background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn); border-radius: calc(8px * var(--rs)); padding: 8px 12px; font-size: 13px; }
   .adv summary { cursor: pointer; color: var(--muted); margin-bottom: 10px; }
+  .flat { margin: 0; }
+  .addrow { display: flex; gap: 8px; align-items: center; }
+  .addrow .appid { max-width: 200px; }
   .choices { display: grid; gap: 8px; }
   .choice { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; cursor: pointer; border: 1px solid var(--line); border-radius: calc(10px * var(--rs)); background: var(--panel); }
   .choice.on { border-color: var(--accent); background: var(--panel-2); }

@@ -8,7 +8,7 @@ use plume_core::meta::GameMeta;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::types::InstallRecord;
+use crate::types::{InstallRecord, SaveSyncRecord};
 
 /// Cached facts about an installed file, so re-verification can skip hashing unchanged files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +46,22 @@ pub(crate) struct State {
     /// part-way. They are resumed with what is already on disk.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub installing: BTreeMap<String, PendingInstall>,
+    /// Sync state of save-only games (installed some other way) by game id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub save_only: BTreeMap<String, SaveSyncRecord>,
+}
+
+impl State {
+    /// Save revision this device last synced for a game, installed or save-only.
+    pub fn last_synced_rev(&self, id: &str) -> Option<String> {
+        match self.games.get(id) {
+            Some(r) => r.last_synced_rev.clone(),
+            None => self
+                .save_only
+                .get(id)
+                .and_then(|r| r.last_synced_rev.clone()),
+        }
+    }
 }
 
 /// An install or verify under way.

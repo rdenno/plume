@@ -90,6 +90,11 @@ pub struct GameInfo {
     /// ProtonDB and Steam Deck ratings, when the game has a Steam app id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linux_compat: Option<LinuxCompat>,
+    /// A save-only game (`POST /api/v1/save-only-games`): installed some other way (a Steam
+    /// copy, say), with only its saves in Plume. It has no files: nothing to install, verify
+    /// or launch, but its saves sync like any game's.
+    #[serde(default)]
+    pub save_only: bool,
     /// Unix seconds of last (re)scan that changed this game.
     pub updated_at: i64,
 }
@@ -514,6 +519,17 @@ pub struct WebhookInfo {
     pub has_secret: bool,
     /// `config` (plume.toml) or `api`.
     pub source: String,
+}
+
+/// `POST /api/v1/save-only-games`: keep the saves of a game installed some other way. Its id
+/// comes from the title, like a library folder's; the ids help match metadata and save paths.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NewSaveOnlyGame {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steam_appid: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub igdb_id: Option<u64>,
 }
 
 /// `POST /api/v1/wishlist`.

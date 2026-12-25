@@ -77,10 +77,15 @@ impl Inner {
 
     fn record_synced(&self, id: &str, revision: &str) -> Result<()> {
         self.with_state(|s| {
+            // "Nothing synced yet" is represented as None, never as the empty revision:
+            // the server has no such parent.
+            let rev = (revision != EMPTY_REV).then(|| revision.to_string());
             if let Some(r) = s.games.get_mut(id) {
-                // "Nothing synced yet" is represented as None, never as the empty revision:
-                // the server has no such parent.
-                r.last_synced_rev = (revision != EMPTY_REV).then(|| revision.to_string());
+                r.last_synced_rev = rev;
+                r.last_synced_at = Some(now());
+                r.pending_upload = false;
+            } else if let Some(r) = s.save_only.get_mut(id) {
+                r.last_synced_rev = rev;
                 r.last_synced_at = Some(now());
                 r.pending_upload = false;
             }
@@ -90,6 +95,8 @@ impl Inner {
     pub(crate) fn set_pending_upload(&self, id: &str, pending: bool) -> Result<()> {
         self.with_state(|s| {
             if let Some(r) = s.games.get_mut(id) {
+                r.pending_upload = pending;
+            } else if let Some(r) = s.save_only.get_mut(id) {
                 r.pending_upload = pending;
             }
         })
@@ -178,7 +185,7 @@ impl Inner {
         }
         ui.on_status(&g.id, "Checking cloud saves...");
         let local = self.local_saves(g).await?;
-        let last = self.read_state(|s| s.games.get(&g.id).and_then(|r| r.last_synced_rev.clone()));
+        let last = self.read_state(|s| s.last_synced_rev(&g.id));
         let remote: Option<Option<SaveRevision>> = match self.api().latest_save(&g.id).await {
             Ok(r) => Some(r),
             Err(Error::Unreachable(msg)) => {
@@ -327,7 +334,7 @@ impl Inner {
             return Ok(SyncOutcome::NoSavePaths);
         }
         let local = self.local_saves(g).await?;
-        let last = self.read_state(|s| s.games.get(&g.id).and_then(|r| r.last_synced_rev.clone()));
+        let last = self.read_state(|s| s.last_synced_rev(&g.id));
         let Some(parent) = post_exit_upload(&local.revision, last.as_deref()) else {
             // Unchanged since the last sync, or no saves at all: nothing left to upload.
             self.set_pending_upload(&g.id, false)?;

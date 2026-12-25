@@ -81,6 +81,30 @@ the server back, `local != last_synced` and `remote == last_synced` is a push (r
 offline progress is uploaded. If another device pushed in the meantime, it is a conflict (row 5).
 `plume sync <id>` runs the same logic without launching.
 
+## Save-only games
+
+A game installed some other way (a Steam copy, say) can keep its saves in Plume too: add it as a
+**save-only game** (`plume save-only add "Hades II" [--steam-appid 1145350]`, the "Saves only" box
+in the app's settings, or `POST /api/v1/save-only-games`). It is a game record with no library
+folder and no files: it is listed with `save_only: true` and a "Saves only" label, cannot be
+installed, verified or launched, and syncs with `plume sync <id>` (or the app's Sync saves) like
+any game. Its save locations come from the server as below (matched by title and Steam app id).
+On the device, `<base>` is the folder Steam installed it to (found through Steam's
+`appmanifest_<appid>.acf`; without one, templates under `<base>` are skipped), and on Linux a
+game Steam runs through Proton resolves Windows paths in Steam's prefix for it
+(`steamapps/compatdata/<appid>/pfx`). This device's sync state is kept in `state.json`
+(`save_only`).
+
+- Its id comes from the title like a library folder's (`Hades II` -> `hades-ii`). Adding one for
+  a game that is in the library already (same id, or a library game matching its title or ids)
+  is refused: that game's saves sync already.
+- Scans never remove it. A library folder that later gets the same id takes the record over: the
+  game becomes a normal library game and keeps its save history, metadata and match. A device
+  that synced it as save-only carries its sync state over when it installs it.
+- `plume save-only remove <id>` (or `DELETE /api/v1/save-only-games/{id}`) forgets it. Its save
+  history stays on the server (adding the same title again brings it back), and nothing on the
+  device is touched.
+
 ## Finding save locations (automatic)
 
 Saves are described as portable templates (`<winAppData>/Celeste/Saves`, `<xdgConfig>/StardewValley/Saves`).

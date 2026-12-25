@@ -51,6 +51,12 @@ pub enum Error {
     /// The game is not installed on this device.
     #[error("game '{0}' is not installed (run `plume install {0}`)")]
     NotInstalled(String),
+    /// A save-only game: installed some other way, with only its saves in Plume.
+    #[error(
+        "'{0}' is a save-only game: Plume keeps its saves but has no files to install, verify \
+         or launch; start it where it is installed and sync its saves with `plume sync {0}`"
+    )]
+    SaveOnly(String),
     /// Another install/verify/play/sync is already running for this game.
     #[error("game '{0}' is busy: another operation is already running")]
     Busy(String),

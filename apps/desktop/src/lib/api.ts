@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  ActiveInstall, Config, ServerInfo, GameView, SaveRevision, WishlistItem, NewWishlistItem,
+  ActiveInstall, Config, ServerInfo, GameView, SaveRevision, WishlistItem, NewWishlistItem, NewSaveOnlyGame,
   ScanReport, ConflictChoice, PlayReport, SyncOutcome, ArtKind, GameInfo, MetadataCandidate,
   MetadataMatchRequest, SavePathReport, SteamStatus, SteamShortcutResult, LaunchArgs,
   AndroidStatus, RuntimeStatus, SaveReach, BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
@@ -46,6 +46,8 @@ export const api = {
   wishlist: () => invoke<WishlistItem[]>("wishlist"),
   wishlistAdd: (item: NewWishlistItem) => invoke<WishlistItem>("wishlist_add", { item }),
   wishlistRemove: (id: number) => invoke<void>("wishlist_remove", { id }),
+  saveOnlyAdd: (game: NewSaveOnlyGame) => invoke<GameInfo>("save_only_add", { game }),
+  saveOnlyRemove: (id: string) => invoke<void>("save_only_remove", { id }),
   discoverHome: () => invoke<DiscoverHome>("discover_home"),
   discoverBrowse: (query: BrowseQuery) => invoke<BrowsePage>("discover_browse", { query }),
   discoverCategories: () => invoke<DiscoverCategory[]>("discover_categories"),

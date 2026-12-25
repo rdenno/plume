@@ -48,9 +48,9 @@ pub use plume_core::api::{
     DiscoverFeedback, DiscoverFeedbackKind, DiscoverFeedbackRequest, DiscoverHome, DiscoverItem,
     DiscoverSection, GameArt, GameInfo, GameMetadata, GameSource, InstalledGame, LaunchCandidate,
     LaunchPin, LaunchSource, LaunchSources, MetadataCandidate, MetadataMatchRequest,
-    MetadataSource, NewWishlistItem, SavePathSet, SavePathSource, SaveRevision, ScanReport,
-    SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus, VideoLink, WishlistItem,
-    ART_KINDS,
+    MetadataSource, NewSaveOnlyGame, NewWishlistItem, SavePathSet, SavePathSource, SaveRevision,
+    ScanReport, SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus, VideoLink,
+    WishlistItem, ART_KINDS,
 };
 pub use plume_core::meta::Platform;
 pub use plume_core::sync::ConflictChoice;
@@ -154,6 +154,97 @@ impl Inner {
     fn record(&self, id: &str) -> Result<InstallRecord> {
         self.read_state(|s| s.games.get(id).cloned())
             .ok_or_else(|| Error::NotInstalled(id.to_string()))
+    }
+
+    /// [`Inner::record`] for an action that needs the files: a save-only game has none.
+    async fn installed(&self, id: &str) -> Result<InstallRecord> {
+        if let Ok(rec) = self.record(id) {
+            return Ok(rec);
+        }
+        let save_only = self.read_state(|s| s.save_only.contains_key(id))
+            || matches!(self.api().game(id).await, Ok(info) if info.save_only);
+        Err(if save_only {
+            Error::SaveOnly(id.to_string())
+        } else {
+            Error::NotInstalled(id.to_string())
+        })
+    }
+
+    /// Sync bookkeeping of a save-only game, created when it first syncs here. Known ones work
+    /// offline; anything else must be a save-only game on the server.
+    async fn save_only_record(&self, id: &str) -> Result<SaveSyncRecord> {
+        if let Some(r) = self.read_state(|s| s.save_only.get(id).cloned()) {
+            return Ok(r);
+        }
+        let info = self.api().game(id).await?;
+        if !info.save_only {
+            return Err(Error::NotInstalled(id.to_string()));
+        }
+        let rec = SaveSyncRecord {
+            game_id: id.to_string(),
+            title: info.title,
+            last_synced_rev: None,
+            last_synced_at: None,
+            pending_upload: false,
+        };
+        self.with_state(|s| {
+            s.save_only
+                .entry(id.to_string())
+                .or_insert_with(|| rec.clone())
+                .clone()
+        })
+    }
+
+    /// Save context for syncing a game on this device: an installed game's, else a save-only
+    /// game's ([`Error::NotInstalled`] for neither).
+    async fn sync_ctx(&self, id: &str, meta: &GameMeta, set: &SavePathSet) -> Result<GameCtx> {
+        if let Some(rec) = self.read_state(|s| s.games.get(id).cloned()) {
+            let mode = self.mode_for(meta);
+            return Ok(self
+                .game_ctx(id, &rec.title, &rec.install_dir, meta, set, mode)
+                .await);
+        }
+        let rec = self.save_only_record(id).await?;
+        Ok(self.save_only_ctx(id, &rec.title, meta, set).await)
+    }
+
+    /// Save context of a save-only game, installed some other way: `<base>` is the folder Steam
+    /// installed it to (its Steam app id known), else templates that need it are left out; and
+    /// where Steam runs it through Proton, Windows paths resolve in Steam's prefix for it.
+    async fn save_only_ctx(
+        &self,
+        id: &str,
+        title: &str,
+        meta: &GameMeta,
+        set: &SavePathSet,
+    ) -> GameCtx {
+        let cfg = self.cfg();
+        let home = cfg.home_dir();
+        let app = meta
+            .steam_appid
+            .and_then(|appid| steam::steam_app(&home, appid))
+            .unwrap_or_default();
+        // Not Plume's own Proton prefix: the game never runs in it. Without Steam's, the game
+        // runs natively here (Android's sandbox decides for itself).
+        let mode = if app.proton_prefix.is_some() {
+            launch::RunMode::Proton
+        } else if self.sandboxed() {
+            self.mode_for(meta)
+        } else {
+            launch::RunMode::Native(Platform::current())
+        };
+        let base = app.install_dir.clone().unwrap_or_default();
+        let mut ctx = self.game_ctx(id, title, &base, meta, set, mode).await;
+        if let Some(prefix) = app.proton_prefix {
+            ctx.pctx = plume_core::savepath::PathContext::wine(base, home, prefix);
+        }
+        if app.install_dir.is_none() {
+            // Relative to an install folder this device does not know.
+            ctx.templates
+                .retain(|t| !["<base>", "<root>", "<game>"].iter().any(|p| t.contains(p)));
+        }
+        ctx.roots = resolve_roots(&ctx.pctx, &ctx.templates);
+        ctx
     }
 
     /// Latest `plume.toml` and save path set from the server (cached in `state.json`), or
@@ -936,17 +1027,26 @@ impl Plume {
                 pt.last_played_at = pt.last_played_at.max(Some(p.ended_at));
             }
         });
-        let install = self.inner.read_state(|s| s.games.get(&info.id).cloned());
+        let (install, save_sync) = self.inner.read_state(|s| {
+            let install = s.games.get(&info.id).cloned();
+            let save_sync = match install {
+                Some(_) => None,
+                None => s.save_only.get(&info.id).cloned(),
+            };
+            (install, save_sync)
+        });
         let update_available = install
             .as_ref()
             .is_some_and(|r| r.manifest_hash != info.manifest_hash);
-        let pending_upload = install.as_ref().is_some_and(|r| r.pending_upload);
+        let pending_upload = install.as_ref().is_some_and(|r| r.pending_upload)
+            || save_sync.as_ref().is_some_and(|r| r.pending_upload);
         GameView {
             info,
             install,
             update_available,
             pending_upload,
             removed_from_server: false,
+            save_sync,
         }
     }
 
@@ -982,6 +1082,7 @@ impl Plume {
             achievements: Default::default(),
             acquisition: None,
             linux_compat: None,
+            save_only: false,
             updated_at: rec.installed_at,
         };
         GameView {
@@ -990,6 +1091,7 @@ impl Plume {
             install: Some(rec),
             update_available: false,
             removed_from_server: true,
+            save_sync: None,
         }
     }
 
@@ -1004,9 +1106,7 @@ impl Plume {
 
     /// Re-hash every installed file and re-download anything missing or corrupt.
     pub async fn verify(&self, id: &str, progress: Arc<dyn ProgressSink>) -> Result<InstallReport> {
-        if self.inner.read_state(|s| !s.games.contains_key(id)) {
-            return Err(Error::NotInstalled(id.to_string()));
-        }
+        self.inner.installed(id).await?;
         self.install_impl(id, progress, true).await
     }
 
@@ -1077,6 +1177,9 @@ impl Plume {
         let cfg = self.inner.cfg();
         let api = self.inner.api();
         let info = api.game(id).await?;
+        if info.save_only {
+            return Err(Error::SaveOnly(id.to_string()));
+        }
         if info.source.status != UnpackStatus::Ready {
             let status = serde_json::to_value(info.source.status)
                 .ok()
@@ -1112,6 +1215,9 @@ impl Plume {
         let now = now_secs();
         self.inner.with_state(|s| {
             let old = s.games.get(id).cloned();
+            // Synced as a save-only game before: the same saves, now in an install.
+            let synced = s.save_only.remove(id);
+            let synced = synced.as_ref();
             s.games.insert(
                 id.to_string(),
                 InstallRecord {
@@ -1122,9 +1228,16 @@ impl Plume {
                     manifest_hash: manifest.manifest_hash.clone(),
                     installed_at: old.as_ref().map_or(now, |o| o.installed_at),
                     size_bytes: manifest.total_size,
-                    last_synced_rev: old.as_ref().and_then(|o| o.last_synced_rev.clone()),
-                    last_synced_at: old.as_ref().and_then(|o| o.last_synced_at),
-                    pending_upload: old.as_ref().is_some_and(|o| o.pending_upload),
+                    last_synced_rev: match &old {
+                        Some(o) => o.last_synced_rev.clone(),
+                        None => synced.and_then(|r| r.last_synced_rev.clone()),
+                    },
+                    last_synced_at: match &old {
+                        Some(o) => o.last_synced_at,
+                        None => synced.and_then(|r| r.last_synced_at),
+                    },
+                    pending_upload: old.as_ref().is_some_and(|o| o.pending_upload)
+                        || synced.is_some_and(|r| r.pending_upload),
                     last_played_at: old.as_ref().and_then(|o| o.last_played_at),
                     playtime_secs: old.as_ref().map_or(0, |o| o.playtime_secs),
                 },
@@ -1186,15 +1299,11 @@ impl Plume {
     }
 
     /// Run the save sync state machine on demand (the same one `play` runs before launch).
+    /// Works for an installed game and for a save-only game (installed some other way).
     pub async fn sync_saves(&self, id: &str, ui: Arc<dyn SyncUi>) -> Result<SyncOutcome> {
         let _guard = BusyGuard::acquire(&self.inner, id)?;
-        let rec = self.inner.record(id)?;
         let (meta, set) = self.inner.game_data(id).await?;
-        let mode = self.inner.mode_for(&meta);
-        let ctx = self
-            .inner
-            .game_ctx(id, &rec.title, &rec.install_dir, &meta, &set, mode)
-            .await;
+        let ctx = self.inner.sync_ctx(id, &meta, &set).await?;
         self.inner.pre_sync(&ctx, ui.as_ref()).await
     }
 
@@ -1210,7 +1319,7 @@ impl Plume {
         opts: PlayOptions,
     ) -> Result<PlayReport> {
         let _guard = BusyGuard::acquire(&self.inner, id)?;
-        let rec = self.inner.record(id)?;
+        let rec = self.inner.installed(id).await?;
         let cfg = self.inner.cfg();
         let (meta, set) = self.inner.game_data(id).await?;
         let platform = Platform::current();
@@ -1374,15 +1483,18 @@ impl Plume {
     /// they resolve to here. Works offline from the cached server answer.
     pub async fn save_paths(&self, id: &str) -> Result<SavePathReport> {
         let (meta, set) = self.inner.game_data(id).await?;
-        let (title, install_dir) = match self.inner.read_state(|s| s.games.get(id).cloned()) {
-            Some(r) => (r.title, r.install_dir),
-            None => (id.to_string(), self.inner.cfg().library_dir.join(id)),
+        let ctx = match self.inner.sync_ctx(id, &meta, &set).await {
+            Ok(ctx) => ctx,
+            // Not installed yet: where its saves would be once it is.
+            Err(Error::NotInstalled(_)) => {
+                let install_dir = self.inner.cfg().library_dir.join(id);
+                let mode = self.inner.mode_for(&meta);
+                self.inner
+                    .game_ctx(id, id, &install_dir, &meta, &set, mode)
+                    .await
+            }
+            Err(e) => return Err(e),
         };
-        let mode = self.inner.mode_for(&meta);
-        let ctx = self
-            .inner
-            .game_ctx(id, &title, &install_dir, &meta, &set, mode)
-            .await;
         let roots = ctx
             .templates
             .iter()
@@ -1396,6 +1508,27 @@ impl Plume {
             templates: ctx.templates,
             roots,
         })
+    }
+
+    /// Add a save-only game: one installed some other way (a Steam copy, say) whose saves
+    /// Plume keeps. Its saves sync with [`Plume::sync_saves`]; it cannot be installed.
+    pub async fn save_only_add(&self, req: NewSaveOnlyGame) -> Result<GameInfo> {
+        self.inner.api().save_only_add(&req).await
+    }
+
+    /// Forget a save-only game, on the server and here. Its cloud saves stay on the server
+    /// (adding the same title again brings them back), and its save files stay on this device.
+    pub async fn save_only_remove(&self, id: &str) -> Result<()> {
+        self.inner.api().save_only_remove(id).await?;
+        self.inner.with_state(|s| {
+            s.save_only.remove(id);
+        })
+    }
+
+    /// Save-only games this device synced, sorted by game id (works offline).
+    pub fn save_only_synced(&self) -> Vec<SaveSyncRecord> {
+        self.inner
+            .read_state(|s| s.save_only.values().cloned().collect())
     }
 
     pub async fn wishlist(&self) -> Result<Vec<WishlistItem>> {
