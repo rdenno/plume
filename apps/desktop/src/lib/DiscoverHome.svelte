@@ -58,7 +58,7 @@
 {/if}
 
 <style>
-  .cats { display: flex; gap: 8px; padding: 16px 28px 4px; overflow-x: auto; scrollbar-width: none; }
+  .cats { display: flex; gap: 8px; padding: 16px 28px 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   .cats::-webkit-scrollbar { display: none; }
   .cat { flex: none; white-space: nowrap; background: var(--panel); border: 1px solid var(--line); color: var(--text-soft); border-radius: var(--r-pill); padding: 6px 14px; cursor: pointer; font-size: 13px; transition: background .12s, border-color .12s, color .12s; }
   .cat:hover { background: var(--panel-2); border-color: var(--accent-dim); color: var(--accent); }
