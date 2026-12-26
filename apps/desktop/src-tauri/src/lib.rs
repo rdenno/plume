@@ -8,6 +8,8 @@ mod sync_ui;
 #[cfg(desktop)]
 mod tray;
 mod updater;
+#[cfg(desktop)]
+mod window_fit;
 
 /// Windows groups taskbar buttons and pins by AppUserModelID. The installer's Start menu
 /// shortcut carries the bundle identifier; without the same ID on the process, a pinned
@@ -47,6 +49,10 @@ pub fn run() {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     tray::on_close_requested(window, api);
                 }
+                #[cfg(windows)]
+                if let tauri::WindowEvent::Resized(_) = event {
+                    window_fit::on_resized(window);
+                }
             })
     } else {
         builder
@@ -73,6 +79,7 @@ pub fn run() {
                 use tauri::Manager;
                 let hidden = main_app && tray::start_hidden(app.handle());
                 if let Some(w) = app.get_webview_window("main") {
+                    window_fit::fit_to_screen(&w);
                     if !hidden {
                         let _ = w.show();
                     }
