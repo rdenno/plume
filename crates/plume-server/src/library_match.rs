@@ -63,6 +63,19 @@ fn differ(a: Option<u64>, b: Option<u64>) -> bool {
 
 impl LibraryIndex {
     pub async fn load(pool: &SqlitePool, metadata_enabled: bool) -> anyhow::Result<Self> {
+        Self::load_kind(pool, metadata_enabled, false).await
+    }
+
+    /// The save-only games alone (installed elsewhere, only their saves kept).
+    pub async fn load_save_only(pool: &SqlitePool, metadata_enabled: bool) -> anyhow::Result<Self> {
+        Self::load_kind(pool, metadata_enabled, true).await
+    }
+
+    async fn load_kind(
+        pool: &SqlitePool,
+        metadata_enabled: bool,
+        save_only: bool,
+    ) -> anyhow::Result<Self> {
         let metas: HashMap<String, (Option<GameMetadata>, i64)> = db::all_metadata(pool)
             .await?
             .into_iter()
@@ -88,7 +101,7 @@ impl LibraryIndex {
         for g in db::list_games(pool)
             .await?
             .into_iter()
-            .filter(|g| !g.save_only)
+            .filter(|g| g.save_only == save_only)
         {
             let (learned_gog, learned_steam) = learned.get(&g.id).copied().unwrap_or_default();
             let (md, looked_up) = metas
@@ -109,7 +122,7 @@ impl LibraryIndex {
                 learned_steam: learned_steam.map(|v| v as u64).filter(|v| *v != SPACEWAR),
                 igdb: g.igdb_id.map(|v| v as u64).or(md.and_then(|m| m.igdb_id)),
                 ids_pending: metadata_enabled && !looked_up,
-                ready: g.file_count > 0,
+                ready: g.file_count > 0 || save_only,
             };
             index.push(entry, &titles);
         }

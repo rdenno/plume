@@ -428,8 +428,12 @@ pub async fn art(
     state: State<'_, AppState>,
     id: String,
     kind: String,
+    rev: Option<i64>,
 ) -> CmdResult<Option<String>> {
-    if let Some(hit) = state.art.lock().map_err(err)?.get(&id, &kind) {
+    // The art revision is part of the key: art changed elsewhere (picked on another device)
+    // is fetched again once the game list says so.
+    let slot = format!("{kind}#{}", rev.unwrap_or(0));
+    if let Some(hit) = state.art.lock().map_err(err)?.get(&id, &slot) {
         return Ok(Some(hit));
     }
     let Some((content_type, bytes)) = state.plume()?.art(&id, &kind).await.map_err(err)? else {
@@ -443,8 +447,67 @@ pub async fn art(
         .art
         .lock()
         .map_err(err)?
-        .insert(&id, &kind, url.clone());
+        .insert(&id, &slot, url.clone());
     Ok(Some(url))
+}
+
+/// Images offered for a game's art of `kind`.
+#[tauri::command]
+pub async fn art_options(
+    state: State<'_, AppState>,
+    id: String,
+    kind: String,
+) -> CmdResult<Vec<plume_client::ArtOption>> {
+    state.plume()?.art_options(&id, &kind).await.map_err(err)
+}
+
+/// Use the image at `url` as the game's art of `kind`, for every device.
+#[tauri::command]
+pub async fn art_choose(
+    state: State<'_, AppState>,
+    id: String,
+    kind: String,
+    url: String,
+) -> CmdResult<GameInfo> {
+    let info = state
+        .plume()?
+        .art_choose(&id, &kind, &url)
+        .await
+        .map_err(err)?;
+    state.art.lock().map_err(err)?.remove_game(&id);
+    Ok(info)
+}
+
+/// Use an image file (sent base64-encoded) as the game's art of `kind`.
+#[tauri::command]
+pub async fn art_upload(
+    state: State<'_, AppState>,
+    id: String,
+    kind: String,
+    data: String,
+) -> CmdResult<GameInfo> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.as_bytes())
+        .map_err(|e| format!("reading the image: {e}"))?;
+    let info = state
+        .plume()?
+        .art_upload(&id, &kind, bytes)
+        .await
+        .map_err(err)?;
+    state.art.lock().map_err(err)?.remove_game(&id);
+    Ok(info)
+}
+
+/// Back to the art Plume picks itself for `kind`.
+#[tauri::command]
+pub async fn art_reset(
+    state: State<'_, AppState>,
+    id: String,
+    kind: String,
+) -> CmdResult<GameInfo> {
+    let info = state.plume()?.art_reset(&id, &kind).await.map_err(err)?;
+    state.art.lock().map_err(err)?.remove_game(&id);
+    Ok(info)
 }
 
 #[tauri::command]

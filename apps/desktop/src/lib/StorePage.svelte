@@ -1,7 +1,7 @@
 <script lang="ts">
   import CompatChips from "./CompatChips.svelte";
   import { store } from "./store.svelte";
-  import { discover, releaseLabel, storeName } from "./discover-state.svelte";
+  import { discover, librarySummary, releaseLabel, show, storeName } from "./discover-state.svelte";
   import { openExternal } from "./api";
   import { platformLabel } from "./icons";
   import type { DiscoverItem } from "./types";
@@ -17,11 +17,11 @@
 
   const route = $derived(discover.route.page === "item" ? discover.route : null);
   const d = $derived(discover.detail);
-  const item = $derived<DiscoverItem | null>(d?.item ?? route?.hint ?? null);
+  const item = $derived<DiscoverItem | null>(show(d?.item ?? route?.hint ?? null));
   const wid = $derived(item ? discover.wishlistId(item) : null);
   const shots = $derived(d?.screenshots ?? []);
   const videos = $derived(d?.videos ?? []);
-  const paras = $derived((d?.description ?? "").split(/\n{2,}/).map((p) => p.trim()).filter(Boolean));
+  const paras = $derived((librarySummary(item) ?? d?.description ?? "").split(/\n{2,}/).map((p) => p.trim()).filter(Boolean));
   let lb = $state<number | null>(null);
   let expanded = $state(false);
   type Media = { kind: "image"; src: string } | { kind: "video"; src: string; poster?: string | null };

@@ -6,7 +6,7 @@
 
   let { info, kind, alt = "", children }: { info: GameInfo; kind: ArtKind; alt?: string; children?: Snippet } = $props();
   const wanted = $derived(hasArt(info, kind));
-  const url = $derived(wanted ? store.art[`${info.id}:${kind}`] : null);
+  const url = $derived(wanted ? store.artUrl(info.id, kind) : null);
 
   $effect(() => {
     if (wanted) void store.ensureArt(info.id, kind);

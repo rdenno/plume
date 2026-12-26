@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover, releaseLabel, storeName } from "./discover-state.svelte";
+  import { discover, releaseLabel, show, storeName } from "./discover-state.svelte";
   import type { DiscoverItem } from "./types";
   import RImg from "./RImg.svelte";
   import { theme } from "./theme.svelte";
   import { ambient } from "./ambient-state.svelte";
 
-  let { items, interval = 7000 }: { items: DiscoverItem[]; interval?: number } = $props();
+  let { items: raw, interval = 7000 }: { items: DiscoverItem[]; interval?: number } = $props();
+  const items = $derived(raw.map((i) => show(i)));
   let i = $state(0);
   let hover = $state(false);
   let focus = $state(false);

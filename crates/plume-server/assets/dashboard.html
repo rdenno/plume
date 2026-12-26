@@ -139,7 +139,7 @@ function showAuth() { $('#auth').style.display = 'block'; $('#main').classList.a
 function hideAuth() { $('#auth').style.display = 'none'; $('#main').classList.remove('hidden'); }
 
 function artUrl(g, kind) {
-  const q = new URLSearchParams({ v: g.updated_at });
+  const q = new URLSearchParams({ v: `${g.updated_at}-${g.art?.rev ?? 0}` });
   if (token) q.set('token', token);
   return `/api/v1/games/${encodeURIComponent(g.id)}/art/${kind}?${q}`;
 }

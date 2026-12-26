@@ -4,6 +4,7 @@
 //! [`serve`].
 
 pub mod achievements;
+pub mod art_choice;
 pub mod auth;
 pub mod compat;
 pub mod config;

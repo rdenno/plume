@@ -1,6 +1,7 @@
 //! HTTP routing.
 
 mod achievements;
+mod art;
 mod dashboard;
 mod devices;
 mod discover;
@@ -42,7 +43,17 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/manifest", get(games::manifest))
         .route("/games/{id}/files/{*path}", get(games::file))
         .route("/games/{id}/cover", get(games::cover))
-        .route("/games/{id}/art/{kind}", get(games::art))
+        .route(
+            "/games/{id}/art/{kind}",
+            get(games::art)
+                .put(art::choose)
+                .post(art::upload)
+                .delete(art::reset)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    crate::art_choice::MAX_UPLOAD + 4096,
+                )),
+        )
+        .route("/games/{id}/art/{kind}/options", get(art::options))
         .route(
             "/games/{id}/save-paths/detected",
             post(games::detected_paths),

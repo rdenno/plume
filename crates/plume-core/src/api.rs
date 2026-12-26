@@ -238,6 +238,24 @@ pub struct GameArt {
     pub header: bool,
     /// Remote screenshot URLs (not proxied).
     pub screenshots: Vec<String>,
+    /// Changes whenever the art served for the game may have changed (a picked image, a
+    /// metadata refetch): clients that cache art fetch it again when it differs.
+    pub rev: i64,
+}
+
+/// An image offered for a game's art of one kind (`GET /games/{id}/art/{kind}/options`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtOption {
+    pub url: String,
+    /// It is the image picked for the game now.
+    #[serde(default)]
+    pub chosen: bool,
+}
+
+/// `PUT /games/{id}/art/{kind}`: use the image at this URL (downloaded by the server).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtChoice {
+    pub url: String,
 }
 
 /// Art kinds accepted by the art route.
@@ -899,6 +917,10 @@ pub struct DiscoverItem {
     /// Library game id if you already own it.
     #[serde(default)]
     pub owned_game_id: Option<String>,
+    /// The library game this item stands for, owned or only its saves kept: Discover shows
+    /// that game's art, summary and rating, so a game looks the same everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_game_id: Option<String>,
     /// Wishlist item id if it is on your wishlist.
     #[serde(default)]
     pub wishlist_id: Option<i64>,
