@@ -72,7 +72,7 @@
   .bar { display: flex; gap: 16px; align-items: center; color: var(--accent); }
   input { font-size: 26px; padding: 12px 20px; border-radius: calc(14px * var(--rs)); border: 2px solid var(--line); background: var(--bg); }
   input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / .26666667); }
-  .filters { display: flex; gap: 10px; overflow-x: auto; padding: 8px 6px 10px; scrollbar-width: none; flex: none; }
+  .filters { display: flex; gap: 10px; overflow-x: auto; overflow-y: hidden; padding: 8px 6px 10px; scrollbar-width: none; flex: none; }
   .filters::-webkit-scrollbar { display: none; }
   .f { flex: none; background: var(--panel); border: 2px solid transparent; color: var(--text-soft); font-size: 17px; border-radius: var(--r-pill); padding: 8px 20px; cursor: pointer; transition: transform .12s, border-color .12s, box-shadow .12s; }
   .f b { color: var(--accent); }

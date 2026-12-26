@@ -18,8 +18,16 @@
 //!
 //! Games another sync, install or launch is using (in this process or another, such as a
 //! `--play` session started from Steam) are skipped until they are free.
+//!
+//! **Right after a game closes.** A game Plume launched is synced by the process that launched
+//! it, as soon as it exits. When that process is gone (Plume quit or updated mid-game) or the
+//! game was started elsewhere, the full passes alone would upload a minute or two after it
+//! closes. So each pass notes which games are running, and [`Plume::auto_sync_exited`], a
+//! cheap look at the process list and nothing else, is run every few seconds while any are:
+//! a game seen to stop has its saves synced at once, without the second look (its files are
+//! final once it has exited).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use plume_core::api::GameInfo;
@@ -66,6 +74,8 @@ pub(crate) struct AutoSyncMemo {
     seen: HashMap<String, String>,
     /// The conflict (local, cloud) or failure last reported per game, so each is said once.
     reported: HashMap<String, String>,
+    /// Games the last look saw running, with the folder they run from: watched until they stop.
+    running: HashMap<String, PathBuf>,
 }
 
 /// The processes running now, for "is this game running?". `None` when they cannot be listed:
@@ -163,15 +173,58 @@ impl Plume {
     /// [`Plume::auto_sync_pass`]; with `now` (someone asked: "Sync saves now"), changed saves
     /// go up without waiting for a second look. Everything else is as careful as ever.
     pub async fn auto_sync_pass_now(&self, now: bool) -> Result<Vec<AutoSyncEvent>> {
+        let Some(infos) = self.listing().await? else {
+            return Ok(Vec::new());
+        };
+        let candidates = self.candidates(&infos);
+        self.inner.note_running(&candidates, &Processes::take());
+        self.sync_candidates(candidates, &infos, now).await
+    }
+
+    /// Whether a game the last look saw running is still being watched: while one is, the
+    /// launcher runs [`Plume::auto_sync_exited`] every few seconds.
+    pub fn auto_sync_watching(&self) -> bool {
+        let m = self.inner.auto.lock().unwrap_or_else(|e| e.into_inner());
+        !m.running.is_empty()
+    }
+
+    /// The quick look between passes: which of the games seen running have stopped. Those
+    /// are synced now, without waiting for a second look at their files. When none stopped
+    /// it costs one process listing: no save files are read and the server is not asked.
+    pub async fn auto_sync_exited(&self) -> Result<Vec<AutoSyncEvent>> {
+        let exited = self.inner.take_exited(&Processes::take());
+        if exited.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Offline: the next full pass uploads them, the slower way.
+        let Some(infos) = self.listing().await? else {
+            return Ok(Vec::new());
+        };
+        let candidates = self
+            .candidates(&infos)
+            .into_iter()
+            .filter(|c| exited.contains(&c.id))
+            .collect();
+        self.sync_candidates(candidates, &infos, true).await
+    }
+
+    /// The server's games, or `None` when it cannot be reached.
+    async fn listing(&self) -> Result<Option<Vec<GameInfo>>> {
         let infos = match self.inner.api().games().await {
             Ok(v) => v,
-            Err(Error::Unreachable(_)) => return Ok(Vec::new()),
+            Err(Error::Unreachable(_)) => return Ok(None),
             Err(e) => return Err(e),
         };
         self.inner.follow_adopted(&infos)?;
+        Ok(Some(infos))
+    }
+
+    /// The games this device syncs in the background, with where each runs from when known:
+    /// installed games, and save-only ones synced here before that are on the server.
+    fn candidates(&self, infos: &[GameInfo]) -> Vec<Candidate> {
         let by_id: HashMap<&str, &GameInfo> = infos.iter().map(|i| (i.id.as_str(), i)).collect();
         let home = self.inner.cfg().home_dir();
-        let candidates: Vec<Candidate> = self.inner.read_state(|s| {
+        let all: Vec<Candidate> = self.inner.read_state(|s| {
             let installed = s.games.values().map(|r| Candidate {
                 id: r.game_id.clone(),
                 title: r.title.clone(),
@@ -190,18 +243,33 @@ impl Plume {
                 });
             installed.chain(save_only).collect()
         });
+        all.into_iter()
+            .filter_map(|mut c| {
+                let info = by_id.get(c.id.as_str())?;
+                if c.save_only {
+                    c.install_dir = info
+                        .meta
+                        .steam_appid
+                        .and_then(|appid| steam::steam_app(&home, appid))
+                        .and_then(|app| app.install_dir);
+                }
+                Some(c)
+            })
+            .collect()
+    }
+
+    async fn sync_candidates(
+        &self,
+        candidates: Vec<Candidate>,
+        infos: &[GameInfo],
+        now: bool,
+    ) -> Result<Vec<AutoSyncEvent>> {
+        let by_id: HashMap<&str, &GameInfo> = infos.iter().map(|i| (i.id.as_str(), i)).collect();
         let mut events = Vec::new();
-        for mut c in candidates {
+        for c in candidates {
             let Some(info) = by_id.get(c.id.as_str()) else {
                 continue;
             };
-            if c.save_only {
-                c.install_dir = info
-                    .meta
-                    .steam_appid
-                    .and_then(|appid| steam::steam_app(&home, appid))
-                    .and_then(|app| app.install_dir);
-            }
             match self.auto_sync_one(&c, info, now).await {
                 Ok(Some(ev)) => events.push(ev),
                 Ok(None) => {}
@@ -350,6 +418,33 @@ impl Inner {
             .insert(id.to_string(), what.to_string())
             .as_deref()
             != Some(what)
+    }
+
+    /// Note which candidates are running now; they are watched until they stop. Unknown
+    /// (no process list) counts as not running here: the full passes still look every minute.
+    fn note_running(&self, candidates: &[Candidate], ps: &Processes) {
+        let running = candidates
+            .iter()
+            .filter_map(|c| {
+                let dir = c.install_dir.as_ref()?;
+                (ps.any_under(dir) == Some(true)).then(|| (c.id.clone(), dir.clone()))
+            })
+            .collect();
+        self.auto.lock().unwrap_or_else(|e| e.into_inner()).running = running;
+    }
+
+    /// The watched games that are no longer running, which stop being watched. One that
+    /// cannot be told about stays watched.
+    fn take_exited(&self, ps: &Processes) -> HashSet<String> {
+        let mut m = self.auto.lock().unwrap_or_else(|e| e.into_inner());
+        let exited: HashSet<String> = m
+            .running
+            .iter()
+            .filter(|(_, dir)| ps.any_under(dir) == Some(false))
+            .map(|(id, _)| id.clone())
+            .collect();
+        m.running.retain(|id, _| !exited.contains(id));
+        exited
     }
 
     fn forget_report(&self, id: &str) {

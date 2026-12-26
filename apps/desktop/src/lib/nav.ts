@@ -116,6 +116,10 @@ export function move(dir: Dir, root: ParentNode = activeRoot()): boolean {
 
 function focusEl(el: HTMLElement) {
   el.focus({ preventScroll: true });
+  // Big Picture shelves place their focused tile themselves (bp.ts `reveal`, run on focus):
+  // scrolling it into view here as well moved the row to whichever edge was nearest, so a
+  // row reached with the arrows sat too high or too low, unlike one reached with the mouse.
+  if (el.closest("[data-shelf]")?.closest("[data-shelves]")) return;
   el.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 

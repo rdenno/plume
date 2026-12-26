@@ -124,6 +124,13 @@ A game that a launch, install or sync is using, in this app or another Plume pro
 or Settings does a pass at once, without waiting for files to settle; everything else stays as
 careful. `Plume::auto_sync_pass` in `plume-client` is the same pass for other front ends.
 
+A game launched from Plume is synced by the process that launched it, as soon as it exits. When
+that process is gone (Plume quit or updated mid-game) or the game was started elsewhere, each
+pass notes which games are running, and while any are, the app looks at the process list every
+10 seconds (no save files read, no server request). A game seen to stop has its saves synced at
+once, without the second look, since its files are final once it has exited
+(`Plume::auto_sync_exited`).
+
 ## Finding save locations (automatic)
 
 Saves are described as portable templates (`<winAppData>/Celeste/Saves`, `<xdgConfig>/StardewValley/Saves`).
