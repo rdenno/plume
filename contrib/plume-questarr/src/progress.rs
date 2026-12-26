@@ -376,6 +376,10 @@ async fn pass(
                         AcquisitionStage::Queued,
                         "Waiting for a free TorBox download slot; starts when another download finishes",
                     );
+                } else if stage.stage == AcquisitionStage::NeedsAttention
+                    && picker.will_pick(&g.id).await
+                {
+                    stage = p(AcquisitionStage::Searching, "Choosing a release");
                 }
             }
         }
