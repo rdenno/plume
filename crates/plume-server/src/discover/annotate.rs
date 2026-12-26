@@ -10,10 +10,21 @@ use sqlx::SqlitePool;
 use super::loose_key;
 use crate::db;
 
+fn want(i: &DiscoverItem) -> crate::library_match::Want<'_> {
+    crate::library_match::Want {
+        gog: i.gog_id,
+        steam: i.steam_appid,
+        igdb: i.igdb_id,
+        title: &i.title,
+    }
+}
+
 #[derive(Default)]
 pub struct Annotator {
     /// Library games, matched the same way wishlist fulfilment matches them.
     library: crate::library_match::LibraryIndex,
+    /// Save-only games: not owned, but their art and metadata still apply.
+    saves: crate::library_match::LibraryIndex,
     /// IGDB ids of library games (left out of IGDB candidate queries).
     owned_igdb: Vec<u64>,
     wish_gog: HashMap<u64, i64>,
@@ -34,6 +45,8 @@ impl Annotator {
     pub async fn load(pool: &SqlitePool, metadata_enabled: bool) -> anyhow::Result<Self> {
         let mut a = Annotator {
             library: crate::library_match::LibraryIndex::load(pool, metadata_enabled).await?,
+            saves: crate::library_match::LibraryIndex::load_save_only(pool, metadata_enabled)
+                .await?,
             ..Annotator::default()
         };
         let metas: HashMap<String, Option<GameMetadata>> = db::all_metadata(pool)
@@ -134,13 +147,7 @@ impl Annotator {
     }
 
     pub fn owned(&self, i: &DiscoverItem) -> Option<String> {
-        let want = crate::library_match::Want {
-            gog: i.gog_id,
-            steam: i.steam_appid,
-            igdb: i.igdb_id,
-            title: &i.title,
-        };
-        self.library.find(&want, false).map(str::to_string)
+        self.library.find(&want(i), false).map(str::to_string)
     }
 
     pub fn wishlisted(&self, i: &DiscoverItem) -> Option<i64> {
@@ -154,6 +161,10 @@ impl Annotator {
 
     pub fn apply(&self, i: &mut DiscoverItem) {
         i.owned_game_id = self.owned(i);
+        i.library_game_id = i
+            .owned_game_id
+            .clone()
+            .or_else(|| self.saves.find(&want(i), false).map(str::to_string));
         i.wishlist_id = self.wishlisted(i);
         i.feedback = self.feedback.get(&i.key).copied();
     }

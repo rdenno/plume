@@ -19,6 +19,7 @@
     if (store.view === "discover" && discover.canGoBack) return backLayer(() => discover.back());
   });
   $effect(() => { if (matching) return backLayer(() => (store.matchFor = null), 3); });
+  $effect(() => { if (store.artFor) return backLayer(() => (store.artFor = null), 3); });
   $effect(() => { if (picking) return backLayer(() => (store.launchFor = null), 3); });
   $effect(() => { if (conflict) return backLayer(() => void store.answerConflict("cancel"), 3); });
   $effect(() => { if (offline) return backLayer(() => void store.answerOffline(false), 3); });

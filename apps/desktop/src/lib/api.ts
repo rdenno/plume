@@ -5,7 +5,7 @@ import type {
   MetadataMatchRequest, SavePathReport, SteamStatus, SteamShortcutResult, LaunchArgs,
   AndroidStatus, RuntimeStatus, SaveReach, BrowsePage, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverHome, LaunchCandidate, LaunchPin, Platform,
   CommandAction, Device, DeviceCommand, AppUpdateState, AppUpdates,
-  Playtime, GameAchievements, DiscoverFeedback, DiscoverFeedbackKind } from "./types";
+  Playtime, GameAchievements, DiscoverFeedback, DiscoverFeedbackKind, ArtOption } from "./types";
 
 export const api = {
   platformInfo: () => invoke<{ android: boolean }>("platform_info"),
@@ -29,7 +29,11 @@ export const api = {
   play: (id: string, skipSync = false) => invoke<PlayReport>("play", { id, skipSync }),
   syncSaves: (id: string) => invoke<SyncOutcome>("sync_saves", { id }),
   saveHistory: (id: string) => invoke<SaveRevision[]>("save_history", { id }),
-  art: (id: string, kind: ArtKind) => invoke<string | null>("art", { id, kind }),
+  art: (id: string, kind: ArtKind, rev = 0) => invoke<string | null>("art", { id, kind, rev }),
+  artOptions: (id: string, kind: ArtKind) => invoke<ArtOption[]>("art_options", { id, kind }),
+  artChoose: (id: string, kind: ArtKind, url: string) => invoke<GameInfo>("art_choose", { id, kind, url }),
+  artUpload: (id: string, kind: ArtKind, data: string) => invoke<GameInfo>("art_upload", { id, kind, data }),
+  artReset: (id: string, kind: ArtKind) => invoke<GameInfo>("art_reset", { id, kind }),
   playtime: (id: string) => invoke<Playtime>("playtime", { id }),
   achievements: (id: string) => invoke<GameAchievements>("achievements", { id }),
   achievementIcon: (id: string, key: string, locked: boolean) =>

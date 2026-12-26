@@ -1336,3 +1336,21 @@ async fn igdb_similar_games_lead_the_recommendations() {
         "no store page, left out"
     );
 }
+
+#[tokio::test]
+async fn store_items_point_at_their_library_game_even_with_only_saves() {
+    let (s, _m, _) = start(|_| {}).await;
+    let r = s
+        .client
+        .post(s.url("/save-only-games"))
+        .json(&json!({"title": "Rust", "steam_appid": 252490u64}))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success(), "{}", r.status());
+    let h: DiscoverHome = get_json(&s, "/discover").await;
+    let (_, rust) = find_home(&h, "Rust");
+    // Not owned (it can still be wishlisted for its files), but it is that library game.
+    assert_eq!(rust.owned_game_id, None);
+    assert_eq!(rust.library_game_id.as_deref(), Some("rust"));
+}

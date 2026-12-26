@@ -13,6 +13,7 @@
   import ConflictDialog from "./lib/ConflictDialog.svelte";
   import OfflineDialog from "./lib/OfflineDialog.svelte";
   import MetadataMatch from "./lib/MetadataMatch.svelte";
+  import ArtPicker from "./lib/ArtPicker.svelte";
   import Toasts from "./lib/Toasts.svelte";
   import AppUpdateBar from "./lib/AppUpdateBar.svelte";
   import Ambient from "./lib/Ambient.svelte";
@@ -58,6 +59,7 @@
 {/if}
 
 {#if store.matchFor}<MetadataMatch />{/if}
+{#if store.artFor}<ArtPicker />{/if}
 {#if store.launchFor}<LaunchPicker />{/if}
 {#if store.conflict}<ConflictDialog />{/if}
 {#if store.offline}<OfflineDialog />{/if}

@@ -44,8 +44,8 @@ use std::sync::{Arc, Mutex, RwLock};
 
 pub use plume_core;
 pub use plume_core::api::{
-    BrowsePage, BrowseQuery, CommandAction, CommandStatus, DetectedSavePaths, Device,
-    DeviceCommand, DevicePlatform, DeviceReport, DiscoverCategory, DiscoverDetail,
+    ArtChoice, ArtOption, BrowsePage, BrowseQuery, CommandAction, CommandStatus, DetectedSavePaths,
+    Device, DeviceCommand, DevicePlatform, DeviceReport, DiscoverCategory, DiscoverDetail,
     DiscoverFeedback, DiscoverFeedbackKind, DiscoverFeedbackRequest, DiscoverHome, DiscoverItem,
     DiscoverSection, GameArt, GameInfo, GameMetadata, GameSource, InstalledGame, LaunchCandidate,
     LaunchPin, LaunchSource, LaunchSources, MetadataCandidate, MetadataMatchRequest,
@@ -1527,6 +1527,26 @@ impl Plume {
             )));
         }
         self.inner.api().art(id, kind).await
+    }
+
+    /// Images offered for a game's art of `kind`.
+    pub async fn art_options(&self, id: &str, kind: &str) -> Result<Vec<ArtOption>> {
+        self.inner.api().art_options(id, kind).await
+    }
+
+    /// Use the image at `url` as the game's art of `kind`, on every device.
+    pub async fn art_choose(&self, id: &str, kind: &str, url: &str) -> Result<GameInfo> {
+        self.inner.api().art_choose(id, kind, url).await
+    }
+
+    /// Use an image file (PNG, JPEG or WebP, up to 25 MiB) as the game's art of `kind`.
+    pub async fn art_upload(&self, id: &str, kind: &str, bytes: Vec<u8>) -> Result<GameInfo> {
+        self.inner.api().art_upload(id, kind, bytes).await
+    }
+
+    /// Back to the art Plume picks itself for `kind`.
+    pub async fn art_reset(&self, id: &str, kind: &str) -> Result<GameInfo> {
+        self.inner.api().art_reset(id, kind).await
     }
 
     /// Search IGDB / Steam for metadata candidates (`GET /api/v1/metadata/search`).

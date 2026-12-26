@@ -1,7 +1,8 @@
 import { api, errMsg } from "./api";
 import { store } from "./store.svelte";
+import { hasArt } from "./format";
 import type {
-  BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverFeedbackKind, DiscoverHome, DiscoverItem,
+  ArtKind, BrowseQuery, DiscoverCategory, DiscoverDetail, DiscoverFeedbackKind, DiscoverHome, DiscoverItem, GameInfo,
 } from "./types";
 
 export const SORTS: { id: string; label: string }[] = [
@@ -17,6 +18,41 @@ export type Route =
   | { page: "home" }
   | { page: "browse"; query: BrowseQuery }
   | { page: "item"; key: string; hint?: DiscoverItem };
+
+/** The library game a store item is (owned, or only its saves kept). */
+export function libraryGameOf(item: DiscoverItem | null | undefined): GameInfo | null {
+  const id = item?.library_game_id;
+  return id ? (store.games.find((g) => g.info.id === id)?.info ?? null) : null;
+}
+
+/** A store item as Discover shows it: a game in the library keeps its library art (the art
+ *  picked for it, if any) and rating, so it looks the same everywhere. */
+export function show(item: DiscoverItem): DiscoverItem;
+export function show(item: DiscoverItem | null): DiscoverItem | null;
+export function show(item: DiscoverItem | null): DiscoverItem | null {
+  const lib = libraryGameOf(item);
+  if (!item || !lib) return item;
+  const art = (kind: ArtKind, store_url: string | null | undefined) => {
+    if (!hasArt(lib, kind)) return store_url ?? null;
+    const url = store.artUrl(lib.id, kind);
+    // Fetched outside rendering (it updates state); shown once it arrives.
+    if (url == null) queueMicrotask(() => void store.ensureArt(lib.id, kind));
+    return url;
+  };
+  return {
+    ...item,
+    cover_url: art("cover", item.cover_url),
+    hero_url: art("hero", item.hero_url),
+    header_url: art("header", item.header_url),
+    rating: lib.metadata?.rating ?? item.rating,
+  };
+}
+
+/** The library's summary of a store item's game, when it is in the library. */
+export function librarySummary(item: DiscoverItem | null | undefined): string | null {
+  const lib = libraryGameOf(item);
+  return lib?.meta.description ?? lib?.metadata?.summary ?? null;
+}
 
 /** Shared Discover state (desktop and Big Picture): session-cached home, paged browse, item pages, wishlist toggles. */
 class DiscoverStore {

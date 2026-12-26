@@ -163,6 +163,54 @@ impl ApiClient {
         self.image(&["api", "v1", "games", id, "art", kind]).await
     }
 
+    /// Images offered for a game's art of `kind` (the server checks each answers, so slow).
+    pub async fn art_options(&self, id: &str, kind: &str) -> Result<Vec<ArtOption>> {
+        let url = self.url(&["api", "v1", "games", id, "art", kind, "options"])?;
+        let resp = self
+            .send(self.req(Method::GET, url).timeout(METADATA_TIMEOUT))
+            .await?;
+        json_body(resp).await
+    }
+
+    /// Use the image at `image_url` as the game's art of `kind` (for every device).
+    pub async fn art_choose(&self, id: &str, kind: &str, image_url: &str) -> Result<GameInfo> {
+        let url = self.url(&["api", "v1", "games", id, "art", kind])?;
+        let body = ArtChoice {
+            url: image_url.to_string(),
+        };
+        let resp = self
+            .send(
+                self.req(Method::PUT, url)
+                    .timeout(METADATA_TIMEOUT)
+                    .json(&body),
+            )
+            .await?;
+        json_body(resp).await
+    }
+
+    /// Upload an image file as the game's art of `kind`.
+    pub async fn art_upload(&self, id: &str, kind: &str, bytes: Vec<u8>) -> Result<GameInfo> {
+        let url = self.url(&["api", "v1", "games", id, "art", kind])?;
+        let resp = self
+            .send(
+                self.req(Method::POST, url)
+                    .timeout(METADATA_TIMEOUT)
+                    .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                    .body(bytes),
+            )
+            .await?;
+        json_body(resp).await
+    }
+
+    /// Back to the art Plume picks itself for `kind`.
+    pub async fn art_reset(&self, id: &str, kind: &str) -> Result<GameInfo> {
+        let url = self.url(&["api", "v1", "games", id, "art", kind])?;
+        let resp = self
+            .send(self.req(Method::DELETE, url).timeout(JSON_TIMEOUT))
+            .await?;
+        json_body(resp).await
+    }
+
     pub async fn metadata_search(&self, q: &str) -> Result<Vec<MetadataCandidate>> {
         let url = self.url(&["api", "v1", "metadata", "search"])?;
         let resp = self

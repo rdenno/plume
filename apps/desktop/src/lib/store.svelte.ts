@@ -37,6 +37,8 @@ class Store {
   steam = $state<SteamStatus | null>(null);
   /** Dialog targets (shared by desktop and Big Picture). */
   matchFor = $state<string | null>(null);
+  /** Game whose art picker is open. */
+  artFor = $state<string | null>(null);
   /** Game whose launch executable is being chosen. */
   launchFor = $state<string | null>(null);
   toasts = $state<Toast[]>([]);
@@ -380,13 +382,21 @@ class Store {
     }
   }
 
-  /** Fetches (once) and caches art for a game; read it through `artUrl`. */
+  /** The game's art revision: it changes when its art does (picked on any device). */
+  private artRev(id: string): number {
+    return this.games.find((g) => g.info.id === id)?.info.art?.rev ?? 0;
+  }
+  private artKey(id: string, kind: ArtKind): string {
+    return `${id}:${kind}:${this.artRev(id)}`;
+  }
+
+  /** Fetches (once per art revision) and caches art for a game; read it through `artUrl`. */
   async ensureArt(id: string, kind: ArtKind) {
-    const key = `${id}:${kind}`;
+    const key = this.artKey(id, kind);
     if (key in this.art || this.artPending.has(key)) return;
     this.artPending.add(key);
     try {
-      const url = await api.art(id, kind);
+      const url = await api.art(id, kind, this.artRev(id));
       const keys = Object.keys(this.art);
       if (keys.length >= Store.ART_LIMIT) for (const k of keys.slice(0, 40)) delete this.art[k];
       this.art[key] = url;
@@ -397,10 +407,51 @@ class Store {
     }
   }
   artUrl(id: string, kind: ArtKind): string | null {
-    return this.art[`${id}:${kind}`] ?? null;
+    return this.art[this.artKey(id, kind)] ?? null;
   }
   dropArt(id: string) {
-    for (const k of ["cover", "hero", "logo", "header"]) delete this.art[`${id}:${k}`];
+    for (const k of Object.keys(this.art)) if (k.startsWith(`${id}:`)) delete this.art[k];
+  }
+
+  /** Use an offered image or an image URL as a game's art; saved on the server for every device. */
+  async chooseArt(id: string, kind: ArtKind, url: string): Promise<boolean> {
+    try {
+      this.applyInfo(id, await api.artChoose(id, kind, url));
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
+  }
+  /** Use an image file (PNG, JPEG or WebP) as a game's art. */
+  async uploadArt(id: string, kind: ArtKind, file: File): Promise<boolean> {
+    if (file.size > 25 * 1024 * 1024) {
+      this.toast("error", "That image is larger than 25 MB");
+      return false;
+    }
+    try {
+      const data = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).split(",", 2)[1] ?? "");
+        r.onerror = () => reject(r.error ?? new Error("could not read the file"));
+        r.readAsDataURL(file);
+      });
+      this.applyInfo(id, await api.artUpload(id, kind, data));
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
+  }
+  /** Back to the art Plume picks itself. */
+  async resetArt(id: string, kind: ArtKind): Promise<boolean> {
+    try {
+      this.applyInfo(id, await api.artReset(id, kind));
+      return true;
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
   }
 
   async refreshMetadata(id: string) {

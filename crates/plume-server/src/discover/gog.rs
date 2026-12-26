@@ -292,6 +292,7 @@ impl Gog {
             steam_appid: None,
             gog_id: Some(id),
             owned_game_id: None,
+            library_game_id: None,
             wishlist_id: None,
             reason: None,
             feedback: None,

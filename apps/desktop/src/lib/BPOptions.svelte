@@ -56,6 +56,7 @@
         {#if !saveOnly}<button class="item" disabled={!ready} onclick={() => run((g) => (store.launchFor = g))}>Choose executable…</button>{/if}
         <button class="item" onclick={() => run((g) => store.refreshMetadata(g))}>Refresh metadata</button>
         <button class="item" onclick={() => run((g) => (store.matchFor = g))}>Fix metadata match…</button>
+        <button class="item" onclick={() => run((g) => (store.artFor = g))}>Change art…</button>
         {#if game.install}
           <button class="item danger" disabled={busy} onclick={() => (confirming = true)}>Uninstall…</button>
         {/if}

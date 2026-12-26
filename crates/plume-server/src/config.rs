@@ -388,6 +388,11 @@ impl Config {
         self.data_dir.join("art")
     }
 
+    /// Art picked for games (kept apart from downloaded art, which a refetch replaces).
+    pub fn chosen_art_dir(&self) -> PathBuf {
+        self.data_dir.join("art-chosen")
+    }
+
     /// Root of unpacked games (`<unpack dir>/<slug>`).
     pub fn unpack_dir(&self) -> PathBuf {
         self.unpack

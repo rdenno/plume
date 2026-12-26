@@ -168,6 +168,7 @@
               {#if !saveOnly}<button role="menuitem" disabled={!ready} onclick={() => { menuOpen = false; store.launchFor = info.id; }} title={target ? `${target.exe} · ${launchSourceLabel(target.source)}` : undefined}>Choose executable…{#if target}<span class="cur">{target.exe.split("/").pop()}</span>{/if}</button>{/if}
               <button role="menuitem" onclick={() => { menuOpen = false; store.refreshMetadata(info.id); }}>Refresh metadata</button>
               <button role="menuitem" onclick={() => { menuOpen = false; store.matchFor = info.id; }}>Fix metadata match…</button>
+              <button role="menuitem" onclick={() => { menuOpen = false; store.artFor = info.id; }}>Change art…</button>
             {/if}
             {#if game.install}
               {#if !gone}<hr />{/if}

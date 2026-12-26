@@ -264,6 +264,20 @@ pub struct Discover {
 pub const TTL_RECS: Duration = Duration::from_secs(6 * 3600);
 
 impl Discover {
+    /// The GOG store's item for a game of this title (exact loose title match), for its art.
+    pub async fn gog_item(&self, title: &str) -> Option<DiscoverItem> {
+        let gog = self.gog.as_ref()?;
+        let mut q = CatalogQuery::new("desc:trending", 10);
+        q.query = Some(title.to_string());
+        let want = loose_key(title);
+        gog.catalog(&q)
+            .await
+            .ok()?
+            .items
+            .into_iter()
+            .find(|i| loose_key(&i.title) == want)
+    }
+
     pub async fn new(config: &Config, db: SqlitePool) -> anyhow::Result<Arc<Self>> {
         let cfg = &config.discover;
         let http = reqwest::Client::builder()
@@ -803,6 +817,7 @@ async fn build_gog_detail(
                 steam_appid: None,
                 gog_id: Some(id),
                 owned_game_id: None,
+                library_game_id: None,
                 wishlist_id: None,
                 reason: None,
                 feedback: None,

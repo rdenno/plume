@@ -16,7 +16,7 @@
   import BPStoreDetail from "./BPStoreDetail.svelte";
   import BPStoreBrowse from "./BPStoreBrowse.svelte";
   import RImg from "./RImg.svelte";
-  import { discover } from "./discover-state.svelte";
+  import { discover, show } from "./discover-state.svelte";
   import Glyph from "./Glyph.svelte";
   import logo from "./logo.svg";
 
@@ -189,7 +189,8 @@
   <div class="bgwrap" aria-hidden="true">
     {#if tab === "discover" && discover.focusedItem}
       {#key discover.focusedItem.key}
-        <div class="bglayer store"><RImg src={discover.focusedItem.hero_url ?? discover.focusedItem.header_url ?? discover.focusedItem.cover_url} alt="" pos="50% 20%" eager /></div>
+        {@const fi = show(discover.focusedItem)}
+        <div class="bglayer store"><RImg src={fi.hero_url ?? fi.header_url ?? fi.cover_url} alt="" pos="50% 20%" eager /></div>
       {/key}
     {/if}
     {#each tab === "library" ? layers : [] as lid (lid)}
