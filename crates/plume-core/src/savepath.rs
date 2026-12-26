@@ -32,6 +32,10 @@ pub struct PathContext {
     pub windows_native: bool,
     pub win_appdata: Option<PathBuf>,
     pub win_local_appdata: Option<PathBuf>,
+    /// The Documents known folder, when it is not `<home>/Documents`: OneDrive's folder backup
+    /// moves it to `<home>/OneDrive/Documents`, and games follow it there.
+    #[serde(default)]
+    pub win_documents: Option<PathBuf>,
     pub win_public: Option<PathBuf>,
     pub win_program_data: Option<PathBuf>,
     pub win_dir: Option<PathBuf>,
@@ -50,6 +54,7 @@ impl PathContext {
             windows_native: false,
             win_appdata: None,
             win_local_appdata: None,
+            win_documents: None,
             win_public: None,
             win_program_data: None,
             win_dir: None,
@@ -72,6 +77,7 @@ impl PathContext {
             windows_native: cfg!(windows),
             win_appdata: env("APPDATA"),
             win_local_appdata: env("LOCALAPPDATA"),
+            win_documents: None,
             win_public: env("PUBLIC"),
             win_program_data: env("PROGRAMDATA"),
             win_dir: env("WINDIR"),
@@ -79,6 +85,14 @@ impl PathContext {
             xdg_config: env("XDG_CONFIG_HOME").or_else(|| Some(home.join(".config"))),
             home,
         }
+    }
+
+    /// The native Windows Documents folder: the known folder when it was found, else
+    /// `<home>/Documents`.
+    pub fn documents(&self) -> PathBuf {
+        self.win_documents
+            .clone()
+            .unwrap_or_else(|| self.home.join("Documents"))
     }
 
     fn wine_user_dir(&self, prefix: &Path) -> PathBuf {
@@ -130,7 +144,7 @@ impl PathContext {
                 .or_else(|| Some(self.home.join("AppData/Local")))
                 .and_then(p),
             "winLocalAppDataLow" if self.windows_native => p(self.home.join("AppData/LocalLow")),
-            "winDocuments" if self.windows_native => p(self.home.join("Documents")),
+            "winDocuments" if self.windows_native => p(self.documents()),
             "winPublic" if self.windows_native => self.win_public.clone().and_then(p),
             "winProgramData" if self.windows_native => self.win_program_data.clone().and_then(p),
             "winDir" if self.windows_native => self.win_dir.clone().and_then(p),
@@ -255,10 +269,13 @@ pub fn ludusavi_templates(
     let os = platform.as_str();
     game.files
         .iter()
-        .filter(|(_, f)| {
-            f.tags
-                .iter()
-                .any(|t| t == "save" || (include_config && t == "config"))
+        // Untagged files count as saves, as in Ludusavi itself, except in the game's own
+        // folder (`<base>`, `<root>`), where they tend to be logs or caches.
+        .filter(|(path, f)| {
+            (f.tags.is_empty() && !path.starts_with("<base>") && !path.starts_with("<root>"))
+                || f.tags
+                    .iter()
+                    .any(|t| t == "save" || (include_config && t == "config"))
         })
         .filter(|(_, f)| {
             f.when.is_empty()
@@ -269,7 +286,9 @@ pub fn ludusavi_templates(
         })
         .filter(|(path, _)| {
             // Skip templates that are clearly OS-specific to another platform.
-            let win_only = path.contains("<win") || path.contains("<regHk");
+            let win_only = path.contains("<win")
+                || path.contains("<regHk")
+                || path.starts_with("<home>/AppData/");
             let xdg_only = path.contains("<xdg");
             match platform {
                 Platform::Windows => !xdg_only,
@@ -519,9 +538,41 @@ mod tests {
             vec!["<winAppData>/Foo/save"]
         );
         assert_eq!(ludusavi_templates(&g, Platform::Windows, true).len(), 2);
+        // Untagged (Everything is Crab): a save, on Windows only for an AppData path.
+        let crab: LudusaviGame = serde_json::from_value(serde_json::json!({
+            "files": {
+                "<home>/AppData/LocalLow/Odd Dreams Digital/Everything is Crab/SyncedData/Steam/**/Slot_*_*v*save":
+                    {"when": [{"store": "steam"}]}
+            }
+        }))
+        .unwrap();
+        assert_eq!(ludusavi_templates(&crab, Platform::Windows, false).len(), 1);
+        assert!(ludusavi_templates(&crab, Platform::Linux, false).is_empty());
         assert_eq!(
             ludusavi_templates(&g, Platform::Linux, false),
             vec!["<xdgData>/Foo"]
+        );
+    }
+
+    #[test]
+    fn documents_follow_a_moved_known_folder() {
+        let mut ctx = PathContext::native("C:/Games/x".into(), "C:/Users/u".into());
+        ctx.windows_native = true;
+        assert_eq!(
+            ctx.expand("<winDocuments>/NBGI/DARK SOULS REMASTERED")
+                .as_deref(),
+            Some("C:/Users/u/Documents/NBGI/DARK SOULS REMASTERED")
+        );
+        ctx.win_documents = Some("C:/Users/u/OneDrive/Documents".into());
+        assert_eq!(
+            ctx.expand("<winDocuments>/NBGI/DARK SOULS REMASTERED")
+                .as_deref(),
+            Some("C:/Users/u/OneDrive/Documents/NBGI/DARK SOULS REMASTERED")
+        );
+        assert_eq!(
+            ctx.templatize(Path::new("C:/Users/u/OneDrive/Documents/My Games/X"))
+                .as_deref(),
+            Some("<winDocuments>/My Games/X")
         );
     }
 }

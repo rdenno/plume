@@ -73,6 +73,10 @@ pub(crate) fn path_context(
             if cfg.home_override.is_some() {
                 ctx.xdg_data = Some(home.join(".local/share"));
                 ctx.xdg_config = Some(home.join(".config"));
+            } else if cfg!(windows) {
+                // The real Documents folder (Windows' known folder): OneDrive's folder backup
+                // moves it, and games save there, not in `<home>/Documents`.
+                ctx.win_documents = dirs::document_dir().filter(|d| *d != home.join("Documents"));
             }
             ctx
         }
