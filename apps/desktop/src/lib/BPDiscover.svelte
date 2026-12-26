@@ -94,7 +94,7 @@
   /* The top padding is the faded band: bp.ts `reveal` puts the focused heading just below it. */
   .shelves { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 26px); mask-image: linear-gradient(to bottom, transparent 0, #000 26px); flex: 1; min-height: 0; overflow: hidden; position: relative; padding: 26px 0 60px; }
   .shelf h3 { font-size: 17px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-mid); padding: 0 56px; margin-top: 4px; }
-  .row { position: relative; display: flex; gap: 24px; overflow-x: hidden; padding: 20px 56px 38px; }
+  .row { position: relative; display: flex; gap: 24px; overflow-x: hidden; overflow-y: hidden; padding: 20px 56px 38px; }
   .more { flex: none; width: 188px; height: 251px; background: rgb(var(--bg-rgb) / .66666667); border: 2px dashed rgb(var(--accent-rgb) / .33333333); border-radius: calc(14px * var(--rs)); color: var(--accent); font-size: 20px; font-weight: 700; display: grid; place-content: center; justify-items: center; gap: 4px; cursor: pointer; transition: transform .16s, border-color .16s, box-shadow .16s; }
   .more .arrow { font-size: 54px; line-height: 1; }
   .more:focus { outline: none; transform: scale(1.1); border: 2px solid var(--accent); box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / .4), 0 0 34px rgb(var(--accent-rgb) / .46666667); }

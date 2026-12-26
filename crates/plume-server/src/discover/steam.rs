@@ -28,12 +28,6 @@ struct Art {
     hero: Option<String>,
 }
 
-/// The appid in a store asset URL (`…/steam/apps/<id>/…`).
-fn appid_from_url(url: &str) -> Option<u64> {
-    let rest = url.split("/apps/").nth(1)?;
-    rest.split('/').next()?.parse().ok()
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct Featured {
     pub top_sellers: Vec<DiscoverItem>,
@@ -369,16 +363,17 @@ impl Steam {
         Ok(f)
     }
 
-    /// Steam's top sellers ranking (games only, no hardware), up to 50. Keyless: the store
-    /// search's JSON mode, which gives a name and a capsule URL carrying the appid.
+    /// Steam's top sellers ranking (games only, no hardware), up to 100, each with its release
+    /// date. Keyless: the store search's "infinite scroll" mode, whose rows carry the appid, the
+    /// name and the release date.
     pub async fn top_sellers(&self) -> anyhow::Result<Vec<DiscoverItem>> {
         let v = self
             .get_json(
                 "/search/results/",
                 &[
                     ("filter", "topsellers"),
-                    ("json", "1"),
-                    ("count", "50"),
+                    ("infinite", "1"),
+                    ("count", "100"),
                     ("category1", "998"), // games
                     ("hidef2p", "1"),     // no free-to-play online games
                     ("cc", &self.cc),
@@ -386,16 +381,18 @@ impl Steam {
                 ],
             )
             .await?;
-        let items = v["items"]
-            .as_array()
+        let html = v["results_html"]
+            .as_str()
             .context("unexpected Steam search response")?;
         let mut seen = std::collections::HashSet::new();
-        Ok(items
-            .iter()
-            .filter_map(|i| {
-                let title = s(&i["name"])?;
-                let id = appid_from_url(i["logo"].as_str()?)?;
-                (!is_noise(&title) && seen.insert(id)).then(|| self.base_item(id, title))
+        Ok(search_rows(html)
+            .into_iter()
+            .filter(|r| !is_noise(&r.title) && seen.insert(r.appid))
+            .map(|r| {
+                let mut i = self.base_item(r.appid, r.title);
+                i.release_year = r.released.as_deref().and_then(|d| d.get(..4)?.parse().ok());
+                i.release_date = r.released;
+                i
             })
             .collect())
     }
@@ -515,5 +512,83 @@ mod tests {
         assert_eq!(parse_date("Coming soon"), None);
         assert!(is_noise("Steam Deck"));
         assert!(!is_noise("Steam Hearts"));
+    }
+}
+
+/// One row of the store search's HTML results.
+#[derive(Debug, PartialEq)]
+pub struct SearchRow {
+    pub appid: u64,
+    pub title: String,
+    /// `YYYY-MM-DD`, when the row gives a full date (not "Coming soon", "Q3 2027", ...).
+    pub released: Option<String>,
+}
+
+/// The rows of the store search's `results_html`, in order.
+pub fn search_rows(html: &str) -> Vec<SearchRow> {
+    let between = |s: &str, start: &str, end: &str| -> Option<String> {
+        let a = s.find(start)? + start.len();
+        let b = s[a..].find(end)? + a;
+        Some(s[a..b].to_string())
+    };
+    html.split("data-ds-appid=\"")
+        .skip(1)
+        .filter_map(|row| {
+            let appid = row.split('"').next()?.parse().ok()?;
+            let title = unescape(between(row, "<span class=\"title\">", "</span>")?.trim());
+            let date = between(row, "search_released", "</div>")
+                .and_then(|d| d.split_once('>').map(|(_, t)| t.trim().to_string()));
+            Some(SearchRow {
+                appid,
+                title,
+                released: date.as_deref().and_then(parse_store_date),
+            })
+        })
+        .collect()
+}
+
+/// "Feb 24, 2022" / "24 Feb, 2022" -> "2022-02-24".
+fn parse_store_date(d: &str) -> Option<String> {
+    ["%b %d, %Y", "%d %b, %Y", "%B %d, %Y", "%d %B, %Y"]
+        .iter()
+        .find_map(|f| chrono::NaiveDate::parse_from_str(d, f).ok())
+        .map(|d| d.format("%Y-%m-%d").to_string())
+}
+
+fn unescape(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+}
+
+#[cfg(test)]
+mod search_row_tests {
+    use super::*;
+
+    #[test]
+    fn reads_appid_title_and_date() {
+        let html = r#"<!-- List Items -->
+            <a href="https://store.steampowered.com/app/1245620/ELDEN_RING/" data-ds-appid="1245620" class="search_result_row">
+                <div class="search_name ellipsis"><span class="title">ELDEN RING</span></div>
+                <div class="search_released responsive_secondrow">
+                    Feb 24, 2022                </div>
+            </a>
+            <a href="x" data-ds-appid="4435490" class="search_result_row">
+                <span class="title">Call of Duty&reg;: Modern Warfare&amp;4</span>
+                <div class="search_released responsive_secondrow">Coming soon</div>
+            </a>"#;
+        let rows = search_rows(html);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].appid, 1245620);
+        assert_eq!(rows[0].title, "ELDEN RING");
+        assert_eq!(rows[0].released.as_deref(), Some("2022-02-24"));
+        assert_eq!(rows[1].title, "Call of Duty&reg;: Modern Warfare&4");
+        assert_eq!(rows[1].released, None);
+        assert_eq!(
+            parse_store_date("3 Dec, 2026").as_deref(),
+            Some("2026-12-03")
+        );
     }
 }

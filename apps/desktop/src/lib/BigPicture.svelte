@@ -336,7 +336,9 @@
   .shelves { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 26px); mask-image: linear-gradient(to bottom, transparent 0, #000 26px); flex: 1; min-height: 0; overflow-y: hidden; overflow-x: hidden; position: relative; padding: 26px 0 60px; }
   .shelf h3 { font-size: 17px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-mid); padding: 0 56px; display: flex; gap: 10px; align-items: baseline; margin-top: 4px; }
   .shelf h3 span { color: var(--muted); font-size: 13px; letter-spacing: 0; }
-  .row { position: relative; display: flex; gap: 24px; overflow-x: hidden; padding: 20px 56px 18px; }
+  /* Both axes hidden: `overflow-x: hidden` alone makes the row scroll vertically (CSS turns the
+     other axis into auto), so a diagonal touchpad swipe moved its tiles up and down. */
+  .row { position: relative; display: flex; gap: 24px; overflow-x: hidden; overflow-y: hidden; padding: 20px 56px 18px; }
   .wish { flex: none; width: 188px; height: 251px; margin-bottom: 40px; background: linear-gradient(160deg, var(--wish-top), var(--bg) 90%); border: 2px dashed rgb(var(--accent-rgb) / .33333333); border-radius: calc(14px * var(--rs)); padding: 18px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; text-align: left; cursor: pointer; transition: transform .16s, border-color .16s, box-shadow .16s; }
   .wish:focus { outline: none; transform: scale(1.1); border: 2px solid var(--accent); box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / .4), 0 0 34px rgb(var(--accent-rgb) / .46666667); }
   .wish { position: relative; overflow: hidden; }
