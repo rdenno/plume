@@ -305,7 +305,9 @@
   h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
   .note { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .error { color: var(--danger); }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: calc(10px * var(--rs)); padding: 14px 16px; margin-bottom: 14px; display: grid; gap: 10px; }
+  /* One column as wide as the card: a long game name in the picker shortens ("…") instead of
+     widening the card past a phone's screen. */
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: calc(10px * var(--rs)); padding: 14px 16px; margin-bottom: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
   section p { margin: 0; }
   .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .grow { flex: 1; }
