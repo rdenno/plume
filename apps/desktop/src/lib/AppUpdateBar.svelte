@@ -48,8 +48,10 @@
 {/if}
 
 <style>
-  .bar { position: fixed; left: 224px; bottom: 16px; z-index: 90; max-width: 560px; display: flex; gap: 14px; align-items: center; padding: 10px 12px 10px 16px; border-radius: calc(10px * var(--rs)); background: var(--panel-2); border: 1px solid var(--accent-dim); box-shadow: 0 8px 24px #0008; font-size: 13px; }
-  .text { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  /* Never wider than the window: a window snapped to half a screen is only about 640px wide. */
+  .bar { position: fixed; left: 224px; bottom: 16px; z-index: 90; max-width: min(560px, calc(100vw - 240px)); display: flex; gap: 14px; align-items: center; padding: 10px 12px 10px 16px; border-radius: calc(10px * var(--rs)); background: var(--panel-2); border: 1px solid var(--accent-dim); box-shadow: 0 8px 24px #0008; font-size: 13px; }
+  @media (max-width: 799px) { .bar { left: 16px; max-width: calc(100vw - 32px); } }
+  .text { min-width: 0; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
   .btns { display: flex; gap: 8px; flex: none; }
   .link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
   .link:hover { text-decoration: underline; }

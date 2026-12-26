@@ -53,12 +53,30 @@
 :root[data-theme="graphite"] .shell > nav .bpbtn { margin: 0 0 0 auto; padding: 5px 10px; gap: 7px; font-size: 12px; border-color: transparent; background: rgb(255 255 255 / .05); }
 :root[data-theme="graphite"] .shell > nav .status { display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px; font-size: 11.5px; white-space: nowrap; }
 :root[data-theme="graphite"] .shell > nav .status .small:not(:last-child) { display: none; }
+/* Narrow windows (snapped to half a screen, a window is about 640px wide): the bar sheds
+   labels, never its tabs, so nothing is cut off at the right edge. */
+:root[data-theme="graphite"] .shell > nav { min-width: 0; overflow: hidden; }
+:root[data-theme="graphite"] .shell > nav .bpbtn { flex: none; white-space: nowrap; }
+@media (max-width: 1100px) {
+  :root[data-theme="graphite"] .shell > nav li button { padding: 2px 10px 0; }
+  :root[data-theme="graphite"] .shell > nav .brand { padding-right: 10px; }
+  :root[data-theme="graphite"] .shell > nav .status .small { display: none; }
+}
+@media (max-width: 860px) {
+  :root[data-theme="graphite"] .shell > nav .brand span,
+  :root[data-theme="graphite"] .shell > nav .bplabel,
+  :root[data-theme="graphite"] .shell > nav .status .stext { display: none; }
+  :root[data-theme="graphite"] .shell > nav .bpbtn { padding: 6px 8px; }
+}
+@media (max-width: 700px) {
+  :root[data-theme="graphite"] .shell > nav li button { padding: 2px 8px 0; font-size: 12px; letter-spacing: .05em; }
+}
 
 /* ---- library ---- */
 :root[data-theme="graphite"] .lib,
 :root[data-theme="graphite"] .lib.withdetail { grid-template-columns: 232px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 :root[data-theme="graphite"] .lib .main { grid-column: 2; grid-row: 1; }
-:root[data-theme="graphite"] .lib header { height: 50px; flex: none; padding: 0 16px; gap: 8px; border-bottom: 0; background: var(--grain), rgb(18 21 26 / .42); box-shadow: inset 0 -1px 0 rgb(255 255 255 / .05); }
+:root[data-theme="graphite"] .lib header { height: 50px; flex: none; flex-wrap: nowrap; padding: 0 16px; gap: 8px; border-bottom: 0; background: var(--grain), rgb(18 21 26 / .42); box-shadow: inset 0 -1px 0 rgb(255 255 255 / .05); }
 :root[data-theme="graphite"] .lib .search { max-width: 260px; }
 :root[data-theme="graphite"] .lib .seg { border: 0; background: rgb(0 0 0 / .26); padding: 2px; gap: 2px; }
 :root[data-theme="graphite"] .lib .seg button { background: none; padding: 4px 10px; font-size: 12px; white-space: nowrap; }
@@ -136,7 +154,7 @@
 :root[data-theme="graphite"] .lib .detail .body > * { grid-column: 1 / -1; min-width: 0; }
 :root[data-theme="graphite"] .lib .detail .playrow { position: sticky; top: 0; z-index: 6; margin: 0 -24px; padding: 10px 24px; gap: 8px; background: var(--grain), linear-gradient(to bottom, #20242b, #1a1d23); box-shadow: inset 0 1px 0 var(--edge), 0 8px 18px -10px rgb(0 0 0 / .8); }
 :root[data-theme="graphite"] .lib .detail .play { flex: none; min-width: 170px; padding: 9px 28px; font-size: 16px; text-transform: uppercase; letter-spacing: .12em; }
-:root[data-theme="graphite"] .lib .detail .menuwrap .btn { padding: 10px 12px; }
+:root[data-theme="graphite"] .lib .detail .menuwrap .btn { padding: 10px 12px; white-space: nowrap; }
 :root[data-theme="graphite"] .lib .detail .menu { left: 0; right: auto; }
 :root[data-theme="graphite"] .g-stats { display: flex; gap: 22px; margin: 0 0 0 14px; min-width: 0; overflow: hidden; }
 :root[data-theme="graphite"] .g-stats div { display: grid; gap: 1px; white-space: nowrap; }
@@ -201,3 +219,18 @@
 :root[data-theme="graphite"] .ach .text .small { white-space: normal; }
 :root[data-theme="graphite"] .ach .track,
 :root[data-theme="graphite"] .ach .fill { border-radius: 0; }
+
+/* Last, so it outranks the layout above.
+   A narrower window narrows the game list, and a narrow one drops it: the grid and the
+   game page need the room more, and the grid lists the same games. */
+@media (max-width: 1000px) {
+  :root[data-theme="graphite"] .lib,
+  :root[data-theme="graphite"] .lib.withdetail { grid-template-columns: 188px minmax(0, 1fr); }
+}
+@media (max-width: 799px) {
+  :root[data-theme="graphite"] .lib,
+  :root[data-theme="graphite"] .lib.withdetail { grid-template-columns: minmax(0, 1fr); }
+  :root[data-theme="graphite"] .lib > .g-list { display: none; }
+  :root[data-theme="graphite"] .lib .main,
+  :root[data-theme="graphite"] .lib .detail { grid-column: 1; }
+}
