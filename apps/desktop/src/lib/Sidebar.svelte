@@ -39,12 +39,12 @@
   </ul>
   <button class="bpbtn" onclick={() => store.setBigPicture(true)} title="Fullscreen controller mode (F11)">
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M7 8h10a4 4 0 0 1 4 4v1a3 3 0 0 1-5 2.2L14.6 14H9.4L8 15.2A3 3 0 0 1 3 13v-1a4 4 0 0 1 4-4z" /><path d="M8 11v2M7 12h2M16 11.5h.01M18 12.5h.01" /></svg>
-    Big Picture
+    <span class="bplabel">Big Picture</span>
   </button>
-  <div class="status">
+  <div class="status" title={store.online === true ? "Connected" : store.online === false ? "Offline" : "Not connected"}>
     <div class="row">
       <span class="dot" class:on={store.online === true} class:off={store.online === false}></span>
-      {#if store.online === true}Connected{:else if store.online === false}Offline{:else}Not connected{/if}
+      <span class="stext">{#if store.online === true}Connected{:else if store.online === false}Offline{:else}Not connected{/if}</span>
     </div>
     {#if store.server}<div class="muted small">{store.server.name} v{store.server.version}</div>{/if}
     {#if store.config}<div class="muted small" title={store.config.server_url}>{store.config.device_name}</div>{/if}

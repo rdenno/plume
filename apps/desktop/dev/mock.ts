@@ -287,6 +287,9 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
   }
   switch (cmd) {
     case "platform_info": return { android };
+    // ?update shows the "new version ready" bar.
+    case "app_update_state":
+      return { enabled: true, disabled_reason: null, mode: "auto", current_version: "0.1.11", phase: q.has("update") ? "ready" : "idle", install_kind: "silent", version: q.has("update") ? "0.1.12" : null, notes: null, release_url: "https://example.invalid/release", downloaded: 0, total: null, last_check: now, last_result: null };
     case "android_status": return androidStatus;
     case "android_request_storage": case "android_request_install_permission": case "android_open_runtime_settings": return null;
     case "android_send_runtime_log": return "20261224-201500-manual.log";
