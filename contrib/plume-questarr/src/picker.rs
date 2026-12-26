@@ -74,6 +74,9 @@ struct Inner {
     backoff: HashMap<String, (i64, u32)>,
     /// Games whose last grab found every download slot of the service in use.
     slot_wait: HashSet<String>,
+    /// Whether the last pass found a debrid download client, so the picker grabs for wishlist
+    /// games (otherwise Questarr, or a person in it, does).
+    active: bool,
     report: Report,
 }
 
@@ -594,7 +597,9 @@ impl Picker {
         let clients = session
             .call(|c, t| async move { c.downloaders(&t).await })
             .await?;
-        if !clients.iter().any(is_debrid) {
+        let active = clients.iter().any(is_debrid);
+        self.inner.lock().await.active = active;
+        if !active {
             return Ok(());
         }
         let wishlist = app.plume.wishlist().await?;
@@ -914,6 +919,15 @@ impl Picker {
         }
         self.inner.lock().await.slot_wait.remove(&game.id);
         None
+    }
+
+    /// Whether the picker will still choose a release for a wanted game on its own: it is in
+    /// charge of grabbing, and has not yet searched for the game and found nothing it could take.
+    /// Until then a Questarr search that found releases but picked none needs no one: Questarr
+    /// searches the moment a game is added, a minute before the picker's first look at it.
+    pub async fn will_pick(&self, game_id: &str) -> bool {
+        let i = self.inner.lock().await;
+        i.active && i.backoff.get(game_id).is_none_or(|(_, tries)| *tries == 0)
     }
 
     /// Whether the last try to grab a release for the game found every download slot of the
@@ -1330,5 +1344,27 @@ mod tests {
             Some(30.0)
         );
         assert_eq!(fetching(&l("downloading", 30.0, None), Some(&qb)), None);
+    }
+
+    #[tokio::test]
+    async fn needs_no_one_until_the_picker_has_looked() {
+        let p = Picker::new(
+            None,
+            Duration::from_secs(600),
+            Duration::from_secs(300),
+            false,
+        )
+        .unwrap();
+        // No debrid client seen: Questarr (or a person) picks.
+        assert!(!p.will_pick("g").await);
+        p.inner.lock().await.active = true;
+        assert!(p.will_pick("g").await, "not searched yet");
+        p.inner.lock().await.backoff.insert("g".into(), (0, 0));
+        assert!(p.will_pick("g").await, "slot wait keeps the count at 0");
+        p.inner.lock().await.backoff.insert("g".into(), (0, 1));
+        assert!(
+            !p.will_pick("g").await,
+            "searched and found nothing to take"
+        );
     }
 }
