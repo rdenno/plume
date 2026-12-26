@@ -611,15 +611,10 @@ async fn steam_top_sellers_come_from_store_search() {
         .iter()
         .any(|i| ["ELDEN RING", "Rust", "Cyberpunk 2077"].contains(&i.title.as_str())));
     // Steam's chronological coming-soon list only fills in when GOG has none
-    for id in ["upcoming"] {
-        assert!(
-            section(&h, id)
-                .items
-                .iter()
-                .all(|i| i.key.starts_with("gog:")),
-            "{id}"
-        );
-    }
+    assert!(section(&h, "upcoming")
+        .items
+        .iter()
+        .all(|i| i.key.starts_with("gog:")));
 }
 
 #[tokio::test]
