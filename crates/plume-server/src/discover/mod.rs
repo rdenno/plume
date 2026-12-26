@@ -695,7 +695,7 @@ async fn build_browse(
     };
     let (gp, sp) = futures::join!(gog_page, steam_search);
     let mut partial = false;
-    let (mut items, pages, total) = match gp {
+    let (mut items, pages, mut total) = match gp {
         Some(Ok(p)) => (p.items, Some(p.pages), Some(p.total)),
         Some(Err(e)) => {
             if sp.as_ref().is_some_and(|r| r.is_ok()) {
@@ -722,6 +722,8 @@ async fn build_browse(
             if let Some(s) = &steam {
                 s.verify_art(&mut extra).await;
             }
+            // Steam-only hits are results too.
+            total = Some(total.unwrap_or(0) + extra.len() as u64);
             items.extend(extra);
         }
         Some(Err(e)) => {
