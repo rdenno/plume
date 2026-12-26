@@ -1,15 +1,26 @@
 <script lang="ts">
-  import type { AcquisitionProgress } from "./types";
+  import type { AcquisitionProgress, UnpackProgress } from "./types";
   import { progressLabel, progressTone } from "./format";
 
-  let { p, update = false }: { p: AcquisitionProgress; update?: boolean } = $props();
-  const pct = $derived(p.percent != null && (p.stage === "downloading" || p.stage === "paused") ? Math.max(0, Math.min(100, p.percent)) : null);
-  const busy = $derived(p.stage === "searching" || p.stage === "importing" || p.stage === "queued");
+  /** `install`: Plume's own unpack/install job for the game, once the acquisition tool handed
+   *  it over (its stage then stays "importing"): shown instead, with its percentage. */
+  let { p, update = false, install = null }: { p: AcquisitionProgress; update?: boolean; install?: UnpackProgress | null } = $props();
+  const pct = $derived(
+    install
+      ? install.percent
+      : p.percent != null && (p.stage === "downloading" || p.stage === "paused") ? Math.max(0, Math.min(100, p.percent)) : null,
+  );
+  const busy = $derived(!!install || p.stage === "searching" || p.stage === "importing" || p.stage === "queued");
+  const label = $derived(
+    install
+      ? `${install.phase === "installing" ? "Installing" : "Unpacking"}${install.percent != null ? ` ${install.percent}%` : "…"}`
+      : progressLabel(p, update),
+  );
 </script>
 
 <div class="acq" title={p.detail ?? ""}>
   <div class="row">
-    <span class="chip {progressTone(p)}">{progressLabel(p, update)}</span>
+    <span class="chip {install ? "info" : progressTone(p)}">{label}</span>
     {#if p.detail}<span class="detail muted">{p.detail}</span>{/if}
   </div>
   {#if pct != null}

@@ -3,7 +3,7 @@
   import { api, openExternal } from "./api";
   import { store } from "./store.svelte";
   import Select from "./Select.svelte";
-  import { ago, sizeLabel, sizeTitle } from "./format";
+  import { ago, sizeLabel, sizeTitle, unpackProgress } from "./format";
   import type { WishlistItem } from "./types";
   import RImg from "./RImg.svelte";
   import Art from "./Art.svelte";
@@ -92,7 +92,9 @@
 
   <ul>
     {#each store.wishlist as it (it.id)}
-      {@const owned = it.cover_url ? null : store.gameForWish(it)}
+      {@const game = store.gameForWish(it)}
+      {@const owned = it.cover_url ? null : game}
+      {@const install = game ? unpackProgress(game) : null}
       <li>
         <div class="thumb">
           {#if it.cover_url}<RImg src={it.cover_url} alt="" />
@@ -104,7 +106,7 @@
           <span class="muted sub">
             {#if it.platform}{it.platform}{" · "}{/if}{#if it.igdb_id}IGDB {it.igdb_id}{" · "}{/if}{#if it.steam_appid}Steam {it.steam_appid}{" · "}{/if}{#if it.size}<span title={sizeTitle(it.size)}>{sizeLabel(it.size)}</span>{" · "}{/if}added {ago(it.created_at)}
           </span>
-          {#if it.progress}<Progress p={it.progress} />{/if}
+          {#if it.progress}<Progress p={it.progress} {install} />{/if}
           {#if it.store_url}
             <a class="store" href={it.store_url} onclick={(e) => { e.preventDefault(); void openExternal(it.store_url!); }}>Store page ↗</a>
           {/if}
