@@ -323,17 +323,24 @@ impl Gog {
 
     pub async fn catalog(&self, q: &CatalogQuery) -> anyhow::Result<CatalogPage> {
         let v = self.catalog_raw(q).await?;
-        let items = v["products"]
+        let products = v["products"]
             .as_array()
-            .context("catalog response without products")?
+            .context("catalog response without products")?;
+        let items: Vec<DiscoverItem> = products
             .iter()
             .filter_map(|p| self.parse_product(p))
             .collect();
+        // GOG counts what Plume leaves out (multi-game bundles, ...): the count shown is of
+        // what is shown, exact for a single page.
+        let dropped = (products.len() - items.len()) as u64;
         Ok(CatalogPage {
             items,
             page: q.page.max(1),
             pages: v["pages"].as_u64().unwrap_or(0) as u32,
-            total: v["productCount"].as_u64().unwrap_or(0),
+            total: v["productCount"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_sub(dropped),
         })
     }
 
