@@ -156,7 +156,7 @@ pub(crate) fn candidate_roots(ctx: &PathContext, install_dir: &Path) -> Vec<Root
             6,
         ));
         roots.push(shared_root(home.join("AppData/LocalLow"), 6));
-        roots.push(shared_root(home.join("Documents"), 6));
+        roots.push(shared_root(ctx.documents(), 6));
         roots.push(shared_root(home.join("Saved Games"), 6));
     } else {
         if let Some(d) = &ctx.xdg_data {
