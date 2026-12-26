@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover, releaseLabel } from "./discover-state.svelte";
+  import { discover, releaseLabel, show } from "./discover-state.svelte";
   import { reveal } from "./bp";
   import type { BrowseQuery, DiscoverItem } from "./types";
   import BPStoreTile from "./BPStoreTile.svelte";
@@ -9,7 +9,7 @@
   const home = $derived(discover.home);
   const secs = $derived((home?.sections ?? []).filter((s) => s.items.length));
   const first = $derived(secs[0]?.items[0] ?? null);
-  const f = $derived(discover.focusedItem ?? first);
+  const f = $derived(show(discover.focusedItem ?? first));
 
   onMount(() => { void discover.loadHome(); });
 

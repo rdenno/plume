@@ -239,6 +239,8 @@ let wishlistItems: WishlistItem[] = [
   { id: 2, size: { kind: "stated", bytes: 64.4e9, checked_at: now }, title: "Lantern Deep", igdb_id: null, steam_appid: null, platform: null, status: "downloading", game_id: null, notes: null, created_at: now, updated_at: now },
 ];
 let wishSeq = 100;
+/** Art picked per `game:kind` (the art picker). */
+const artPicks: Record<string, string> = {};
 let feedback: Record<string, string> = {};
 
 const candidatesFor = (g: GameView): LaunchCandidate[] => {
@@ -309,8 +311,29 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
       const info = g?.info;
       if (!info) return null;
       const k = a.kind as string;
+      const picked = artPicks[`${info.id}:${k}`];
+      if (picked) return picked;
       if (!info.art?.[k as "cover"]) return null;
       return k === "cover" ? coverArt(info.id, info.title) : k === "hero" ? heroArt(info.id) : k === "logo" ? logoArt(info.id, info.title) : headerArt(info.id);
+    }
+    case "art_options": {
+      // Variants drawn in the other games' colours stand in for IGDB / Steam / GOG images.
+      const info = g?.info;
+      if (!info) return [];
+      const k = a.kind as string;
+      const ids = Object.keys(palettes).filter((id) => id !== info.id).slice(0, k === "logo" ? 3 : 6);
+      const make = (id: string) => (k === "cover" ? coverArt(id, info.title) : k === "hero" ? heroArt(id) : k === "logo" ? logoArt(id, info.title) : headerArt(id));
+      await new Promise((r) => setTimeout(r, 600));
+      return ids.map((id) => ({ url: make(id), chosen: artPicks[`${info.id}:${k}`] === make(id) }));
+    }
+    case "art_choose": case "art_upload": case "art_reset": {
+      const info = g?.info;
+      if (!info) throw "no such game";
+      const key = `${info.id}:${a.kind as string}`;
+      if (cmd === "art_reset") delete artPicks[key];
+      else artPicks[key] = cmd === "art_upload" ? `data:image/png;base64,${a.data as string}` : (a.url as string);
+      info.art = { cover: true, hero: true, logo: true, header: true, screenshots: [], ...info.art, rev: (info.art?.rev ?? 0) + 1 };
+      return info;
     }
     case "playtime": {
       const p = g?.info.playtime;

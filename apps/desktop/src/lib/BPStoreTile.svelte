@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { discover } from "./discover-state.svelte";
+  import { discover, show } from "./discover-state.svelte";
   import type { DiscoverItem } from "./types";
   import Poster from "./Poster.svelte";
 
-  let { item, onopen }: { item: DiscoverItem; onopen: (it: DiscoverItem) => void } = $props();
+  let { item: raw, onopen }: { item: DiscoverItem; onopen: (it: DiscoverItem) => void } = $props();
+  const item = $derived(show(raw));
   const wid = $derived(discover.wishlistId(item));
 </script>
 

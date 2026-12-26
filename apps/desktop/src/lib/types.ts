@@ -139,8 +139,17 @@ export interface GameArt {
   logo: boolean;
   header: boolean;
   screenshots: string[];
+  /** Changes when the game's art does (a picked image, a metadata refetch). */
+  rev?: number;
 }
 export type ArtKind = "cover" | "hero" | "logo" | "header";
+
+/** An image offered for a game's art of one kind. */
+export interface ArtOption {
+  url: string;
+  /** The image picked for the game now. */
+  chosen: boolean;
+}
 
 export type MetadataSource = "igdb" | "steam" | "manual";
 
@@ -598,6 +607,8 @@ export interface DiscoverItem {
   steam_appid?: number | null;
   gog_id?: number | null;
   owned_game_id?: string | null;
+  /** The library game this is (owned, or only its saves kept): Discover shows its art and info. */
+  library_game_id?: string | null;
   wishlist_id?: number | null;
   /** Why it is recommended ("Because you play Undertale"); only in "Recommended for you". */
   reason?: string | null;

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { discover, releaseLabel, storeName } from "./discover-state.svelte";
+  import { discover, librarySummary, releaseLabel, show, storeName } from "./discover-state.svelte";
   import { trapScope } from "./nav";
   import { openExternal } from "./api";
   import type { DiscoverItem } from "./types";
@@ -16,7 +16,7 @@
   } = $props();
 
   const d = $derived(discover.detail?.item.key === itemKey ? discover.detail : null);
-  const item = $derived<DiscoverItem | null>(d?.item ?? hint ?? discover.find(itemKey));
+  const item = $derived<DiscoverItem | null>(show(d?.item ?? hint ?? discover.find(itemKey)));
   const wid = $derived(item ? discover.wishlistId(item) : null);
   const shots = $derived(d?.screenshots ?? []);
   let lb = $state<number | null>(null);
@@ -64,7 +64,7 @@
             {#each item.stores as s (s.url)}<button class="ref" onclick={() => openExternal(s.url)}>{storeName(s.store)} ↗</button>{/each}
           </p>
         {/if}
-        {#if d?.description}<p class="summary">{d.description.split(/\n{2,}/)[0]}</p>
+        {#if librarySummary(item) ?? d?.description}<p class="summary">{(librarySummary(item) ?? d?.description ?? "").split(/\n{2,}/)[0]}</p>
         {:else if discover.detailLoading}<div class="sk l1"></div><div class="sk l2"></div>
         {:else if discover.detailError}<p class="err">{discover.detailError} <button class="btn" onclick={() => discover.loadItem(itemKey, true)}>Retry</button></p>{/if}
         <div class="actions">

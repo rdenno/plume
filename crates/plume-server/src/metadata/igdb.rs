@@ -224,14 +224,15 @@ impl Providers {
         if let Some(c) = g.cover.as_ref().filter(|c| !c.image_id.is_empty()) {
             art.cover.push(img("t_cover_big_2x", &c.image_id));
         }
-        if let Some(a) = g
+        // Every artwork, then a few screenshots: the first that downloads is the default
+        // background, the rest are offered when picking art.
+        art.hero = g
             .artworks
             .iter()
-            .chain(g.screenshots.iter())
-            .find(|i| !i.image_id.is_empty())
-        {
-            art.hero.push(img("t_1080p", &a.image_id));
-        }
+            .chain(g.screenshots.iter().take(4))
+            .filter(|i| !i.image_id.is_empty())
+            .map(|i| img("t_1080p", &i.image_id))
+            .collect();
         art.screenshots = g
             .screenshots
             .iter()

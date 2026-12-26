@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { discover } from "./discover-state.svelte";
+  import { discover, show } from "./discover-state.svelte";
   import type { DiscoverItem } from "./types";
   import Poster from "./Poster.svelte";
   import FeedbackMenu from "./FeedbackMenu.svelte";
 
-  let { item, width = 168 }: { item: DiscoverItem; width?: number } = $props();
+  let { item: raw, width = 168 }: { item: DiscoverItem; width?: number } = $props();
+  const item = $derived(show(raw));
   const wid = $derived(discover.wishlistId(item));
   const owned = $derived(item.owned_game_id ?? null);
   const hidden = $derived(discover.feedbackOf(item) === "not_interested");

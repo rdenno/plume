@@ -45,6 +45,10 @@ pub async fn art_path(state: &AppState, id: &str, kind: &str) -> anyhow::Result<
     if !ART_KINDS.contains(&kind) {
         return Ok(None);
     }
+    // Art picked for the game wins over everything else.
+    if let Some(p) = crate::art_choice::path(state, id, kind) {
+        return Ok(Some(p));
+    }
     if let Some(p) = local_art(state, id, kind) {
         return Ok(Some(p));
     }
@@ -152,15 +156,18 @@ fn build(
         .map(|m| ArtRecord::parse(&m.art_json))
         .unwrap_or_default();
     let has = |kind: &str| {
-        local_art(state, &row.id, kind).is_some()
+        crate::art_choice::path(state, &row.id, kind).is_some()
+            || local_art(state, &row.id, kind).is_some()
             || downloaded_art(state, &row.id, &rec, kind).is_some()
     };
+    let fetched_ms = mrow.map_or(0, |m| m.fetched_at.max(0) * 1000);
     let art = GameArt {
         cover: has("cover"),
         hero: has("hero"),
         logo: has("logo"),
         header: has("header"),
         screenshots: rec.screenshots.clone(),
+        rev: crate::art_choice::rev(state, &row.id).max(fetched_ms),
     };
     let mut meta = match &md {
         Some(m) => merge_meta(&plume_meta, m),

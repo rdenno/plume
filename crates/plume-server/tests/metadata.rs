@@ -700,3 +700,106 @@ async fn config_parses_new_sections() {
     let t = plume_server::Config::for_dirs("a", "b");
     assert!(!t.metadata.enabled && !t.ludusavi.enabled);
 }
+
+#[tokio::test]
+async fn picked_art_is_served_everywhere_and_survives_a_refetch() {
+    let env = mock_env().await;
+    let base = env.base.clone();
+    let s = TestServer::start_full(
+        |lib| write_game(lib, "celeste", &[("celeste.exe", b"MZ")], None),
+        |_| {},
+        |c| configure(c, &base, true),
+    )
+    .await;
+    s.state.wait_for_enrichment_idle().await;
+    let before = game(&s, "celeste").await.art;
+    assert!(before.cover && before.rev > 0);
+
+    // Offered covers: IGDB's and the Steam assets the CDN has (not the missing 1x cover).
+    let opts: Vec<ArtOption> = s
+        .get("/games/celeste/art/cover/options")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let urls: Vec<&str> = opts.iter().map(|o| o.url.as_str()).collect();
+    assert!(
+        urls.iter()
+            .any(|u| u.ends_with("/t_cover_big_2x/co3byy.jpg")),
+        "{urls:?}"
+    );
+    assert!(
+        urls.iter()
+            .any(|u| u.ends_with("/504230/library_600x900_2x.jpg")),
+        "{urls:?}"
+    );
+    assert!(
+        !urls.iter().any(|u| u.ends_with("/library_600x900.jpg")),
+        "{urls:?}"
+    );
+    assert!(opts.iter().all(|o| !o.chosen));
+
+    // Pick an offered image (the Steam logo stands in for any image URL).
+    let pick = format!("{base}/cdn/store_item_assets/steam/apps/504230/logo.png");
+    let r = s
+        .client
+        .put(s.url("/games/celeste/art/cover"))
+        .json(&json!({ "url": pick }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let after: GameInfo = r.json().await.unwrap();
+    assert!(after.art.rev > before.rev);
+    assert_eq!(art_bytes(&s, "celeste", "cover").await.1, PNG);
+
+    // It is still the cover after the metadata is fetched again.
+    s.client
+        .post(s.url("/games/celeste/metadata/refresh"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(art_bytes(&s, "celeste", "cover").await.1, PNG);
+
+    // An uploaded file.
+    let up = b"\xFF\xD8\xFF\xE0UPLOADED".to_vec();
+    let r = s
+        .client
+        .post(s.url("/games/celeste/art/hero"))
+        .body(up.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(art_bytes(&s, "celeste", "hero").await.1, up);
+    let not_image = s
+        .client
+        .post(s.url("/games/celeste/art/hero"))
+        .body("hello")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(not_image.status(), 400);
+    let bad_url = s
+        .client
+        .put(s.url("/games/celeste/art/cover"))
+        .json(&json!({ "url": "file:///etc/passwd" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_url.status(), 400);
+
+    // Back to the default.
+    let rev = game(&s, "celeste").await.art.rev;
+    let r = s
+        .client
+        .delete(s.url("/games/celeste/art/cover"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(art_bytes(&s, "celeste", "cover").await.1, JPG);
+    assert!(game(&s, "celeste").await.art.rev > rev);
+}

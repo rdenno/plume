@@ -162,7 +162,7 @@ impl Providers {
     }
 }
 
-fn sniff_ext(b: &[u8]) -> Option<&'static str> {
+pub(crate) fn sniff_ext(b: &[u8]) -> Option<&'static str> {
     if b.starts_with(b"\x89PNG") {
         Some("png")
     } else if b.starts_with(&[0xFF, 0xD8, 0xFF]) {

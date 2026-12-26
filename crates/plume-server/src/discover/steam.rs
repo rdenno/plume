@@ -286,6 +286,7 @@ impl Steam {
             steam_appid: Some(id),
             gog_id: None,
             owned_game_id: None,
+            library_game_id: None,
             wishlist_id: None,
             reason: None,
             feedback: None,
