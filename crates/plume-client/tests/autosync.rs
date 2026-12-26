@@ -237,3 +237,30 @@ async fn never_downloads_while_the_game_runs() {
         "chapter 3"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn uploads_as_soon_as_a_watched_game_closes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let t = tmp.path();
+    let (pc, _deck) = two_devices(t, true).await;
+    assert!(!pc.auto_sync_watching());
+
+    // Played without Plume's launcher (or Plume quit mid-game): the pass sees it running.
+    let game = t.join("pc/home/.steam/steam/steamapps/common/Hollow Test");
+    let mut running = run_from(&game);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    write(&save_file(t, "pc"), "chapter 3");
+    assert!(pc.auto_sync_pass().await.unwrap().is_empty());
+    assert!(pc.auto_sync_watching());
+    // While it runs, the quick look does nothing.
+    assert!(pc.auto_sync_exited().await.unwrap().is_empty());
+    assert!(pc.auto_sync_watching());
+
+    // Once it exits, the next quick look uploads: no second full pass needed.
+    running.kill().unwrap();
+    running.wait().unwrap();
+    assert_eq!(kinds(&pc.auto_sync_exited().await.unwrap()), ["uploaded"]);
+    assert!(!pc.auto_sync_watching());
+    assert!(pc.auto_sync_exited().await.unwrap().is_empty());
+    assert!(pc.auto_sync_pass().await.unwrap().is_empty());
+}
