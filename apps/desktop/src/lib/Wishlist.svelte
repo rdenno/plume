@@ -6,6 +6,7 @@
   import { ago, sizeLabel, sizeTitle } from "./format";
   import type { WishlistItem } from "./types";
   import RImg from "./RImg.svelte";
+  import Art from "./Art.svelte";
   import Progress from "./Progress.svelte";
   import { theme } from "./theme.svelte";
   import { ambient } from "./ambient-state.svelte";
@@ -91,9 +92,12 @@
 
   <ul>
     {#each store.wishlist as it (it.id)}
+      {@const owned = it.cover_url ? null : store.gameForWish(it)}
       <li>
         <div class="thumb">
-          {#if it.cover_url}<RImg src={it.cover_url} alt="" />{:else}<span class="ph">{it.title.slice(0, 1)}</span>{/if}
+          {#if it.cover_url}<RImg src={it.cover_url} alt="" />
+          {:else if owned}<Art info={owned} kind="cover"><span class="ph">{it.title.slice(0, 1)}</span></Art>
+          {:else}<span class="ph">{it.title.slice(0, 1)}</span>{/if}
         </div>
         <div class="winfo">
           <span class="t">{it.title}</span>
