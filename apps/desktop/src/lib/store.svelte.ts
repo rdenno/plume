@@ -596,6 +596,21 @@ class Store {
     );
   }
 
+  /** The library game a wishlist item is for (a save-only title waiting for its files), if any:
+   *  its art stands in for the item's own cover, which items added from the library lack. */
+  gameForWish(w: WishlistItem): GameInfo | null {
+    const hit = this.games.find(({ info }) => {
+      const steam = info.meta.steam_appid ?? info.metadata?.steam_appid ?? null;
+      const igdb = info.meta.igdb_id ?? info.metadata?.igdb_id ?? null;
+      return (
+        (w.game_id != null && w.game_id === info.id) ||
+        (steam != null && w.steam_appid === steam) ||
+        (igdb != null && w.igdb_id === igdb)
+      );
+    });
+    return hit?.info ?? null;
+  }
+
   /** Put a save-only game on the wishlist, so its files are fetched for Plume, or take it off.
    *  When the files arrive under the same id they take the save-only record over, saves and all. */
   async toggleWishFor(info: GameInfo) {

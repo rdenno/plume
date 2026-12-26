@@ -175,9 +175,11 @@
 </script>
 
 {#snippet wishTile(w: WishlistItem)}
-  <button class="wish" class:cov={!!w.cover_url} data-tile={"w" + w.id} data-kind="wish"
+  {@const owned = w.cover_url ? null : store.gameForWish(w)}
+  <button class="wish" class:cov={!!w.cover_url || !!owned} data-tile={"w" + w.id} data-kind="wish"
     onclick={() => (w.status === "available" && w.game_id ? openDetail(w.game_id) : openStoreByWish(w))}>
-    {#if w.cover_url}<span class="wcover"><RImg src={w.cover_url} alt="" /></span>{/if}
+    {#if w.cover_url}<span class="wcover"><RImg src={w.cover_url} alt="" /></span>
+    {:else if owned}<span class="wcover"><Art info={owned} kind="cover" /></span>{/if}
     <span class="wt">{w.title}</span>
     <span class="chip" class:ok={w.status === "available"} class:info={w.status === "downloading"}>{w.status}</span>
   </button>
