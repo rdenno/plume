@@ -663,7 +663,57 @@ pub fn repack_setup(files: &[String]) -> Option<&String> {
         .or_else(|| (setups.len() == 1).then(|| setups[0]))
 }
 
-fn is_repack_installer(file: &Path) -> bool {
+/// Is `file` a repack's installer? Either its folder looks like one ([`is_repack_listing`]), or
+/// it is an Inno Setup installer that carries nothing but its own helpers (`ISDone.dll`,
+/// `unarc.dll`): the game sits in archives next to it (`setup-1.bin`, ...) that only those
+/// helpers unpack, at install time. Scene releases (RUNE, ...) name their archives like GOG
+/// parts, so only the installer's own file list tells them apart. `inno`: innoextract, to read
+/// that list.
+fn is_repack_installer(file: &Path, inno: Option<&Path>) -> bool {
+    repack_by_listing(file) || inno.is_some_and(|i| unpacks_at_install(i, file))
+}
+
+/// The installer's file list, from `innoextract --list`, says it is an archive unpacker.
+fn unpacks_at_install(inno: &Path, file: &Path) -> bool {
+    // Only `setup.exe` with a `setup-1.bin` next to it: GOG's installers are named
+    // `setup_<game>_<version>.exe` and innoextract unpacks their parts itself.
+    let named = file
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("setup.exe"));
+    let parts = file
+        .parent()
+        .and_then(|d| fs::read_dir(d).ok())
+        .is_some_and(|rd| {
+            rd.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+                n.starts_with("setup-") && n.ends_with(".bin")
+            })
+        });
+    if !named || !parts || !sniff_inno(file) {
+        return false;
+    }
+    let Ok(out) = Command::new(inno).arg("--list").arg(file).output() else {
+        return false;
+    };
+    listing_unpacks_at_install(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `innoextract --list` output of an installer whose files are only temporary helpers, among
+/// them an archive unpacker (ISDone / FreeArc's unarc).
+fn listing_unpacks_at_install(listing: &str) -> bool {
+    let entries: Vec<&str> = listing
+        .lines()
+        .map(str::trim_start)
+        .filter(|l| l.starts_with("- \""))
+        .collect();
+    let unpacker = entries.iter().any(|l| {
+        let l = l.to_ascii_lowercase();
+        l.contains("isdone.dll") || l.contains("unarc.dll")
+    });
+    unpacker && entries.iter().all(|l| l.contains("[temp]"))
+}
+
+fn repack_by_listing(file: &Path) -> bool {
     let Some(dir) = file.parent() else {
         return false;
     };
@@ -1191,10 +1241,10 @@ fn wait_with_timeout(
 }
 
 fn extract_exe(file: &Path, out: &Path, cfg: &UnpackConfig) -> Res<()> {
-    if is_repack_installer(file) {
+    let inno = find_tool(&cfg.innoextract);
+    if is_repack_installer(file, inno.as_deref()) {
         return run_installer(file, out, cfg);
     }
-    let inno = find_tool(&cfg.innoextract);
     let sevenz = find_tool(&cfg.sevenzip);
     let is_inno = sniff_inno(file);
     match (inno, sevenz) {
@@ -1546,7 +1596,7 @@ fn unpack_into(
             .ok_or_else(|| UnpackError::failed(format!("unrecognised file type: {name}")))?;
         let part = staging.join(format!("part{i}"));
         fs::create_dir_all(&part)?;
-        announce(watch, format, src, &part, i == 0);
+        announce(cfg, watch, format, src, &part, i == 0);
         extract_one(cfg, format, src, &part, &mut budget)?;
         // Native extractors already counted bytes; external tools are measured afterwards.
         sanitize_tree(&part, &mut budget, format.external())?;
@@ -1636,9 +1686,17 @@ pub(super) fn tree_size(dir: &Path) -> u64 {
 
 /// Tell `watch` what extracting `file` into `out` will take. `base`: this is the game itself,
 /// not an update or add-on laid over it, so an installer ends up with the size its store gives.
-fn announce(watch: &Watch, format: Format, file: &Path, out: &Path, base: bool) {
+fn announce(
+    cfg: &UnpackConfig,
+    watch: &Watch,
+    format: Format,
+    file: &Path,
+    out: &Path,
+    base: bool,
+) {
     let len = |p: &Path| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-    let repack = format == Format::Exe && is_repack_installer(file);
+    let repack =
+        format == Format::Exe && is_repack_installer(file, find_tool(&cfg.innoextract).as_deref());
     let phase = if repack {
         UnpackPhase::Installing
     } else {
@@ -1739,7 +1797,7 @@ fn unpack_nested(
         };
         let part = work.join(format!("p{j}"));
         fs::create_dir_all(&part)?;
-        announce(watch, format, src, &part, base && j == 0);
+        announce(cfg, watch, format, src, &part, base && j == 0);
         extract_one(cfg, format, src, &part, budget)?;
         sanitize_tree(&part, budget, format.external())?;
         let mut r = finalize_root(format, &part);
@@ -1768,10 +1826,93 @@ fn unpack_nested(
             merge_dir(&r, &merged)?;
         }
     }
+    if disc {
+        apply_disc_crack(&root, &merged)?;
+    }
     // The wrapper (installers, README, links) was counted when the outer archive was
     // extracted; only what the installers hold is the game.
     budget.refund(wrapper_bytes);
     Ok(merged)
+}
+
+/// Folder names a scene release puts its crack in, on the disc next to the installer: the
+/// group's name, or plain `Crack`. Its files go over the installed game.
+const CRACK_DIRS: &[&str] = &[
+    "crack",
+    "rune",
+    "codex",
+    "tenoke",
+    "skidrow",
+    "plaza",
+    "cpy",
+    "empress",
+    "doge",
+    "flt",
+    "hoodlum",
+    "reloaded",
+    "razor1911",
+    "darksiders",
+    "tinyiso",
+    "simplex",
+    "elamigos",
+];
+
+/// A disc's crack folder ([`CRACK_DIRS`]) laid over the game the disc's installer produced.
+/// It is laid where its files replace ones the installer wrote (`RUNE/Ship/Hades2.exe` over
+/// `Ship/Hades2.exe`, at the game's root or one folder down); when nothing lines up the game is
+/// left as installed.
+fn apply_disc_crack(disc: &Path, game: &Path) -> Res<()> {
+    let Ok(rd) = fs::read_dir(disc) else {
+        return Ok(());
+    };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+        if !CRACK_DIRS.contains(&name.as_str()) || !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let crack = e.path();
+        match crack_target(&crack, game) {
+            Some(base) => {
+                tracing::info!(crack = %name, into = %base.display(), "applying the disc's crack");
+                merge_dir(&crack, &base)?;
+            }
+            None => tracing::warn!(
+                crack = %name,
+                "the disc's crack folder matches no installed file; left out"
+            ),
+        }
+    }
+    Ok(())
+}
+
+/// Where `crack` belongs in `game`: the folder (the root, or a folder directly in it) in which
+/// one of the crack's files replaces an installed file.
+fn crack_target(crack: &Path, game: &Path) -> Option<PathBuf> {
+    fn walk(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let r = rel.join(e.file_name());
+            match e.file_type() {
+                Ok(t) if t.is_dir() => walk(&e.path(), &r, out),
+                Ok(t) if t.is_file() => out.push(r),
+                _ => {}
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(crack, Path::new(""), &mut files);
+    let mut bases = vec![game.to_path_buf()];
+    if let Ok(rd) = fs::read_dir(game) {
+        let mut subs: Vec<PathBuf> = rd
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path())
+            .collect();
+        subs.sort();
+        bases.extend(subs);
+    }
+    bases
+        .into_iter()
+        .find(|b| files.iter().any(|f| b.join(f).is_file()))
 }
 
 fn extract_one(
@@ -1838,6 +1979,64 @@ mod repack_tests {
             repack_setup(&names(&["setup-helper.exe", "Setup.exe"])).map(String::as_str),
             Some("Setup.exe")
         );
+    }
+
+    #[test]
+    fn installers_that_unpack_their_archives_at_install() {
+        // A scene release (RUNE): setup.exe + setup-1.bin, the game in a FreeArc archive.
+        let isdone = "Listing \"Hades II\" - setup data version 5.5.0.1 (unicode)\n \
+             - \"tmp/ISDone.dll\" [temp] (446 KiB)\n - \"tmp/english.ini\" [temp] (15.4 KiB)\n \
+             - \"tmp/unarc.dll\" [temp] (368 KiB)\nDone.\n";
+        assert!(listing_unpacks_at_install(isdone));
+        // GOG: real game files (their parts are read by innoextract).
+        let gog = " - \"app/game.exe\" (12 MiB)\n - \"tmp/isdone.dll\" [temp] (1 KiB)\n";
+        assert!(!listing_unpacks_at_install(gog));
+        // Only temporary files, but no archive unpacker among them.
+        assert!(!listing_unpacks_at_install(
+            " - \"tmp/english.ini\" [temp] (1 KiB)\n"
+        ));
+        assert!(!listing_unpacks_at_install(""));
+    }
+
+    #[test]
+    fn a_disc_crack_goes_over_the_installed_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (disc, game) = (tmp.path().join("disc"), tmp.path().join("game"));
+        fs::create_dir_all(disc.join("RUNE/Ship")).unwrap();
+        fs::write(disc.join("RUNE/Ship/Hades2.exe"), "cracked").unwrap();
+        fs::write(disc.join("RUNE/Ship/steam_emu.ini"), "emu").unwrap();
+        fs::create_dir_all(disc.join("Redist")).unwrap();
+        fs::write(disc.join("Redist/vcredist.exe"), "x").unwrap();
+        fs::create_dir_all(game.join("Ship")).unwrap();
+        fs::write(game.join("Ship/Hades2.exe"), "original").unwrap();
+        apply_disc_crack(&disc, &game).unwrap();
+        assert_eq!(
+            fs::read_to_string(game.join("Ship/Hades2.exe")).unwrap(),
+            "cracked"
+        );
+        assert!(game.join("Ship/steam_emu.ini").is_file());
+        assert!(!game.join("vcredist.exe").exists() && !game.join("Redist").exists());
+
+        // One folder down (the installer made a folder named after the game).
+        let (disc2, game2) = (tmp.path().join("disc2"), tmp.path().join("game2"));
+        fs::create_dir_all(disc2.join("CODEX")).unwrap();
+        fs::write(disc2.join("CODEX/game.exe"), "cracked").unwrap();
+        fs::create_dir_all(game2.join("The Game")).unwrap();
+        fs::write(game2.join("The Game/game.exe"), "original").unwrap();
+        apply_disc_crack(&disc2, &game2).unwrap();
+        assert_eq!(
+            fs::read_to_string(game2.join("The Game/game.exe")).unwrap(),
+            "cracked"
+        );
+
+        // Nothing lines up: left out.
+        let (disc3, game3) = (tmp.path().join("disc3"), tmp.path().join("game3"));
+        fs::create_dir_all(disc3.join("Crack")).unwrap();
+        fs::write(disc3.join("Crack/other.dll"), "x").unwrap();
+        fs::create_dir_all(&game3).unwrap();
+        fs::write(game3.join("game.exe"), "original").unwrap();
+        apply_disc_crack(&disc3, &game3).unwrap();
+        assert!(!game3.join("other.dll").exists());
     }
 }
 
