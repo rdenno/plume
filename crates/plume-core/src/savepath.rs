@@ -197,18 +197,19 @@ impl PathContext {
                 patterns: vec![],
             });
         }
-        let mut pattern = pat_parts.join("/");
-        // A glob naming directories should include everything below them.
-        if !pattern.ends_with("**") {
-            let last = pat_parts.last().copied().unwrap_or_default();
-            if !last.contains('.') {
-                pattern.push_str("/**");
-            }
-        }
+        let pattern = pat_parts.join("/");
+        // A glob naming directories should include everything below them. Without a dot the
+        // last part may name either (`saves*` folders, or `Slot_*_*v*save` files): match both.
+        let last = pat_parts.last().copied().unwrap_or_default();
+        let patterns = if pattern.ends_with("**") || last.contains('.') {
+            vec![pattern]
+        } else {
+            vec![pattern.clone(), format!("{pattern}/**")]
+        };
         Some(SaveRoot {
             alias,
             base,
-            patterns: vec![pattern],
+            patterns,
         })
     }
 }
@@ -454,7 +455,7 @@ mod tests {
 
         let r = ctx.resolve("<home>/.game/<storeUserId>/saves").unwrap();
         assert_eq!(r.base, PathBuf::from("/home/u/.game"));
-        assert_eq!(r.patterns, vec!["*/saves/**".to_string()]);
+        assert_eq!(r.patterns, ["*/saves", "*/saves/**"]);
         let r = ctx.resolve("<base>/*.sav").unwrap();
         assert_eq!(r.base, PathBuf::from("/games/x"));
         assert_eq!(r.patterns, vec!["*.sav".to_string()]);
@@ -574,5 +575,29 @@ mod tests {
                 .as_deref(),
             Some("<winDocuments>/My Games/X")
         );
+    }
+
+    #[test]
+    fn a_dotless_glob_matches_files_too() {
+        // Everything is Crab: `<home>/.../SyncedData/Steam/**/Slot_*_*v*save` names files.
+        let t = tempfile::tempdir().unwrap();
+        let steam = t.path().join("Steam");
+        for f in [
+            "real/Slot_1_Core_v1.save",
+            "real/backup/Slot_1_Core_v1.save",
+            "real/other.txt",
+        ] {
+            let p = steam.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        let ctx = PathContext::native(steam.clone(), t.path().into());
+        let r = ctx.resolve("<base>/**/Slot_*_*v*save").unwrap();
+        assert_eq!(r.base, steam);
+        let files = crate::bundle::collect_save_files(&[r]).unwrap();
+        let mut names: Vec<&str> = files.iter().map(|f| f.entry.as_str()).collect();
+        names.sort();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names.iter().all(|n| n.ends_with("Slot_1_Core_v1.save")));
     }
 }
