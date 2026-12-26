@@ -232,6 +232,8 @@ let wishlistItems: WishlistItem[] = [
     return { id, title: it.title, igdb_id: null, steam_appid: null, platform: null, status: "wanted" as const, game_id: null, notes: null, gog_id: it.gog_id ?? null, cover_url: it.cover_url ?? null, store_url: it.stores?.[0]?.url ?? null, created_at: now - 86400 * (id - 9), updated_at: now };
   }),
   { id: 1, size: { kind: "installed", bytes: 55e9, download_bytes: 51e9, dlc_bytes: 16e9, checked_at: now }, title: "Signal Fires", igdb_id: null, steam_appid: null, platform: "linux", status: "wanted", game_id: null, notes: null, created_at: now, updated_at: now },
+  // Added from a library game (a save-only title): no cover of its own, so the game's art stands in.
+  { id: 3, title: games[0].info.title, igdb_id: null, steam_appid: null, platform: null, status: "wanted", game_id: games[0].info.id, notes: null, created_at: now, updated_at: now },
   { id: 2, size: { kind: "stated", bytes: 64.4e9, checked_at: now }, title: "Lantern Deep", igdb_id: null, steam_appid: null, platform: null, status: "downloading", game_id: null, notes: null, created_at: now, updated_at: now },
 ];
 let wishSeq = 100;
