@@ -411,7 +411,7 @@
   .menu button:disabled { opacity: .4; cursor: not-allowed; }
   .menu button.danger { color: var(--danger); }
   .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
-  .shots { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin: 0 -2px; }
+  .shots { display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; padding-bottom: 6px; margin: 0 -2px; }
   .shots img { height: 96px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: calc(6px * var(--rs)); border: 1px solid var(--line); flex: none; }
   .savestatus { margin: 0 0 10px; display: flex; align-items: center; gap: 8px; color: var(--muted); }
   .savestatus .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }

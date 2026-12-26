@@ -32,6 +32,9 @@ pub const AUTO_SYNC_EVENT: &str = "auto-sync";
 const FIRST_PASS_AFTER: Duration = Duration::from_secs(30);
 /// Between passes. A changed save goes up one to two passes after the game stops writing it.
 const PASS_EVERY: Duration = Duration::from_secs(60);
+/// Between quick looks at the process list while a pass saw a game running: its saves go up
+/// within this long of it closing (see `Plume::auto_sync_exited`).
+const WATCH_EVERY: Duration = Duration::from_secs(10);
 /// A restart for an update made while Plume sat in the tray comes back to the tray.
 const BACK_TO_TRAY: &str = "start-in-tray-once";
 
@@ -241,12 +244,69 @@ fn spawn_sync(app: AppHandle) {
             // After a pass, never during one: sitting in the tray is the moment for an update.
             maybe_install_update(&app).await;
             let tray = app.state::<Tray>();
-            tokio::select! {
-                () = tokio::time::sleep(PASS_EVERY) => {}
-                () = tray.wake.notified() => {}
+            let next = tokio::time::Instant::now() + PASS_EVERY;
+            loop {
+                let watching = watching(&app);
+                let wait = if watching { WATCH_EVERY } else { PASS_EVERY };
+                let until = (tokio::time::Instant::now() + wait).min(next);
+                tokio::select! {
+                    () = tokio::time::sleep_until(until) => {}
+                    () = tray.wake.notified() => break,
+                }
+                if tokio::time::Instant::now() >= next {
+                    break;
+                }
+                if watching {
+                    quick_look(&app).await;
+                }
             }
         }
     });
+}
+
+/// Whether background sync is on and a game seen running is being watched.
+fn watching(app: &AppHandle) -> bool {
+    app.state::<AppState>()
+        .plume()
+        .is_ok_and(|p| p.config().auto_sync_saves && p.auto_sync_watching())
+}
+
+/// Between passes: sync the saves of a watched game that has just closed.
+async fn quick_look(app: &AppHandle) {
+    let Ok(plume) = app.state::<AppState>().plume() else {
+        return;
+    };
+    match plume.auto_sync_exited().await {
+        Ok(events) if !events.is_empty() => {
+            report(app, &events);
+            set_status(app, &format!("Saves checked {}", clock()));
+        }
+        Ok(_) => {}
+        Err(e) => set_status(app, &format!("Save sync failed {}: {e}", clock())),
+    }
+}
+
+/// Tells the window and, where it matters, the user what a pass did.
+fn report(app: &AppHandle, events: &[AutoSyncEvent]) {
+    for ev in events {
+        let _ = app.emit(AUTO_SYNC_EVENT, ev);
+        match ev {
+            AutoSyncEvent::Downloaded { title, .. } => notify(
+                app,
+                &format!("{title}: newer saves downloaded"),
+                "Plume replaced this device's saves with the newer ones from your server (the old ones are backed up).",
+            ),
+            AutoSyncEvent::Conflict { title, .. } => notify(
+                app,
+                &format!("{title}: saves changed on two devices"),
+                "Open Plume and press Sync saves to choose which to keep.",
+            ),
+            AutoSyncEvent::Failed { title, message, .. } => {
+                eprintln!("plume: background sync of {title} failed: {message}");
+            }
+            AutoSyncEvent::Uploaded { .. } => {}
+        }
+    }
 }
 
 async fn pass(app: &AppHandle) {
@@ -265,25 +325,7 @@ async fn pass(app: &AppHandle) {
     }
     match plume.auto_sync_pass_now(asked).await {
         Ok(events) => {
-            for ev in &events {
-                let _ = app.emit(AUTO_SYNC_EVENT, ev);
-                match ev {
-                    AutoSyncEvent::Downloaded { title, .. } => notify(
-                        app,
-                        &format!("{title}: newer saves downloaded"),
-                        "Plume replaced this device's saves with the newer ones from your server (the old ones are backed up).",
-                    ),
-                    AutoSyncEvent::Conflict { title, .. } => notify(
-                        app,
-                        &format!("{title}: saves changed on two devices"),
-                        "Open Plume and press Sync saves to choose which to keep.",
-                    ),
-                    AutoSyncEvent::Failed { title, message, .. } => {
-                        eprintln!("plume: background sync of {title} failed: {message}");
-                    }
-                    AutoSyncEvent::Uploaded { .. } => {}
-                }
-            }
+            report(app, &events);
             let failed = events
                 .iter()
                 .filter(|e| matches!(e, AutoSyncEvent::Failed { .. }))

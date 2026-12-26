@@ -10,7 +10,12 @@ export function reveal(el: HTMLElement) {
   }
   const shelves = el.closest<HTMLElement>("[data-shelves]");
   const shelf = el.closest<HTMLElement>("[data-shelf]");
-  if (shelves && shelf) shelves.scrollTo({ top: Math.max(0, shelf.offsetTop - 6), behavior: scrollBehavior() });
+  // The focused shelf's heading goes just below the shelves' faded top edge, which is as
+  // tall as their top padding, so every row settles in the same place, fully visible.
+  if (shelves && shelf) {
+    const fade = parseFloat(getComputedStyle(shelves).paddingTop) || 0;
+    shelves.scrollTo({ top: Math.max(0, shelf.offsetTop - fade), behavior: scrollBehavior() });
+  }
 }
 
 /** `focusin` delegate: tracks the focused game (hero backdrop) and reveals its tile. */

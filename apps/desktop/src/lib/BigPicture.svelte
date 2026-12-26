@@ -330,7 +330,8 @@
   .meta { color: var(--text-mid); font-size: 15px; margin-left: 6px; }
   .summary { margin: 0; color: var(--text-soft); font-size: 16px; line-height: 1.45; max-width: 700px; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-shadow: 0 2px 8px #000; }
 
-  .shelves { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 26px); mask-image: linear-gradient(to bottom, transparent 0, #000 26px); flex: 1; min-height: 0; overflow-y: hidden; overflow-x: hidden; position: relative; padding-bottom: 60px; }
+  /* The top padding is the faded band: bp.ts `reveal` puts the focused heading just below it. */
+  .shelves { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 26px); mask-image: linear-gradient(to bottom, transparent 0, #000 26px); flex: 1; min-height: 0; overflow-y: hidden; overflow-x: hidden; position: relative; padding: 26px 0 60px; }
   .shelf h3 { font-size: 17px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-mid); padding: 0 56px; display: flex; gap: 10px; align-items: baseline; margin-top: 4px; }
   .shelf h3 span { color: var(--muted); font-size: 13px; letter-spacing: 0; }
   .row { position: relative; display: flex; gap: 24px; overflow-x: hidden; padding: 20px 56px 18px; }
