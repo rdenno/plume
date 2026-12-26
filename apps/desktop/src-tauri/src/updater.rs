@@ -45,6 +45,12 @@ const FIRST_CHECK_AFTER: Duration = Duration::from_secs(20);
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 #[cfg(desktop)]
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// Waits before each further try of an update check whose request got no answer (three tries).
+const RETRY_WAITS: &[Duration] = &[
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::ZERO,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -459,10 +465,21 @@ mod desktop {
                 i.state.phase = Phase::Checking;
             }
         });
-        let found = match app.updater_builder().timeout(REQUEST_TIMEOUT).build() {
-            Ok(u) => u.check().await,
-            Err(e) => Err(e),
-        };
+        // A request that never got an answer (a dropped connection, a timeout) is tried again
+        // a little later before the check counts as failed: one such blip used to fail it.
+        let mut found = Err(tauri_plugin_updater::Error::EmptyEndpoints);
+        for (attempt, wait) in RETRY_WAITS.iter().enumerate() {
+            found = match app.updater_builder().timeout(REQUEST_TIMEOUT).build() {
+                Ok(u) => u.check().await,
+                Err(e) => Err(e),
+            };
+            match &found {
+                Err(tauri_plugin_updater::Error::Reqwest(_)) if attempt + 1 < RETRY_WAITS.len() => {
+                    tokio::time::sleep(*wait).await;
+                }
+                _ => break,
+            }
+        }
         let found = match found {
             Ok(found) => found,
             // A newer release without a signed bundle of this kind (say, a .deb release built

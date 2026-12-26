@@ -139,7 +139,13 @@ impl RawGame {
         let mut has_save = false;
         for (path, f) in self.files.unwrap_or_default() {
             let Some(mut f) = f else { continue };
+            // Untagged files count as saves, as in Ludusavi, except in the game's own folder
+            // (`<base>`, `<root>`: logs, caches).
+            let untagged = f.tags.is_empty();
             f.tags.retain(|t| t == "save" || t == "config");
+            if untagged && !path.starts_with("<base>") && !path.starts_with("<root>") {
+                f.tags.push("save".into());
+            }
             if f.tags.is_empty() {
                 continue;
             }
@@ -535,12 +541,32 @@ NoSaves:
   steam:
     id: 9
 Weird: ~
+Crab:
+  files:
+    "<home>/AppData/LocalLow/Odd/Crab/Slot_*save":
+      when: [{store: steam}]
+  steam:
+    id: 77
+OnlyLogs:
+  files:
+    "<base>/logs": {}
+  steam:
+    id: 78
 "#;
 
     #[test]
     fn parses_filters_and_matches() {
         let idx = LudusaviIndex::from_yaml(YAML.as_bytes()).unwrap();
-        assert_eq!(idx.len(), 1);
+        // Celeste, and Crab, whose only path is untagged (a save, as in Ludusavi). OnlyLogs'
+        // untagged path is in the game's own folder: no saves.
+        assert_eq!(idx.len(), 2);
+        let crab = MatchQuery {
+            slug: "x",
+            steam_appid: Some(77),
+            ..Default::default()
+        };
+        let (e, _) = idx.find(&crab).unwrap();
+        assert_eq!(e.game.files.values().next().unwrap().tags, ["save"]);
         let q = |f: &dyn Fn(&mut MatchQuery)| {
             let mut q = MatchQuery {
                 slug: "x",
