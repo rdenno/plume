@@ -464,6 +464,23 @@ fn take<T: Default>(
     }
 }
 
+/// How long a game counts as a new arrival.
+const NEW_FOR_DAYS: i64 = 120;
+
+/// The items released in the [`NEW_FOR_DAYS`] up to `today` (an exact date is needed).
+fn recent_releases(items: Vec<DiscoverItem>, today: chrono::NaiveDate) -> Vec<DiscoverItem> {
+    let from = today - chrono::Duration::days(NEW_FOR_DAYS);
+    items
+        .into_iter()
+        .filter(|i| {
+            i.release_date
+                .as_deref()
+                .and_then(|d| chrono::NaiveDate::parse_from_str(d.get(..10)?, "%Y-%m-%d").ok())
+                .is_some_and(|d| d >= from && d <= today)
+        })
+        .collect()
+}
+
 async fn build_home(gog: Option<Gog>, steam: Option<Steam>) -> anyhow::Result<Fetched<HomePools>> {
     use futures::future::join_all;
     use futures::join;
@@ -556,7 +573,12 @@ async fn build_home(gog: Option<Gog>, steam: Option<Steam>) -> anyhow::Result<Fe
             (gog, Vec::new())
         }
     };
-    let (new, new_steam) = or_steam(new, &st.new_releases);
+    // New arrivals: games actually released lately. GOG's "new arrival" status also marks old
+    // games just added to its store, so only its recent releases count; Steam's best sellers
+    // released lately are the new games people buy.
+    let today = chrono::Utc::now().date_naive();
+    let new = recent_releases(new, today);
+    let new_steam = recent_releases(top_sellers.clone(), today);
     let (upcoming, upcoming_steam) = or_steam(upcoming, &st.coming_soon);
 
     let n = l as usize;
@@ -567,7 +589,7 @@ async fn build_home(gog: Option<Gog>, steam: Option<Steam>) -> anyhow::Result<Fe
             n,
         ),
         trending: linker.combine(trending, vec![], n),
-        new: linker.combine(new, new_steam, n),
+        new: linker.combine(new_steam, new, n),
         top_rated: linker.combine(top_rated, vec![], n),
         upcoming: linker.combine(upcoming, upcoming_steam, n),
         top_sellers: linker.combine(vec![], top_sellers, n),

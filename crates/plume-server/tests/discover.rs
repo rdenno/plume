@@ -214,7 +214,49 @@ async fn steam_search(State(m): M, Query(q): Query<HashMap<String, String>>) -> 
     if m.fail_steam.load(Ordering::SeqCst) {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    Json(fixture("steam_search_topsellers.json")).into_response()
+    Json(json!({ "success": 1, "results_html": topsellers_html() })).into_response()
+}
+
+/// Steam's top sellers as the store search's HTML rows. The games out lately get a release
+/// date a month back (New arrivals takes Steam best sellers released lately), the rest an old one.
+fn topsellers_html() -> String {
+    const RECENT: &[&str] = &[
+        "Defilade",
+        "Call of Duty\u{ae}: Modern Warfare\u{ae} 4",
+        "Warhammer 40,000: Dawn of War IV",
+        "ACE COMBAT 8: WINGS OF THEVE",
+        "Dirt Town",
+        "STAR WARS: Galactic Racer\u{2122}",
+        "Queen's Domain",
+    ];
+    let recent = (chrono::Utc::now() - chrono::Duration::days(30))
+        .format("%b %d, %Y")
+        .to_string();
+    let v = fixture("steam_search_topsellers.json");
+    let mut html = String::from("<!-- List Items -->");
+    for i in v["items"].as_array().unwrap() {
+        let name = i["name"].as_str().unwrap();
+        let logo = i["logo"].as_str().unwrap();
+        let id = logo
+            .split("/apps/")
+            .nth(1)
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap();
+        let date = if RECENT.contains(&name) {
+            recent.clone()
+        } else {
+            "Feb 24, 2022".to_string()
+        };
+        let name = name.replace('&', "&amp;").replace('\'', "&#39;");
+        html.push_str(&format!(
+            r#"<a href="https://store.steampowered.com/app/{id}/x/" data-ds-appid="{id}" class="search_result_row">
+                <div class="search_name ellipsis"><span class="title">{name}</span></div>
+                <div class="search_released responsive_secondrow">{date}</div></a>"#
+        ));
+    }
+    html
 }
 
 async fn appdetails(State(m): M, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -561,16 +603,18 @@ async fn steam_top_sellers_come_from_store_search() {
     let top = section(&h, "top_sellers");
     assert!(top.items.iter().all(|i| i.key.starts_with("steam:")));
     assert!(!on_home(&h, "Steam Deck"));
-    // Steam's chronological new / coming-soon lists only fill in when GOG has none
-    for id in ["new", "upcoming"] {
-        assert!(
-            section(&h, id)
-                .items
-                .iter()
-                .all(|i| i.key.starts_with("gog:")),
-            "{id}"
-        );
-    }
+    // New arrivals: Steam best sellers released lately, never the old ones.
+    let new = section(&h, "new");
+    assert!(!new.items.is_empty());
+    assert!(!new
+        .items
+        .iter()
+        .any(|i| ["ELDEN RING", "Rust", "Cyberpunk 2077"].contains(&i.title.as_str())));
+    // Steam's chronological coming-soon list only fills in when GOG has none
+    assert!(section(&h, "upcoming")
+        .items
+        .iter()
+        .all(|i| i.key.starts_with("gog:")));
 }
 
 #[tokio::test]
