@@ -138,10 +138,12 @@
   .lib { display: grid; grid-template-columns: 1fr; height: 100%; min-height: 0; }
   .lib.withdetail { grid-template-columns: 1fr 460px; }
   .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  header { display: flex; gap: 10px; padding: 16px 20px; align-items: center; border-bottom: 1px solid var(--line); }
-  .search { max-width: 320px; }
-  .seg { display: flex; border: 1px solid var(--line); border-radius: calc(8px * var(--rs)); overflow: hidden; margin-right: auto; }
-  .seg button { background: var(--bg-deep); border: 0; padding: 8px 12px; color: var(--muted); cursor: pointer; }
+  header { display: flex; flex-wrap: wrap; gap: 10px; padding: 16px 20px; align-items: center; border-bottom: 1px solid var(--line); }
+  /* The search box gives up width first; the filters and buttons keep theirs, so nothing is cut off. */
+  .search { flex: 1 1 160px; min-width: 100px; max-width: 320px; }
+  header > .btn { flex: none; white-space: nowrap; }
+  .seg { flex: none; display: flex; border: 1px solid var(--line); border-radius: calc(8px * var(--rs)); overflow: hidden; margin-right: auto; }
+  .seg button { white-space: nowrap; background: var(--bg-deep); border: 0; padding: 8px 12px; color: var(--muted); cursor: pointer; }
   .seg button.on { background: var(--panel-2); color: var(--accent); }
   .grid { flex: 1; overflow: auto; padding: 20px; display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); align-content: start; }
   .empty { padding: 60px; text-align: center; color: var(--muted); }
