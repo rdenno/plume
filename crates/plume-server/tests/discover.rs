@@ -571,10 +571,7 @@ async fn steam_art_under_a_content_hash_comes_from_get_items() {
     // The banner too: wide rows showed an empty box for the hash-less header.jpg.
     assert_eq!(
         it.header_url.as_deref(),
-        Some(
-            format!("{base}/store_item_assets/steam/apps/5246700/abc123/header.jpg?t=1")
-                .as_str()
-        )
+        Some(format!("{base}/store_item_assets/steam/apps/5246700/abc123/header.jpg?t=1").as_str())
     );
 }
 
