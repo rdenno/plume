@@ -68,6 +68,7 @@ pub fn router(state: AppState) -> Router {
         .route("/games/{id}/saves", get(saves::history).put(saves::upload))
         .route("/games/{id}/saves/latest", get(saves::latest))
         .route("/games/{id}/saves/{rev}", get(saves::download))
+        .route("/games/{id}/saves/{rev}/restore", post(saves::restore))
         .route("/games/{id}/playtime", get(playtime::get))
         .route("/games/{id}/playtime/sessions", post(playtime::sessions))
         .route(

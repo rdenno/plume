@@ -373,6 +373,20 @@ pub async fn save_history(state: State<'_, AppState>, id: String) -> CmdResult<V
     state.plume()?.save_history(&id).await.map_err(err)
 }
 
+/// Make an earlier cloud save the current one.
+#[tauri::command]
+pub async fn restore_save(
+    state: State<'_, AppState>,
+    id: String,
+    revision: String,
+) -> CmdResult<SaveRevision> {
+    state
+        .plume()?
+        .restore_save(&id, &revision)
+        .await
+        .map_err(err)
+}
+
 #[tauri::command]
 pub async fn playtime(
     state: State<'_, AppState>,
