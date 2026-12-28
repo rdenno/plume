@@ -1312,3 +1312,63 @@ async fn an_empty_library_keeps_every_game() {
     let report = s.state.scan().await.unwrap();
     assert_eq!(report.removed, vec!["hollow-knight"]);
 }
+
+#[tokio::test]
+async fn an_earlier_save_can_be_made_current_again() {
+    let s = TestServer::start_prepared(hk, |_| {}).await;
+    let up = Up { s: &s };
+    let b1 = bundle(&[("slot1.sav", b"eradicator")]);
+    let b2 = bundle(&[("slot1.sav", b"kept local")]);
+    assert_eq!(up.put(&b1, None, false, None).await.status(), 201);
+    assert_eq!(
+        up.put(&b2, Some(&b1.revision), false, None).await.status(),
+        201
+    );
+
+    let r = s
+        .client
+        .post(s.url(&format!(
+            "/games/hollow-knight/saves/{}/restore",
+            b1.revision
+        )))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(
+        r.json::<SaveRevision>().await.unwrap().revision_id,
+        b1.revision
+    );
+    let latest: SaveRevision = s
+        .get("/games/hollow-knight/saves/latest")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(latest.revision_id, b1.revision);
+    // Nothing is lost: the replaced save is still in the history.
+    let hist: Vec<SaveRevision> = s
+        .get("/games/hollow-knight/saves")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(hist.iter().any(|h| h.revision_id == b2.revision));
+    // A device that synced b2 uploads on top of the restored one only after pulling it.
+    assert_eq!(
+        up.put(&b2, Some(&b2.revision), false, None).await.status(),
+        409
+    );
+
+    let missing = s
+        .client
+        .post(s.url("/games/hollow-knight/saves/nope/restore"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+}

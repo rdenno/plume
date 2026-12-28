@@ -345,7 +345,14 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
       return { sdk: "galaxy", schema: { origin: "override", achievements: mockAchievements, stats: [] }, state: { unlocks: mockAchievements.slice(0, 5).map((m, i) => ({ key: m.key, unlocked_at: now - 3700 - i * 86400 * 3 })), stats: [] } };
     }
     case "achievement_icon": return achIcon(a.key as string, !!a.locked);
-    case "save_history": return g?.install ? [{ game_id: g.info.id, revision_id: "9f3c2a71beef", parent_rev: null, device_id: "d1", device_name: "Living room PC", created_at: now - 7200, size_bytes: 40000, content_size: 52000, file_count: 4 }] : [];
+    case "save_history": return g?.install ? [
+      { game_id: g.info.id, revision_id: "9f3c2a71beef", parent_rev: "5d1e0c3a9f00", device_id: "d1", device_name: "Living room PC", created_at: now - 7200, size_bytes: 40000, content_size: 52000, file_count: 4 },
+      { game_id: g.info.id, revision_id: "5d1e0c3a9f00", parent_rev: null, device_id: "d2", device_name: "fw13", created_at: now - 86400, size_bytes: 41000, content_size: 53000, file_count: 5 },
+    ] : [];
+    case "restore_save": {
+      if (g?.info.latest_save) g.info.latest_save = { ...g.info.latest_save, revision_id: a.revision as string };
+      return g?.info.latest_save;
+    }
     case "save_paths": return { game_id: a.id, source: g?.info.save_paths?.source ?? "none", platform: "windows", templates: g?.info.save_paths?.windows ?? [], roots: [] };
     case "devices": return structuredClone(devices);
     case "send_device_command": {

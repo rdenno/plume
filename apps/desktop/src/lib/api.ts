@@ -29,6 +29,7 @@ export const api = {
   play: (id: string, skipSync = false) => invoke<PlayReport>("play", { id, skipSync }),
   syncSaves: (id: string) => invoke<SyncOutcome>("sync_saves", { id }),
   saveHistory: (id: string) => invoke<SaveRevision[]>("save_history", { id }),
+  restoreSave: (id: string, revision: string) => invoke<SaveRevision>("restore_save", { id, revision }),
   art: (id: string, kind: ArtKind, rev = 0) => invoke<string | null>("art", { id, kind, rev }),
   artOptions: (id: string, kind: ArtKind) => invoke<ArtOption[]>("art_options", { id, kind }),
   artChoose: (id: string, kind: ArtKind, url: string) => invoke<GameInfo>("art_choose", { id, kind, url }),
