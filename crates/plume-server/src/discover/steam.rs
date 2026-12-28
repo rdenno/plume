@@ -26,6 +26,8 @@ const ASSET_BATCH: usize = 50;
 struct Art {
     cover: Option<String>,
     hero: Option<String>,
+    /// The wide banner (rows, lists): newer games have it only at a hashed path.
+    header: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -171,6 +173,7 @@ impl Steam {
             if let Some(art) = i.steam_appid.and_then(|id| cache.get(&id)) {
                 i.cover_url = art.cover.clone();
                 i.hero_url = art.hero.clone();
+                i.header_url = art.header.clone();
             }
         }
     }
@@ -225,6 +228,7 @@ impl Steam {
                 Art {
                     cover: file(&["library_capsule_2x", "library_capsule"]),
                     hero: file(&["library_hero_2x", "library_hero"]),
+                    header: file(&["header", "main_capsule"]),
                 },
             );
         }
@@ -237,16 +241,19 @@ impl Steam {
         futures::stream::iter(ids)
             .map(|id| async move {
                 let a = self.app_assets(id);
-                let (cu, hu) = (
+                let (cu, hu, bu) = (
                     format!("{a}/library_600x900_2x.jpg"),
                     format!("{a}/library_hero.jpg"),
+                    format!("{a}/header.jpg"),
                 );
-                let (c, h) = futures::join!(self.exists(&cu), self.exists(&hu));
+                let (c, h, b) =
+                    futures::join!(self.exists(&cu), self.exists(&hu), self.exists(&bu));
                 (
                     id,
                     Art {
                         cover: c.then_some(cu),
                         hero: h.then_some(hu),
+                        header: b.then_some(bu),
                     },
                 )
             })

@@ -38,7 +38,7 @@
 
 <div class="detail" role="dialog" aria-modal="true" aria-label={item?.title ?? "Store page"} use:trapScope={{ onBack: onclose, onAction: onKey }}>
   <div class="bg">
-    {#if item}<div class="img"><RImg src={item.hero_url ?? item.header_url ?? item.cover_url} alt="" pos="60% 20%" eager /></div>{/if}
+    {#if item}<div class="img"><RImg src={item.hero_url} fallback={[item.header_url, item.cover_url]} alt="" pos="60% 20%" eager /></div>{/if}
     <div class="shade"></div>
   </div>
   {#if item}
