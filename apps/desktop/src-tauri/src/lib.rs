@@ -99,6 +99,19 @@ pub fn run() {
                 // Installs the app was closed in the middle of carry on where they stopped.
                 tauri::async_runtime::spawn(commands::resume_interrupted(app.handle().clone()));
                 updater::spawn(app.handle().clone());
+                // Pre-download `umu-run` on Linux so the first Windows game does not hit a missing launcher.
+                #[cfg(target_os = "linux")]
+                {
+                    let handle = app.handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        use tauri::Manager;
+                        if let Ok(plume) = handle.state::<state::AppState>().plume() {
+                            if let Err(e) = plume.ensure_umu().await {
+                                eprintln!("plume: background umu-launcher setup failed: {e}");
+                            }
+                        }
+                    });
+                }
             } else {
                 updater::hold_play_lock(app.handle());
             }

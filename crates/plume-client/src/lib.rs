@@ -36,6 +36,7 @@ mod savesync;
 mod state;
 mod steam;
 mod types;
+mod umu;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1372,6 +1373,14 @@ impl Plume {
         }
     }
 
+    /// Ensure `umu-run` is available on Linux (downloads the official zipapp into
+    /// `<data_dir>/bin/umu-run` when absent and not overridden in config).
+    #[cfg(target_os = "linux")]
+    pub async fn ensure_umu(&self) -> Result<String> {
+        let cfg = self.inner.cfg();
+        umu::ensure(self.inner.api().http(), &cfg, |_| {}).await
+    }
+
     /// Sync saves, launch the game, wait for it to exit, sync again.
     ///
     /// Returns with `pre_sync == Cancelled` (and does not launch) if the user cancels the
@@ -1388,7 +1397,7 @@ impl Plume {
         let cfg = self.inner.cfg();
         let (meta, set) = self.inner.game_data(id).await?;
         let platform = Platform::current();
-        let cmd = launch::build_launch_command(&cfg, id, &meta, &rec.install_dir, platform)?;
+        let mut cmd = launch::build_launch_command(&cfg, id, &meta, &rec.install_dir, platform)?;
         let mut ctx = self
             .inner
             .game_ctx(id, &rec.title, &rec.install_dir, &meta, &set, cmd.mode)
@@ -1411,17 +1420,21 @@ impl Plume {
         if report.pre_sync == SyncOutcome::Cancelled {
             return Ok(report);
         }
-        report.command = cmd.argv();
         if opts.dry_run {
+            report.command = cmd.argv();
             return Ok(report);
         }
+        let mut first_run_msg = None;
         if cmd.mode == launch::RunMode::Proton {
-            if !launch::program_exists(&cmd.program) {
-                return Err(Error::UmuMissing(cmd.program.clone()));
-            }
+            cmd.program = umu::ensure(self.inner.api().http(), &cfg, |msg| {
+                ui.on_status(id, msg);
+            })
+            .await?;
             let prefix = cfg.prefixes_dir.join(id);
+            first_run_msg = umu::first_run_message(&prefix);
             std::fs::create_dir_all(&prefix).map_err(|e| Error::io(&prefix, e))?;
         }
+        report.command = cmd.argv();
         // Watch the filesystem around this session when save locations are unknown or wrong.
         let plan = self.inner.detect_plan(&rec, &meta, &ctx).await;
         let before = match &plan {
@@ -1462,11 +1475,13 @@ impl Plume {
                 ui.clone(),
             )
             .await;
-        ui.on_status(id, "Launching game...");
+        ui.on_status(id, first_run_msg.unwrap_or("Launching game..."));
         let mut tracker = playtime::Tracker::new(self.inner.clone(), id, cmd.mode);
         let (exit_code, played_secs) = launch::run(&cmd, || {
             tracker.started();
-            ui.on_status(id, "Running");
+            if first_run_msg.is_none() {
+                ui.on_status(id, "Running");
+            }
         })
         .await?;
         report.exit_code = exit_code;
