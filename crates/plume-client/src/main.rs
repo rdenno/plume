@@ -1763,6 +1763,16 @@ impl SyncUi for CliUi {
         );
         eprintln!("  Local: {}", describe_side(&c.local));
         eprintln!("  Cloud: {}", describe_side(&c.cloud));
+        if let Some(newest) = c.since_sync.first() {
+            eprintln!(
+                "  Since this device last synced, other devices saved {} time(s), most recently {} \
+                 ({}). The local saves carry on from before that: keep them only if you played \
+                 more here.",
+                c.since_sync.len(),
+                newest.device_name.as_deref().unwrap_or("another device"),
+                relative_time(now(), newest.created_at),
+            );
+        }
         if !interactive() {
             eprintln!("Cannot ask without a terminal; aborting.");
             return ConflictChoice::Cancel;

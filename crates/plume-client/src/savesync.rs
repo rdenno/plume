@@ -281,6 +281,22 @@ impl Inner {
         }
     }
 
+    /// When this device last synced and the cloud saves made since (newest first); see
+    /// [`ConflictInfo::since_sync`]. Best effort: nothing when the history cannot be read.
+    async fn since_last_sync(&self, id: &str) -> (Option<i64>, Vec<SaveRevision>) {
+        let Some(last) = self.read_state(|s| s.last_synced_rev(id)) else {
+            return (None, Vec::new());
+        };
+        let history = match self.api().saves(id).await {
+            Ok(h) => h,
+            Err(e) => {
+                tracing::debug!("save history of {id}: {e}");
+                return (None, Vec::new());
+            }
+        };
+        since_revision(history, &last)
+    }
+
     async fn conflict(
         &self,
         g: &GameCtx,
@@ -288,7 +304,7 @@ impl Inner {
         local: &LocalSaves,
         head: SaveRevision,
     ) -> Result<SyncOutcome> {
-        let info = ConflictInfo {
+        let mut info = ConflictInfo {
             game_id: g.id.clone(),
             title: g.title.clone(),
             local: SaveSide {
@@ -305,7 +321,10 @@ impl Inner {
                 size_bytes: head.content_size,
                 file_count: head.file_count,
             },
+            last_synced_at: None,
+            since_sync: Vec::new(),
         };
+        (info.last_synced_at, info.since_sync) = self.since_last_sync(&g.id).await;
         match ui.resolve_conflict(&info).await {
             ConflictChoice::Cancel => Ok(SyncOutcome::Cancelled),
             ConflictChoice::UseCloud => {
@@ -388,4 +407,54 @@ where
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| Error::Other(format!("background task failed: {e}")))?
+}
+
+/// Split a newest-first history at `last`: its upload time, and the saves after it. A `last`
+/// no longer in the history (older than what the server keeps) gives the whole history.
+fn since_revision(mut history: Vec<SaveRevision>, last: &str) -> (Option<i64>, Vec<SaveRevision>) {
+    match history.iter().position(|r| r.revision_id == last) {
+        Some(i) => {
+            let at = history[i].created_at;
+            history.truncate(i);
+            (Some(at), history)
+        }
+        None => (None, history),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rev(id: &str, at: i64) -> SaveRevision {
+        SaveRevision {
+            game_id: "g".into(),
+            revision_id: id.into(),
+            parent_rev: None,
+            device_id: "d".into(),
+            device_name: None,
+            created_at: at,
+            size_bytes: 1,
+            content_size: 1,
+            file_count: 1,
+        }
+    }
+
+    #[test]
+    fn saves_since_the_last_sync() {
+        let h = vec![rev("c", 30), rev("b", 20), rev("a", 10)];
+        let (at, since) = since_revision(h.clone(), "a");
+        assert_eq!(at, Some(10));
+        assert_eq!(
+            since
+                .iter()
+                .map(|r| r.revision_id.as_str())
+                .collect::<Vec<_>>(),
+            ["c", "b"]
+        );
+        assert_eq!(since_revision(h.clone(), "c"), (Some(30), Vec::new()));
+        // Older than the history: everything in it came later.
+        let (at, since) = since_revision(h, "gone");
+        assert_eq!((at, since.len()), (None, 3));
+    }
 }
