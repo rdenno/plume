@@ -386,9 +386,11 @@
           {#each history as r (r.revision_id)}
             {@const current = r.revision_id === info.latest_save?.revision_id}
             <li class:head={current}>
-              <span class="mono">{short(r.revision_id)}</span>
-              <span class="grow">{r.device_name ?? "unknown"}<span class="muted"> · {when(r.created_at)}</span></span>
-              <span class="muted">{bytes(r.content_size)} · {r.file_count} files</span>
+              <div class="hrev">
+                <span class="hwho">{r.device_name ?? "unknown device"}</span>
+                <span class="muted">{when(r.created_at)}</span>
+                <span class="muted hsize"><span class="mono">{short(r.revision_id)}</span> · {bytes(r.content_size)} · {r.file_count} files</span>
+              </div>
               {#if current}<span class="chip info">current</span>
               {:else}<button class="btn small" disabled={restoring} onclick={() => (restoreRev = r)} title="Make this the current save">Restore</button>{/if}
             </li>
@@ -484,8 +486,11 @@
   .facts dd { margin: 0; min-width: 0; }
   .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
   .mono { font-family: ui-monospace, monospace; color: var(--accent); }
-  .history { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px; max-height: 260px; overflow: auto; }
-  .history li { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: calc(8px * var(--rs)); background: var(--panel); font-size: 12px; }
+  .history { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px; max-height: 320px; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
+  .history li { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: calc(8px * var(--rs)); background: var(--panel); font-size: 12px; min-width: 0; }
+  .hrev { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; overflow-wrap: anywhere; }
+  .hwho { font-weight: 600; }
+  .hsize { font-size: 11px; }
+  .history li > :not(.hrev) { flex-shrink: 0; }
   .history li.head { border: 1px solid var(--info-line); }
-  .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
