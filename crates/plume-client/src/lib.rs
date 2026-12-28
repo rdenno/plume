@@ -1508,6 +1508,12 @@ impl Plume {
         self.inner.api().saves(id).await
     }
 
+    /// Make an earlier cloud save the current one. The save it replaces stays in the history;
+    /// devices get the restored one on their next sync.
+    pub async fn restore_save(&self, id: &str, revision: &str) -> Result<SaveRevision> {
+        self.inner.api().restore_save(id, revision).await
+    }
+
     /// Cover image as `(content-type, bytes)`, or `None` when the game has none.
     pub async fn cover(&self, id: &str) -> Result<Option<(String, Vec<u8>)>> {
         match self.art(id, "cover").await {

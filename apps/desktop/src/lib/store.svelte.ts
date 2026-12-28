@@ -709,6 +709,23 @@ class Store {
     }
   }
 
+  /** Make an earlier cloud save the current one, then bring it to this device when the game
+   *  syncs here (the save it replaces stays in the history, and a local one is backed up). */
+  async restoreSave(id: string, revision: string, syncHere: boolean): Promise<boolean> {
+    try {
+      await api.restoreSave(id, revision);
+    } catch (e) {
+      this.fail(e);
+      return false;
+    }
+    if (syncHere) await this.syncOnly(id);
+    else {
+      this.toast("success", "Restored. Your devices get it the next time they sync this game.");
+      await this.reloadGame(id);
+    }
+    return true;
+  }
+
   async answerConflict(choice: "keep_local" | "use_cloud" | "cancel") {
     const c = this.conflict;
     this.conflict = null;

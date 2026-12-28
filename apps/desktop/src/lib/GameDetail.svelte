@@ -56,6 +56,16 @@
   );
 
   let history = $state<SaveRevision[]>([]);
+  /** The earlier save being restored (asked to confirm first), and while it runs. */
+  let restoreRev = $state<SaveRevision | null>(null);
+  let restoring = $state(false);
+  async function restore() {
+    if (!restoreRev) return;
+    restoring = true;
+    await store.restoreSave(info.id, restoreRev.revision_id, !!game.install || saveOnly);
+    restoring = false;
+    restoreRev = null;
+  }
   let historyErr = $state<string | null>(null);
   let confirmUninstall = $state(false);
   let confirmRemove = $state(false);
@@ -67,6 +77,7 @@
   $effect(() => { if (menuOpen) return backLayer(() => (menuOpen = false), 2); });
   $effect(() => { if (confirmUninstall) return backLayer(() => (confirmUninstall = false), 2); });
   $effect(() => { if (confirmRemove) return backLayer(() => (confirmRemove = false), 2); });
+  $effect(() => { if (restoreRev) return backLayer(() => (restoreRev = null), 2); });
 
   $effect(() => {
     const id = info.id;
@@ -74,6 +85,7 @@
     void info.latest_save?.revision_id;
     confirmUninstall = false;
     confirmRemove = false;
+    restoreRev = null;
     menuOpen = false;
     savePaths = null;
     reach = null;
@@ -371,15 +383,26 @@
         <p class="muted">{historyErr}</p>
       {:else if history.length}
         <ul class="history">
-          {#each history as r, i (r.revision_id)}
-            <li class:head={i === 0}>
+          {#each history as r (r.revision_id)}
+            {@const current = r.revision_id === info.latest_save?.revision_id}
+            <li class:head={current}>
               <span class="mono">{short(r.revision_id)}</span>
               <span class="grow">{r.device_name ?? "unknown"}<span class="muted"> · {when(r.created_at)}</span></span>
               <span class="muted">{bytes(r.content_size)} · {r.file_count} files</span>
-              {#if i === 0}<span class="chip info">latest</span>{/if}
+              {#if current}<span class="chip info">current</span>
+              {:else}<button class="btn small" disabled={restoring} onclick={() => (restoreRev = r)} title="Make this the current save">Restore</button>{/if}
             </li>
           {/each}
         </ul>
+        {#if restoreRev}
+          <div class="restore" role="alertdialog" aria-label="Restore this save">
+            <p>Make the save from <strong>{restoreRev.device_name ?? "unknown device"}</strong> ({when(restoreRev.created_at)}) the current one? The current save stays in this list, so you can switch back.{" "}{#if game.install || saveOnly}This device gets it now; close the game first.{:else}Your devices get it the next time they sync.{/if}</p>
+            <div class="ra">
+              <button class="btn" disabled={restoring} onclick={() => (restoreRev = null)}>Cancel</button>
+              <button class="btn primary" disabled={restoring} onclick={restore}>{restoring ? "Restoring…" : "Restore"}</button>
+            </div>
+          </div>
+        {/if}
       {/if}
     </section>
     </div>
@@ -388,6 +411,10 @@
 
 <style>
   .untracked { margin: 0; font-size: 12px; }
+  .history .btn.small { padding: 2px 10px; font-size: 12px; }
+  .restore { margin-top: 10px; padding: 12px; border: 1px solid var(--accent-dim); border-radius: calc(10px * var(--rs)); background: var(--panel); display: grid; gap: 10px; }
+  .restore p { margin: 0; font-size: 13px; }
+  .restore .ra { display: flex; gap: 8px; justify-content: flex-end; }
   .detail { border-left: 1px solid var(--line); background: var(--bg); display: flex; flex-direction: column; min-height: 0; overflow: auto; }
   .hero { position: relative; min-height: 210px; background: linear-gradient(160deg, var(--art-deep), var(--bg)); display: flex; flex-direction: column; justify-content: flex-end; padding: 18px; flex: none; overflow: hidden; }
   .backdrop { position: absolute; inset: -16px; filter: blur(7px) brightness(.62) saturate(1.1); }

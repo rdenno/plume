@@ -211,6 +211,15 @@ impl ApiClient {
         json_body(resp).await
     }
 
+    /// Make an earlier cloud save the current one (`POST /games/{id}/saves/{rev}/restore`).
+    pub async fn restore_save(&self, id: &str, revision: &str) -> Result<SaveRevision> {
+        let url = self.url(&["api", "v1", "games", id, "saves", revision, "restore"])?;
+        let resp = self
+            .send(self.req(Method::POST, url).timeout(JSON_TIMEOUT))
+            .await?;
+        json_body(resp).await
+    }
+
     pub async fn metadata_search(&self, q: &str) -> Result<Vec<MetadataCandidate>> {
         let url = self.url(&["api", "v1", "metadata", "search"])?;
         let resp = self

@@ -118,6 +118,7 @@ pub fn run() {
             commands::play,
             commands::sync_saves,
             commands::save_history,
+            commands::restore_save,
             commands::art,
             commands::art_options,
             commands::art_choose,

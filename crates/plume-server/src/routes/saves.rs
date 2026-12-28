@@ -46,6 +46,32 @@ pub async fn latest(
     Ok(Json(head.into()))
 }
 
+/// `POST /games/{id}/saves/{rev}/restore`: make an earlier save the current one. Nothing is
+/// deleted: the save it replaces stays in the history. Devices get it on their next sync.
+pub async fn restore(
+    State(state): State<AppState>,
+    Path((id, rev)): Path<(String, String)>,
+) -> AppResult<Json<SaveRevision>> {
+    require_game(&state, &id).await?;
+    let _guard = state.save_lock().lock().await;
+    let row = db::save_revision(state.db(), &id, &rev)
+        .await?
+        .ok_or_else(|| AppError::not_found(format!("revision {rev} of {id} not found")))?;
+    if !state.blob_path(&row.blob_path).is_file() {
+        return Err(AppError::not_found(format!(
+            "the files of revision {rev} are missing on the server"
+        )));
+    }
+    db::set_save_head(state.db(), &id, &rev).await?;
+    tracing::info!(game = %id, revision = %rev, "save restored");
+    let rev: SaveRevision = row.into();
+    state.webhooks().fire(
+        events::SAVE_UPLOADED,
+        json!({ "game_id": id, "revision": rev, "status": "restored" }),
+    );
+    Ok(Json(rev))
+}
+
 pub async fn download(
     State(state): State<AppState>,
     Path((id, rev)): Path<(String, String)>,
