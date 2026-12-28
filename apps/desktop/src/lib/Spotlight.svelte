@@ -33,7 +33,7 @@
     onfocusin={() => (focus = true)} onfocusout={() => (focus = false)}>
     {#each items as it, n (it.key)}
       <div class="slide" class:on={n === i} aria-hidden={n !== i} inert={n !== i}>
-        <div class="bg"><RImg src={it.hero_url ?? it.header_url ?? it.cover_url} alt="" pos="70% 30%" eager={n < 2} /></div>
+        <div class="bg"><RImg src={it.hero_url} fallback={[it.header_url, it.cover_url]} alt="" pos="70% 30%" eager={n < 2} /></div>
         <div class="shade"></div>
         <div class="sinfo">
           <div class="chips">

@@ -11,7 +11,7 @@
 <div class="cap" style:width="{width}px" data-store-item={item.key}>
   <button class="main" onclick={() => discover.openItem(item)} aria-label={item.title}>
     <span class="img">
-      <RImg src={item.header_url ?? item.hero_url ?? item.cover_url} alt="" />
+      <RImg src={item.header_url} fallback={[item.hero_url, item.cover_url]} alt="" />
     </span>
     <span class="row">
       <span class="t">
