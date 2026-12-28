@@ -63,7 +63,8 @@ pub fn spawn(app: AppHandle) {
             let state = app.state::<AppState>();
             if let Ok(plume) = state.plume() {
                 // A phone is never its own server: the untouched default means "not set up".
-                let unset = on_android && plume.config().server_url == Config::default().server_url;
+                let unset =
+                    on_android && plume.config().server_url == Config::default().server_url;
                 if on_android {
                     restore_identity(&app, &plume, !unset).await;
                 }
