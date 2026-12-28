@@ -26,6 +26,16 @@
 //! cheap look at the process list and nothing else, is run every few seconds while any are:
 //! a game seen to stop has its saves synced at once, without the second look (its files are
 //! final once it has exited).
+//!
+//! **Games open for a long time.** A game keeps the progress it loaded when it started. Left
+//! open (a laptop asleep for days) while other devices play on, it carries on from older saves
+//! than the cloud has. So while a game runs:
+//!
+//! - its "now playing" heartbeat is sent from here when no Plume launch is tracking it (Plume
+//!   quit or updated mid-game, or the game was started elsewhere), so other devices can warn
+//!   before starting it too;
+//! - a newer cloud save from another device is reported once ([`AutoSyncEvent::NewerElsewhere`]),
+//!   so the user can close the game before playing on from the old progress.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -37,7 +47,20 @@ use serde::Serialize;
 
 use crate::error::{Error, Result};
 use crate::savesync::PushResult;
-use crate::{steam, BusyGuard, Inner, Plume};
+use crate::{now_secs, steam, BusyGuard, Inner, Plume};
+use plume_core::playtime::{NowPlaying, PlayPlatform};
+use std::sync::Arc;
+
+/// The platform a game seen running here counts as (which build runs is not known).
+fn running_platform() -> PlayPlatform {
+    if cfg!(windows) {
+        PlayPlatform::Windows
+    } else if cfg!(target_os = "macos") {
+        PlayPlatform::Macos
+    } else {
+        PlayPlatform::Linux
+    }
+}
 
 /// What a background pass did that someone may want to know about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -58,6 +81,15 @@ pub enum AutoSyncEvent {
     /// Both sides changed since the last sync: the user has to choose (Sync saves). Reported
     /// once per pair of revisions.
     Conflict { game_id: String, title: String },
+    /// The game is running here, and another device saved after this one last synced: the
+    /// running game started from older progress. Reported once per cloud save.
+    NewerElsewhere {
+        game_id: String,
+        title: String,
+        device_name: Option<String>,
+        /// Unix seconds of that cloud save.
+        saved_at: i64,
+    },
     /// Syncing this game failed; reported once per message.
     Failed {
         game_id: String,
@@ -74,8 +106,21 @@ pub(crate) struct AutoSyncMemo {
     seen: HashMap<String, String>,
     /// The conflict (local, cloud) or failure last reported per game, so each is said once.
     reported: HashMap<String, String>,
-    /// Games the last look saw running, with the folder they run from: watched until they stop.
-    running: HashMap<String, PathBuf>,
+    /// Games the last look saw running: watched until they stop.
+    running: HashMap<String, Running>,
+}
+
+/// A game seen running.
+#[derive(Debug, Clone)]
+struct Running {
+    /// The folder it runs from.
+    dir: PathBuf,
+    /// Its "now playing" heartbeat, when this sends one (no Plume launch tracks it).
+    session_id: String,
+    /// Unix seconds when it was first seen running.
+    since: i64,
+    /// Whether a heartbeat was sent for it, so it is cleared once the game stops.
+    beating: bool,
 }
 
 /// The processes running now, for "is this game running?". `None` when they cannot be listed:
@@ -177,7 +222,9 @@ impl Plume {
             return Ok(Vec::new());
         };
         let candidates = self.candidates(&infos);
-        self.inner.note_running(&candidates, &Processes::take());
+        let stopped = self.inner.note_running(&candidates, &Processes::take());
+        self.inner.clear_heartbeats(stopped).await;
+        self.inner.heartbeat_running().await;
         self.sync_candidates(candidates, &infos, now).await
     }
 
@@ -196,6 +243,11 @@ impl Plume {
         if exited.is_empty() {
             return Ok(Vec::new());
         }
+        let exited: HashSet<String> = {
+            let ids = exited.iter().map(|(id, _)| id.clone()).collect();
+            self.inner.clear_heartbeats(exited).await;
+            ids
+        };
         // Offline: the next full pass uploads them, the slower way.
         let Some(infos) = self.listing().await? else {
             return Ok(Vec::new());
@@ -270,6 +322,17 @@ impl Plume {
             let Some(info) = by_id.get(c.id.as_str()) else {
                 continue;
             };
+            // Running: nothing is synced until it closes, but newer saves elsewhere are said.
+            if self.inner.is_running(&c.id) {
+                if let Some(ev) = self.inner.newer_elsewhere(&c, info) {
+                    events.push(ev);
+                }
+                // Still note its files: once it closes, unchanged ones count as settled.
+                if let Err(e) = self.note_local(&c, info).await {
+                    tracing::debug!("reading the saves of running {}: {e}", c.id);
+                }
+                continue;
+            }
             match self.auto_sync_one(&c, info, now).await {
                 Ok(Some(ev)) => events.push(ev),
                 Ok(None) => {}
@@ -287,6 +350,22 @@ impl Plume {
             }
         }
         Ok(events)
+    }
+
+    /// Remember the local save revision of `c` (see [`Inner::remember_local`]).
+    async fn note_local(&self, c: &Candidate, info: &GameInfo) -> Result<()> {
+        let Ok(_guard) = BusyGuard::acquire(&self.inner, &c.id) else {
+            return Ok(());
+        };
+        let ctx = self
+            .inner
+            .sync_ctx(&c.id, &info.meta, &info.save_paths)
+            .await?;
+        if !ctx.roots.is_empty() {
+            let local = self.inner.local_saves(&ctx).await?.revision;
+            self.inner.remember_local(&c.id, &local);
+        }
+        Ok(())
     }
 
     async fn auto_sync_one(
@@ -422,29 +501,111 @@ impl Inner {
 
     /// Note which candidates are running now; they are watched until they stop. Unknown
     /// (no process list) counts as not running here: the full passes still look every minute.
-    fn note_running(&self, candidates: &[Candidate], ps: &Processes) {
-        let running = candidates
-            .iter()
-            .filter_map(|c| {
-                let dir = c.install_dir.as_ref()?;
-                (ps.any_under(dir) == Some(true)).then(|| (c.id.clone(), dir.clone()))
-            })
-            .collect();
-        self.auto.lock().unwrap_or_else(|e| e.into_inner()).running = running;
+    /// Returns the games no longer running.
+    fn note_running(&self, candidates: &[Candidate], ps: &Processes) -> Vec<(String, Running)> {
+        let mut m = self.auto.lock().unwrap_or_else(|e| e.into_inner());
+        let mut before = std::mem::take(&mut m.running);
+        for c in candidates {
+            let Some(dir) = c.install_dir.as_ref() else {
+                continue;
+            };
+            if ps.any_under(dir) != Some(true) {
+                continue;
+            }
+            let r = before.remove(&c.id).unwrap_or_else(|| Running {
+                dir: dir.clone(),
+                session_id: uuid::Uuid::new_v4().to_string(),
+                since: now_secs(),
+                beating: false,
+            });
+            m.running.insert(c.id.clone(), r);
+        }
+        before.into_iter().collect()
     }
 
     /// The watched games that are no longer running, which stop being watched. One that
     /// cannot be told about stays watched.
-    fn take_exited(&self, ps: &Processes) -> HashSet<String> {
+    fn take_exited(&self, ps: &Processes) -> Vec<(String, Running)> {
         let mut m = self.auto.lock().unwrap_or_else(|e| e.into_inner());
-        let exited: HashSet<String> = m
+        let exited: Vec<String> = m
             .running
             .iter()
-            .filter(|(_, dir)| ps.any_under(dir) == Some(false))
+            .filter(|(_, r)| ps.any_under(&r.dir) == Some(false))
             .map(|(id, _)| id.clone())
             .collect();
-        m.running.retain(|id, _| !exited.contains(id));
         exited
+            .into_iter()
+            .filter_map(|id| m.running.remove(&id).map(|r| (id, r)))
+            .collect()
+    }
+
+    fn is_running(&self, id: &str) -> bool {
+        let m = self.auto.lock().unwrap_or_else(|e| e.into_inner());
+        m.running.contains_key(id)
+    }
+
+    /// Send "now playing" for the running games no Plume launch tracks (one that does holds
+    /// the game busy and sends its own). Best effort.
+    async fn heartbeat_running(self: &Arc<Self>) {
+        let running: Vec<(String, Running)> = {
+            let m = self.auto.lock().unwrap_or_else(|e| e.into_inner());
+            m.running
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        };
+        let cfg = self.cfg();
+        for (id, r) in running {
+            // Tracked by a launch, here or in another Plume process: it sends its own.
+            if BusyGuard::acquire(self, &id).is_err() {
+                continue;
+            }
+            let np = NowPlaying {
+                session_id: r.session_id.clone(),
+                device_id: cfg.device_id.clone(),
+                device_name: Some(cfg.device_name.clone()).filter(|n| !n.is_empty()),
+                platform: running_platform(),
+                started_at: r.since,
+                secs: (now_secs() - r.since).max(0) as u64,
+                heartbeat_at: 0,
+            };
+            match self.api().put_now_playing(&id, &np).await {
+                Ok(()) => {
+                    let mut m = self.auto.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(x) = m.running.get_mut(&id) {
+                        x.beating = true;
+                    }
+                }
+                Err(e) => tracing::debug!("now-playing heartbeat for {id}: {e}"),
+            }
+        }
+    }
+
+    /// Clear the heartbeats this sent for games that stopped. Best effort: one left behind
+    /// goes stale on the server within minutes anyway.
+    async fn clear_heartbeats(&self, stopped: Vec<(String, Running)>) {
+        for (id, r) in stopped {
+            if r.beating {
+                let _ = self.api().delete_now_playing(&id).await;
+            }
+        }
+    }
+
+    /// For a game running here: the cloud save another device made after this one last
+    /// synced, said once per save.
+    fn newer_elsewhere(&self, c: &Candidate, info: &GameInfo) -> Option<AutoSyncEvent> {
+        let head = info.latest_save.as_ref()?;
+        let last = self.read_state(|s| s.last_synced_rev(&c.id))?;
+        if head.revision_id == last || head.device_id == self.cfg().device_id {
+            return None;
+        }
+        self.report_once(&c.id, &format!("newer:{}", head.revision_id))
+            .then(|| AutoSyncEvent::NewerElsewhere {
+                game_id: c.id.clone(),
+                title: c.title.clone(),
+                device_name: head.device_name.clone(),
+                saved_at: head.created_at,
+            })
     }
 
     fn forget_report(&self, id: &str) {
