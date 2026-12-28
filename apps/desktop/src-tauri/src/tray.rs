@@ -301,6 +301,13 @@ fn report(app: &AppHandle, events: &[AutoSyncEvent]) {
                 &format!("{title}: saves changed on two devices"),
                 "Open Plume and press Sync saves to choose which to keep.",
             ),
+            AutoSyncEvent::NewerElsewhere {
+                title, device_name, ..
+            } => notify(
+                app,
+                &format!("{title}: newer progress on {}", device_name.as_deref().unwrap_or("another device")),
+                "The game open here started from older saves. Close it to pick up the newer progress, or keep going and choose at the next sync.",
+            ),
             AutoSyncEvent::Failed { title, message, .. } => {
                 eprintln!("plume: background sync of {title} failed: {message}");
             }

@@ -12,6 +12,7 @@
   import PlayScreen from "./lib/PlayScreen.svelte";
   import ConflictDialog from "./lib/ConflictDialog.svelte";
   import OfflineDialog from "./lib/OfflineDialog.svelte";
+  import ElsewhereDialog from "./lib/ElsewhereDialog.svelte";
   import MetadataMatch from "./lib/MetadataMatch.svelte";
   import ArtPicker from "./lib/ArtPicker.svelte";
   import Toasts from "./lib/Toasts.svelte";
@@ -63,6 +64,7 @@
 {#if store.launchFor}<LaunchPicker />{/if}
 {#if store.conflict}<ConflictDialog />{/if}
 {#if store.offline}<OfflineDialog />{/if}
+{#if store.elsewhere}<ElsewhereDialog />{/if}
 <Toasts />
 {#if store.android && store.ready}<AndroidBack />{/if}
 

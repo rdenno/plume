@@ -347,7 +347,8 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
     case "achievement_icon": return achIcon(a.key as string, !!a.locked);
     case "save_history": return g?.install ? [
       { game_id: g.info.id, revision_id: "9f3c2a71beef", parent_rev: "5d1e0c3a9f00", device_id: "d1", device_name: "Living room PC", created_at: now - 7200, size_bytes: 40000, content_size: 52000, file_count: 4 },
-      { game_id: g.info.id, revision_id: "5d1e0c3a9f00", parent_rev: null, device_id: "d2", device_name: "fw13", created_at: now - 86400, size_bytes: 41000, content_size: 53000, file_count: 5 },
+      { game_id: g.info.id, revision_id: "5d1e0c3a9f00", parent_rev: "1a7394390000", device_id: "d2", device_name: "fw13", created_at: now - 86400, size_bytes: 41000, content_size: 53000, file_count: 5 },
+      ...Array.from({ length: 6 }, (_, i) => ({ game_id: g.info.id, revision_id: `1a73943${i}0000`, parent_rev: null, device_id: "d3", device_name: "LAPTOP-9EKM59BN", created_at: now - 86400 * (2 + i), size_bytes: 9400000, content_size: 9400000, file_count: 14 - i })),
     ] : [];
     case "restore_save": {
       if (g?.info.latest_save) g.info.latest_save = { ...g.info.latest_save, revision_id: a.revision as string };
@@ -445,7 +446,10 @@ async function handle(cmd: string, a: Record<string, unknown> = {}): Promise<unk
       if (q.has("conflict")) {
         const choice = await new Promise<string>((res) => {
           pendingPrompt = res;
-          emit("sync-conflict", { request_id: "r1", conflict: { game_id: a.id, title: g?.info.title, local: { revision: "aaaa1111bbbb", device_name: "Steam Deck", modified_at: now - 900, size_bytes: 48210, file_count: 5 }, cloud: { revision: "cccc2222dddd", device_name: "Living room PC", modified_at: now - 7200, size_bytes: 51944, file_count: 6 } } });
+          emit("sync-conflict", { request_id: "r1", conflict: { game_id: a.id, title: g?.info.title, local: { revision: "aaaa1111bbbb", device_name: "Steam Deck", modified_at: now - 900, size_bytes: 48210, file_count: 5 }, cloud: { revision: "cccc2222dddd", device_name: "Living room PC", modified_at: now - 7200, size_bytes: 51944, file_count: 6 }, last_synced_at: now - 86400 * 2, since_sync: [
+            { game_id: a.id, revision_id: "cccc2222dddd", parent_rev: "bbbb", device_id: "d1", device_name: "Living room PC", created_at: now - 7200, size_bytes: 1, content_size: 51944, file_count: 6 },
+            { game_id: a.id, revision_id: "bbbb3333eeee", parent_rev: null, device_id: "d2", device_name: "fw13", created_at: now - 86400, size_bytes: 1, content_size: 50000, file_count: 6 },
+          ] } });
         });
         if (choice === "cancel") return { game_id: a.id, pre_sync: { outcome: "cancelled" }, command: [], exit_code: null, played_secs: 0, post_sync: null };
       }

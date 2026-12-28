@@ -31,6 +31,7 @@ export interface Config {
 export type AutoSyncEvent =
   | { kind: "uploaded" | "downloaded"; game_id: string; title: string; revision: string }
   | { kind: "conflict"; game_id: string; title: string }
+  | { kind: "newer_elsewhere"; game_id: string; title: string; device_name: string | null; saved_at: number }
   | { kind: "failed"; game_id: string; title: string; message: string };
 
 /** Desktop self-update: download in the background, ask first, or never check. */
@@ -433,6 +434,11 @@ export interface ConflictInfo {
   title: string;
   local: SaveSide;
   cloud: SaveSide;
+  /** When this device last synced (the upload time of the save it last had), if known. */
+  last_synced_at?: number | null;
+  /** Cloud saves made since this device last synced, newest first: progress the local saves
+   *  do not have, however recent they look. */
+  since_sync?: SaveRevision[];
 }
 
 export type ConflictChoice = "keep_local" | "use_cloud" | "cancel";

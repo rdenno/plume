@@ -120,6 +120,7 @@ fn kinds(events: &[AutoSyncEvent]) -> Vec<&'static str> {
             AutoSyncEvent::Uploaded { .. } => "uploaded",
             AutoSyncEvent::Downloaded { .. } => "downloaded",
             AutoSyncEvent::Conflict { .. } => "conflict",
+            AutoSyncEvent::NewerElsewhere { .. } => "newer_elsewhere",
             AutoSyncEvent::Failed { .. } => "failed",
         })
         .collect()
@@ -220,18 +221,43 @@ async fn never_downloads_while_the_game_runs() {
     let game = t.join("deck/home/.steam/steam/steamapps/common/Hollow Test");
     let mut running = run_from(&game);
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    for _ in 0..3 {
+    // The game started from older saves than the cloud has: said once.
+    let first = deck.auto_sync_pass().await.unwrap();
+    assert_eq!(kinds(&first), ["newer_elsewhere"]);
+    let AutoSyncEvent::NewerElsewhere { device_name, .. } = &first[0] else {
+        unreachable!()
+    };
+    assert_eq!(device_name.as_deref(), Some("pc"));
+    for _ in 0..2 {
         assert!(deck.auto_sync_pass().await.unwrap().is_empty());
     }
     assert_eq!(
         std::fs::read_to_string(save_file(t, "deck")).unwrap(),
         "chapter 2"
     );
+    // No Plume launch tracks it, so the pass says it is playing, for other devices to see.
+    let now = pc
+        .playtime("hollow-test")
+        .await
+        .unwrap()
+        .summary
+        .now_playing;
+    assert_eq!(
+        now.iter().map(|n| n.device_id.as_str()).collect::<Vec<_>>(),
+        ["device-deck"]
+    );
     running.kill().unwrap();
     running.wait().unwrap();
 
-    // Once it has exited, the newer saves come down.
+    // Once it has exited, the newer saves come down and it is no longer playing.
     assert_eq!(kinds(&deck.auto_sync_pass().await.unwrap()), ["downloaded"]);
+    let now = pc
+        .playtime("hollow-test")
+        .await
+        .unwrap()
+        .summary
+        .now_playing;
+    assert!(now.is_empty(), "{now:?}");
     assert_eq!(
         std::fs::read_to_string(save_file(t, "deck")).unwrap(),
         "chapter 3"
@@ -263,4 +289,46 @@ async fn uploads_as_soon_as_a_watched_game_closes() {
     assert!(!pc.auto_sync_watching());
     assert!(pc.auto_sync_exited().await.unwrap().is_empty());
     assert!(pc.auto_sync_pass().await.unwrap().is_empty());
+}
+
+/// Answers a conflict with "cancel", keeping what it was shown.
+#[derive(Default)]
+struct Shown(std::sync::Mutex<Option<ConflictInfo>>);
+
+#[async_trait]
+impl SyncUi for Shown {
+    async fn confirm_offline(&self, _: &str, _: &str) -> bool {
+        panic!("unexpected offline prompt")
+    }
+    async fn resolve_conflict(&self, conflict: &ConflictInfo) -> ConflictChoice {
+        *self.0.lock().unwrap() = Some(conflict.clone());
+        ConflictChoice::Cancel
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conflict_lists_the_saves_made_since_this_device_synced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let t = tmp.path();
+    let (pc, deck) = two_devices(t, true).await;
+    let synced = deck.save_history("hollow-test").await.unwrap()[0].clone();
+    // The PC plays on twice while the deck's game stays open on the old progress.
+    for text in ["chapter 3", "chapter 4"] {
+        write(&save_file(t, "pc"), text);
+        pc.sync_saves("hollow-test", Arc::new(NoPrompts))
+            .await
+            .unwrap();
+    }
+    write(&save_file(t, "deck"), "chapter 2, more side quests");
+    let ui = Arc::new(Shown::default());
+    let out = deck.sync_saves("hollow-test", ui.clone()).await.unwrap();
+    assert_eq!(out, SyncOutcome::Cancelled);
+    let shown = ui.0.lock().unwrap().clone().unwrap();
+    assert_eq!(shown.last_synced_at, Some(synced.created_at));
+    assert_eq!(shown.since_sync.len(), 2);
+    assert!(shown
+        .since_sync
+        .iter()
+        .all(|r| r.device_name.as_deref() == Some("pc")));
+    assert_eq!(shown.since_sync[0].revision_id, shown.cloud.revision);
 }

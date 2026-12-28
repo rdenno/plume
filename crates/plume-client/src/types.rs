@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use plume_core::api::{DeviceCommand, GameInfo, SavePathSource};
+use plume_core::api::{DeviceCommand, GameInfo, SavePathSource, SaveRevision};
 use plume_core::meta::Platform;
 use plume_core::sync::ConflictChoice;
 use serde::{Deserialize, Serialize};
@@ -188,6 +188,16 @@ pub struct ConflictInfo {
     pub title: String,
     pub local: SaveSide,
     pub cloud: SaveSide,
+    /// When this device last synced: the upload time of the cloud save it last had. `None`
+    /// when it never synced, or that save is no longer in the cloud history.
+    #[serde(default)]
+    pub last_synced_at: Option<i64>,
+    /// Cloud saves made since this device last synced, newest first. The local saves carry
+    /// on from the older one, so progress in these is not in them: a game left open for days
+    /// while other devices played looks newer than it is. Empty when this device never
+    /// synced, or the history cannot be read.
+    #[serde(default)]
+    pub since_sync: Vec<SaveRevision>,
 }
 
 /// One side of a save conflict.

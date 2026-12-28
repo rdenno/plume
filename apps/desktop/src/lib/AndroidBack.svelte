@@ -23,4 +23,5 @@
   $effect(() => { if (picking) return backLayer(() => (store.launchFor = null), 3); });
   $effect(() => { if (conflict) return backLayer(() => void store.answerConflict("cancel"), 3); });
   $effect(() => { if (offline) return backLayer(() => void store.answerOffline(false), 3); });
+  $effect(() => { if (store.elsewhere) return backLayer(() => store.answerElsewhere(false), 3); });
 </script>

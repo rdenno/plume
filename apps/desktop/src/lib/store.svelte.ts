@@ -8,7 +8,7 @@ import { hostPlatform } from "./format";
 import type {
   Activity, ArtKind, Config, ConflictEvent, GameInfo, GameView, InstallProgress, InstallStateEvent, LaunchArgs,
   LaunchPin, MetadataMatchRequest, OfflineEvent, Platform, ServerInfo, SteamStatus, SyncStatusEvent, WishlistItem, AchievementNotice, AutoSyncEvent,
-  DeviceCommand, AppUpdateState, AppUpdates,
+  DeviceCommand, AppUpdateState, AppUpdates, NowPlaying,
 } from "./types";
 
 export type Toast = { id: number; kind: "error" | "success" | "info"; text: string };
@@ -44,6 +44,8 @@ class Store {
   toasts = $state<Toast[]>([]);
   conflict = $state<ConflictEvent | null>(null);
   offline = $state<OfflineEvent | null>(null);
+  /** "This game is open on another device": asked before Play, answered by `answerElsewhere`. */
+  elsewhere = $state<{ title: string; playing: NowPlaying[]; answer: (play: boolean) => void } | null>(null);
   /** Self-update of the desktop app (null on Android and in the browser preview). */
   appUpdate = $state<AppUpdateState | null>(null);
   /** The version whose update notice was dismissed ("Later"), for this session. */
@@ -161,7 +163,9 @@ class Store {
       // Background save sync (tray mode): keep what is on screen current.
       await listen<AutoSyncEvent>("auto-sync", (e) => {
         const ev = e.payload;
-        if (ev.kind === "conflict") {
+        if (ev.kind === "newer_elsewhere") {
+          this.toast("info", `${ev.title}: ${ev.device_name ?? "another device"} has newer progress. The game open here started from older saves; close it to pick that progress up.`, 15000);
+        } else if (ev.kind === "conflict") {
           this.toast("info", `${ev.title}: saves changed on two devices. Press Sync saves to choose which to keep.`, 12000);
         } else if (ev.kind === "downloaded") {
           this.toast("info", `${ev.title}: newer saves downloaded from your server`);
@@ -599,8 +603,32 @@ class Store {
     void api.androidPrepareRuntime().catch(() => {});
   }
 
+  /** Other devices playing `id` right now (fresh heartbeats). Empty when that cannot be told. */
+  async playingElsewhere(id: string): Promise<NowPlaying[]> {
+    const me = this.config?.device_id;
+    try {
+      const pt = await Promise.race([
+        api.playtime(id),
+        new Promise<null>((res) => setTimeout(() => res(null), 4000)),
+      ]);
+      return (pt?.now_playing ?? []).filter((n) => n.device_id !== me);
+    } catch {
+      return [];
+    }
+  }
+
   async play(id: string) {
     this.activity[id] = { kind: "syncing", message: "Checking cloud saves…" };
+    const playing = await this.playingElsewhere(id);
+    if (playing.length) {
+      const title = this.games.find((g) => g.info.id === id)?.info.title ?? id;
+      const go = await new Promise<boolean>((answer) => (this.elsewhere = { title, playing, answer }));
+      if (!go) {
+        delete this.activity[id];
+        this.toast("info", "Launch cancelled");
+        return;
+      }
+    }
     try {
       const r = await api.play(id);
       const pre = r.pre_sync.outcome;
@@ -730,6 +758,11 @@ class Store {
     const c = this.conflict;
     this.conflict = null;
     if (c) await api.resolveSyncPrompt(c.request_id, choice).catch((e) => this.fail(e));
+  }
+  answerElsewhere(play: boolean) {
+    const e = this.elsewhere;
+    this.elsewhere = null;
+    e?.answer(play);
   }
   async answerOffline(launch: boolean) {
     const o = this.offline;
