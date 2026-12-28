@@ -56,7 +56,7 @@
     </div>
   {:else if item}
     <section class="hero">
-      <div class="bg"><RImg src={item.hero_url ?? item.header_url ?? item.cover_url} alt="" pos="60% 20%" eager /></div>
+      <div class="bg"><RImg src={item.hero_url} fallback={[item.header_url, item.cover_url]} alt="" pos="60% 20%" eager /></div>
       <div class="shade"></div>
       <div class="hrow">
         <div class="cover"><Poster cover={item.cover_url} header={item.header_url} eager /></div>

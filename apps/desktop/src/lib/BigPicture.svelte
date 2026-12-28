@@ -190,7 +190,7 @@
     {#if tab === "discover" && discover.focusedItem}
       {#key discover.focusedItem.key}
         {@const fi = show(discover.focusedItem)}
-        <div class="bglayer store"><RImg src={fi.hero_url ?? fi.header_url ?? fi.cover_url} alt="" pos="50% 20%" eager /></div>
+        <div class="bglayer store"><RImg src={fi.hero_url} fallback={[fi.header_url, fi.cover_url]} alt="" pos="50% 20%" eager /></div>
       {/key}
     {/if}
     {#each tab === "library" ? layers : [] as lid (lid)}

@@ -635,6 +635,7 @@ async fn build_home(gog: Option<Gog>, steam: Option<Steam>) -> anyhow::Result<Fe
             if let Some(f) = fixed.get(&item.key) {
                 item.cover_url = f.cover_url.clone();
                 item.hero_url = f.hero_url.clone();
+                item.header_url = f.header_url.clone();
             }
         }
     }
