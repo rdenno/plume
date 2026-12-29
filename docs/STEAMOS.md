@@ -84,10 +84,14 @@ Details:
 ## umu-launcher on SteamOS
 
 Windows games run through [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher),
-which downloads Proton on first use. SteamOS does not ship it. Install `umu-run` in Desktop Mode
-following the instructions and releases on the
-[umu-launcher GitHub releases page](https://github.com/Open-Wine-Components/umu-launcher/releases)
-(a Flatpak or the zipapp both work), make sure `umu-run` is on `PATH`, or point Plume at it:
+which downloads Proton on first use. SteamOS does not ship it; when `python3` is available and
+`umu_run` is left at its default, Plume downloads the official `umu-launcher` zipapp into
+`~/.local/share/plume/bin/umu-run` automatically (the first Windows launch also downloads the
+Steam Linux Runtime and Proton, which can take a minute or two).
+
+To install it manually or use another copy (a Flatpak or zipapp from the
+[umu-launcher GitHub releases page](https://github.com/Open-Wine-Components/umu-launcher/releases)),
+make sure `umu-run` is on `PATH`, or point Plume at it:
 
 ```sh
 plume config set umu_run /home/deck/.local/bin/umu-run
