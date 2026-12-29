@@ -37,6 +37,7 @@ tracing-subscriber.workspace = true
 sha2.workspace = true
 hex.workspace = true
 crc32fast = "1"
+tar.workspace = true
 # Free disk space and cross-process game locks.
 fs4 = "0.13"
 zip = { version = "2", default-features = false, features = ["deflate"] }
