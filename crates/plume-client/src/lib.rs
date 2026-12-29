@@ -1477,13 +1477,32 @@ impl Plume {
             .await;
         ui.on_status(id, first_run_msg.unwrap_or("Launching game..."));
         let mut tracker = playtime::Tracker::new(self.inner.clone(), id, cmd.mode);
-        let (exit_code, played_secs) = launch::run(&cmd, || {
+        // First launch: the setup message stays up until the runtime and prefix exist, then
+        // "Running" as usual (never after the game exits: the task ends with it).
+        let mut setup_watch = None;
+        let ran = launch::run(&cmd, || {
             tracker.started();
             if first_run_msg.is_none() {
                 ui.on_status(id, "Running");
+            } else {
+                let (ui, id) = (ui.clone(), id.to_string());
+                let prefix = cfg.prefixes_dir.join(&id);
+                setup_watch = Some(tokio::spawn(async move {
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(900);
+                    while umu::first_run_message(&prefix).is_some()
+                        && std::time::Instant::now() < deadline
+                    {
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    }
+                    ui.on_status(&id, "Running");
+                }));
             }
         })
-        .await?;
+        .await;
+        if let Some(t) = setup_watch.take() {
+            t.abort();
+        }
+        let (exit_code, played_secs) = ran?;
         report.exit_code = exit_code;
         report.played_secs = played_secs;
         tracker.finish(played_secs).await;

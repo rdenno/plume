@@ -6,7 +6,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -34,6 +34,7 @@ struct Release {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct Asset {
     name: String,
     browser_download_url: String,
