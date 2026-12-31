@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Remove bundled Wayland libraries from a built Tauri AppImage and repack it.
+# Patch a built Tauri Linux AppImage for modern desktops and repack it.
 #
-# Tauri builds the Linux AppImage on ubuntu-22.04. linuxdeploy bundles older
-# libwayland-{cursor,egl,server}.so* copies while leaving libwayland-client.so.0
-# to load from the host OS. On newer Wayland desktops (e.g. Fedora 45 / GNOME),
-# mixing host and bundled libwayland libraries causes improper window maximize
-# and blank/white frames when moving the window.
+# Tauri builds the Linux AppImage on ubuntu-22.04:
+# 1. linuxdeploy bundles older libwayland-{cursor,egl,server}.so* copies while
+#    leaving libwayland-client.so.0 to load from the host OS. Mixing host and
+#    bundled libwayland versions breaks window handling on newer Wayland desktops.
+# 2. The bundled ubuntu-22.04 libwebkit2gtk-4.1.so.0 hits a Skia SIGABRT in
+#    colrv1_configure_skpaint (std::vector::operator[] assertion __n < this->size())
+#    when rendering Noto-COLRv1.ttf, crashing WebKitWebProcess and leaving a blank
+#    white window. Rejecting Noto-COLRv1.ttf via an AppImage-local fontconfig file
+#    avoids the crash without affecting other apps or raising the glibc baseline.
 #
 # Usage: bash .github/scripts/fix-appimage.sh <path/to/Plume_*.AppImage>
 set -euo pipefail
@@ -23,7 +27,6 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 chmod +x "$appimage"
 APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --appimage-extract >/dev/null
-chmod -R a+rX squashfs-root
 
 # Drop bundled libwayland-* so all four libraries resolve coherently from the host.
 removed=0
@@ -35,10 +38,49 @@ for lib in libwayland-client.so libwayland-cursor.so libwayland-egl.so libwaylan
   done < <(find squashfs-root/usr/lib -maxdepth 2 -name "${lib}*" -print0)
 done
 
-if [ "$removed" -eq 0 ]; then
-  echo "no bundled libwayland libraries found; leaving AppImage unchanged"
-  exit 0
+# Ship a fontconfig wrapper that rejects Noto-COLRv1.ttf for this AppImage only.
+mkdir -p squashfs-root/usr/share/plume squashfs-root/apprun-hooks
+cat > squashfs-root/usr/share/plume/no-colrv1.conf <<'EOF'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+  <include ignore_missing="yes" prefix="xdg">fontconfig/fonts.conf</include>
+  <!-- Avoid WebKitGTK Skia SIGABRT in colrv1_configure_skpaint on Noto-COLRv1.ttf. -->
+  <selectfont>
+    <rejectfont>
+      <glob>*/Noto-COLRv1.ttf</glob>
+    </rejectfont>
+  </selectfont>
+</fontconfig>
+EOF
+
+cat > squashfs-root/apprun-hooks/plume-no-colrv1.sh <<'EOF'
+#! /usr/bin/env bash
+if [ -z "${FONTCONFIG_FILE:-}" ] && [ -f "${this_dir:-$APPDIR}/usr/share/plume/no-colrv1.conf" ]; then
+  export FONTCONFIG_FILE="${this_dir:-$APPDIR}/usr/share/plume/no-colrv1.conf"
 fi
+EOF
+
+if ! grep -q 'plume-no-colrv1.sh' squashfs-root/AppRun; then
+  awk '
+    /^exec / && !done {
+      print "source \"$this_dir\"/apprun-hooks/\"plume-no-colrv1.sh\""
+      done = 1
+    }
+    { print }
+  ' squashfs-root/AppRun > "$work/AppRun.new"
+  mv "$work/AppRun.new" squashfs-root/AppRun
+  chmod +x squashfs-root/AppRun
+fi
+# AppRun is linuxdeploy's script ending in `exec`: anything else and the hook would be
+# silently missing, so stop the release instead.
+if ! grep -q 'plume-no-colrv1.sh' squashfs-root/AppRun; then
+  echo "AppRun has no exec line to hook the COLRv1 workaround into" >&2
+  exit 1
+fi
+
+chmod -R a+rX squashfs-root
 
 tool="$(command -v appimagetool || true)"
 if [ -z "$tool" ]; then
@@ -51,4 +93,4 @@ fi
 repacked="$work/repacked.AppImage"
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream squashfs-root "$repacked"
 mv "$repacked" "$appimage"
-echo "repacked $appimage without $removed bundled libwayland file(s)"
+echo "repacked $appimage (removed $removed bundled libwayland file(s), added COLRv1 workaround)"
