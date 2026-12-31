@@ -73,6 +73,12 @@ if ! grep -q 'plume-no-colrv1.sh' squashfs-root/AppRun; then
   mv "$work/AppRun.new" squashfs-root/AppRun
   chmod +x squashfs-root/AppRun
 fi
+# AppRun is linuxdeploy's script ending in `exec`: anything else and the hook would be
+# silently missing, so stop the release instead.
+if ! grep -q 'plume-no-colrv1.sh' squashfs-root/AppRun; then
+  echo "AppRun has no exec line to hook the COLRv1 workaround into" >&2
+  exit 1
+fi
 
 chmod -R a+rX squashfs-root
 

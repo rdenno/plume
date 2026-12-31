@@ -157,6 +157,16 @@ pub(crate) async fn run(
     on_spawn: impl FnOnce(),
 ) -> Result<(Option<i32>, u64)> {
     let mut c = tokio::process::Command::new(&cmd.program);
+    // Run from an AppImage: the game gets the environment Plume was started with, not the
+    // one the AppImage set up for itself (its libraries, GTK modules, font config).
+    if let Ok(appdir) = std::env::var("APPDIR") {
+        for (key, value) in appimage_env_fixes(&appdir, std::env::vars_os()) {
+            match value {
+                Some(v) => c.env(key, v),
+                None => c.env_remove(key),
+            };
+        }
+    }
     c.args(&cmd.args).envs(&cmd.env).current_dir(&cmd.cwd);
     #[cfg(unix)]
     c.process_group(0);
@@ -184,6 +194,38 @@ pub(crate) async fn run(
         }
     }
     Ok((status.code(), started.elapsed().as_secs()))
+}
+
+/// Environment changes that undo what an AppImage at `appdir` set up for itself: a variable
+/// pointing into it is removed, and in a `:`-separated list only its entries inside are
+/// dropped. `(name, None)` removes the variable. A stray `APPDIR` (shorter than `/x/y`) is
+/// ignored rather than taken to cover everything.
+fn appimage_env_fixes(
+    appdir: &str,
+    vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+    let appdir = appdir.trim_end_matches('/');
+    if appdir.len() < 4 || !appdir.starts_with('/') {
+        return Vec::new();
+    }
+    let inside = |p: &str| p == appdir || p.starts_with(&format!("{appdir}/"));
+    let mut out = Vec::new();
+    for (key, value) in vars {
+        let Some(v) = value.to_str() else {
+            continue;
+        };
+        if !v.contains(appdir) {
+            continue;
+        }
+        let kept: Vec<&str> = v.split(':').filter(|p| !inside(p)).collect();
+        let changed = kept.len() != v.split(':').count();
+        if !changed {
+            continue;
+        }
+        let kept = kept.join(":");
+        out.push((key, (!kept.is_empty()).then(|| kept.into())));
+    }
+    out
 }
 
 /// Processes that outlive a game without being part of it (Wine/Proton services, the
@@ -254,6 +296,41 @@ async fn group_alive(_pgid: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn appimage_environment_is_not_passed_to_games() {
+        use std::ffi::OsString;
+        let vars = [
+            ("APPDIR", "/tmp/.mount_PlumeX"),
+            (
+                "FONTCONFIG_FILE",
+                "/tmp/.mount_PlumeX/usr/share/plume/no-colrv1.conf",
+            ),
+            ("PATH", "/tmp/.mount_PlumeX/usr/bin:/usr/bin:/bin"),
+            ("XDG_DATA_DIRS", "/tmp/.mount_PlumeX/usr/share:/usr/share"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_PlumeX/usr/lib"),
+            ("HOME", "/home/deck"),
+            // Another folder whose name starts the same is left alone.
+            ("OTHER", "/tmp/.mount_PlumeXY/lib"),
+        ]
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        let mut fixes = super::appimage_env_fixes("/tmp/.mount_PlumeX/", vars.clone());
+        fixes.sort();
+        let s = |x: &str| Some(OsString::from(x));
+        assert_eq!(
+            fixes,
+            vec![
+                ("APPDIR".into(), None),
+                ("FONTCONFIG_FILE".into(), None),
+                ("LD_LIBRARY_PATH".into(), None),
+                ("PATH".into(), s("/usr/bin:/bin")),
+                ("XDG_DATA_DIRS".into(), s("/usr/share")),
+            ]
+        );
+        // A useless APPDIR changes nothing.
+        assert!(super::appimage_env_fixes("/", vars.clone()).is_empty());
+        assert!(super::appimage_env_fixes("", vars).is_empty());
+    }
+
     use super::*;
 
     fn meta(toml: &str) -> GameMeta {
