@@ -292,6 +292,58 @@ async fn a_game_from_an_archive_becomes_a_folder_and_comes_back_as_it_was() {
 }
 
 #[tokio::test]
+async fn a_patch_without_the_release_folder_goes_where_the_game_is() {
+    // The release wrapped the game in `game/`, next to junk; the patch is just the game's files.
+    let s = server(
+        |lib| {
+            std::fs::write(
+                lib.join("Tower.zip"),
+                zip_bytes(&[
+                    ("README.txt", "read me"),
+                    ("game/Tower.exe", "v1"),
+                    ("game/Tower_Data/level0", "l0"),
+                ]),
+            )
+            .unwrap();
+            write(&lib.join("Tower Patch/Tower.exe"), "v2");
+            write(&lib.join("Tower Patch/Tower_Data/level1"), "l1");
+        },
+        None,
+    )
+    .await;
+    s.state.wait_for_unpack_idle().await;
+    s.state.scan().await.unwrap();
+    let err = update(
+        &s,
+        "tower",
+        json!({"source": {"kind": "path", "root": "library", "path": "Tower Patch"}, "mode": "patch"}),
+    )
+    .await;
+    assert_eq!(err, None);
+    assert_eq!(
+        files(&s, "tower").await,
+        pairs(&[
+            ("README.txt", "read me"),
+            ("game/Tower.exe", "v2"),
+            ("game/Tower_Data/level0", "l0"),
+            ("game/Tower_Data/level1", "l1"),
+        ])
+    );
+    let h: Value = s
+        .get("/games/tower/update")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        h["history"][0]["source"],
+        json!("library/Tower Patch → game/")
+    );
+}
+
+#[tokio::test]
 async fn kept_files_can_be_deleted_early_and_mistakes_are_refused() {
     let imports = tempfile::tempdir().unwrap();
     write(&imports.path().join("v2/game.exe"), "v2");
@@ -366,6 +418,31 @@ async fn kept_files_can_be_deleted_early_and_mistakes_are_refused() {
         .status()
         .is_success());
     assert_eq!(files(&s, "hollow").await, pairs(&[("game.exe", "v2")]));
+}
+
+#[tokio::test]
+async fn files_still_being_copied_are_refused() {
+    let s = TestServer::start_prepared(
+        |lib| write(&lib.join("Hollow/game.exe"), "v1"),
+        |c| {
+            c.manage_library = true;
+            c.settle_secs = 60;
+        },
+    )
+    .await;
+    // (The game is not even listed yet: it is settling too. The source is looked at first.)
+    write(&s.library.join("Hollow v2/game.exe"), "v2");
+    let err = update(
+        &s,
+        "hollow",
+        json!({"source": {"kind": "path", "root": "library", "path": "Hollow v2"}}),
+    )
+    .await;
+    assert!(
+        err.as_deref()
+            .is_some_and(|e| e.contains("still be copying")),
+        "{err:?}"
+    );
 }
 
 #[tokio::test]

@@ -267,7 +267,7 @@ function updateBlock(g) {
 }
 
 // ---- the update dialog ----
-const dlg = { game: null, tab: 'server', root: 'library', path: '', pick: null, files: null };
+const dlg = { game: null, tab: 'server', root: 'library', path: '', pick: null, files: null, busy: null };
 function openUpdate(id) {
   const g = libraryGames.find(x => x.id === id); if (!g) return;
   if (!updInfo.enabled) { toast('Updating game files is off: set PLUME_MANAGE_LIBRARY=true (manage_library) and mount the library writable.', true); return; }
@@ -281,7 +281,19 @@ function openUpdate(id) {
   setTab('server'); browseTo(dlg.root, ''); showChosen();
   $('#dlg').classList.add('show');
 }
-function closeUpdate() { $('#dlg').classList.remove('show'); dlg.game = null; }
+/** Close the dialog. An upload still going is stopped and dropped: nothing gets updated. */
+function closeUpdate() {
+  const b = dlg.busy;
+  if (b) {
+    b.cancelled = true;
+    if (b.xhr) b.xhr.abort();
+    if (b.uploadId) api('/updates/uploads/' + b.uploadId, { method: 'DELETE' }).catch(() => {});
+    dlg.busy = null;
+    toast('Upload cancelled: nothing was changed');
+  }
+  $('#dlg').classList.remove('show'); dlg.game = null;
+  $('#dlgStart').textContent = 'Update';
+}
 function setTab(t) {
   dlg.tab = t; dlg.pick = null; dlg.files = null;
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
@@ -325,9 +337,11 @@ function showChosen() {
   $('#dlgStart').disabled = !((dlg.tab === 'server' && dlg.pick) || (dlg.tab === 'upload' && dlg.files && dlg.files.length));
 }
 /** PUT one file of an upload, reporting bytes sent. */
-function putFile(uid, path, file, onBytes) {
+function putFile(uid, path, file, onBytes, busy) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
+    busy.xhr = x;
+    x.onabort = () => reject(new Error('cancelled'));
     x.open('PUT', `/api/v1/updates/uploads/${uid}/` + path.split('/').map(encodeURIComponent).join('/'));
     if (token) x.setRequestHeader('Authorization', 'Bearer ' + token);
     x.upload.onprogress = (e) => onBytes(e.loaded);
@@ -337,26 +351,38 @@ function putFile(uid, path, file, onBytes) {
   });
 }
 async function startUpdate() {
-  const g = dlg.game; if (!g) return;
+  const g = dlg.game; if (!g || dlg.busy) return;
   const btn = $('#dlgStart'); btn.disabled = true;
+  const busy = dlg.busy = { cancelled: false, xhr: null, uploadId: null };
   const body = { mode: document.querySelector('input[name=mode]:checked').value, version: $('#verInput').value.trim() || null, delete_source: $('#delSource').checked };
   try {
     if (dlg.tab === 'server') body.source = { kind: 'path', root: dlg.root, path: dlg.pick.path };
     else {
       const up = await api('/updates/uploads', { method: 'POST' });
+      busy.uploadId = up.id;
+      if (busy.cancelled) throw new Error('cancelled');
       const total = dlg.files.reduce((n, f) => n + f.size, 0) || 1;
       let sent = 0;
       const bar = $('#upBar'); bar.classList.remove('hidden');
       for (const f of dlg.files) {
-        await putFile(up.id, f.webkitRelativePath || f.name, f, (b) => { bar.firstElementChild.style.width = Math.min(100, 100 * (sent + b) / total) + '%'; btn.textContent = `Uploading ${Math.round(100 * (sent + b) / total)}%`; });
+        await putFile(up.id, f.webkitRelativePath || f.name, f, (b) => { bar.firstElementChild.style.width = Math.min(100, 100 * (sent + b) / total) + '%'; btn.textContent = `Uploading ${Math.round(100 * (sent + b) / total)}%`; }, busy);
         sent += f.size;
+        if (busy.cancelled) throw new Error('cancelled');
       }
       body.source = { kind: 'upload', id: up.id };
     }
+    if (busy.cancelled) throw new Error('cancelled');
     await api(`/games/${encodeURIComponent(g.id)}/update`, { method: 'POST', body: JSON.stringify(body) });
+    dlg.busy = null;
     closeUpdate(); toast(`Updating "${g.title}"…`);
     await refresh(); watchUpdates();
-  } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); btn.disabled = false; }
+  } catch (e) {
+    if (busy.cancelled) return; // closeUpdate already said so
+    dlg.busy = null;
+    if (busy.uploadId) api('/updates/uploads/' + busy.uploadId, { method: 'DELETE' }).catch(() => {});
+    if (e.message !== 'unauthorized') toast(e.message, true);
+    btn.disabled = false;
+  }
   btn.textContent = 'Update';
 }
 /** While updates run, refresh every couple of seconds. */
@@ -383,6 +409,7 @@ $('#pickFile').addEventListener('click', () => $('#fileInput').click());
 $('#dirInput').addEventListener('change', (e) => { dlg.files = [...e.target.files]; e.target.value = ''; showChosen(); });
 $('#fileInput').addEventListener('change', (e) => { dlg.files = [...e.target.files]; e.target.value = ''; showChosen(); });
 $('#dlgCancel').addEventListener('click', closeUpdate);
+window.addEventListener('beforeunload', (e) => { if (dlg.busy) { e.preventDefault(); e.returnValue = ''; } });
 $('#dlgStart').addEventListener('click', startUpdate);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && dlg.game) closeUpdate(); });
 
