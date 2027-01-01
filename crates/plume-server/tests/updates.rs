@@ -369,6 +369,31 @@ async fn kept_files_can_be_deleted_early_and_mistakes_are_refused() {
 }
 
 #[tokio::test]
+async fn files_still_being_copied_are_refused() {
+    let s = TestServer::start_prepared(
+        |lib| write(&lib.join("Hollow/game.exe"), "v1"),
+        |c| {
+            c.manage_library = true;
+            c.settle_secs = 60;
+        },
+    )
+    .await;
+    // (The game is not even listed yet: it is settling too. The source is looked at first.)
+    write(&s.library.join("Hollow v2/game.exe"), "v2");
+    let err = update(
+        &s,
+        "hollow",
+        json!({"source": {"kind": "path", "root": "library", "path": "Hollow v2"}}),
+    )
+    .await;
+    assert!(
+        err.as_deref()
+            .is_some_and(|e| e.contains("still be copying")),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
 async fn updating_needs_manage_library() {
     let s =
         TestServer::start_prepared(|lib| write(&lib.join("Hollow/game.exe"), "v1"), |_| {}).await;

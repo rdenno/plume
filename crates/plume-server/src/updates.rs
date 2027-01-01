@@ -38,6 +38,9 @@ const BACKUPS: &str = "backups";
 const UPLOADS: &str = "uploads";
 /// How long a finished update is still shown to devices once its kept files are gone.
 const SHOW_DONE_FOR: i64 = 14 * 86400;
+/// A picked folder or file must have been left alone this long (not still being copied in),
+/// at most: `settle_secs` when shorter (0 turns the check off, as it does for scans).
+const COPY_QUIET_MAX: u64 = 60;
 /// Uploads nobody used are deleted after this long.
 const UPLOAD_KEEP_SECS: u64 = 86400;
 
@@ -766,6 +769,19 @@ fn resolve_source(state: &AppState, req: &StartRequest) -> AppResult<Source> {
                     "pick a folder, an archive (.zip, .7z, .rar, …) or an installer (.exe)",
                 ));
             };
+            // Still being copied in: an update from half the files helps no one.
+            let age = crate::library_admin::newest_change(&full)
+                .and_then(|t| std::time::SystemTime::now().duration_since(t).ok());
+            let quiet =
+                std::time::Duration::from_secs(state.config().settle_secs.min(COPY_QUIET_MAX));
+            if let Some(age) = age.filter(|a| *a < quiet) {
+                return Err(AppError::InvalidState(format!(
+                    "{root}/{path} changed {} s ago, so it may still be copying: try again once \
+                     the copy is done (nothing changed for {} s)",
+                    age.as_secs(),
+                    quiet.as_secs()
+                )));
+            }
             let in_library = root == "library";
             Ok(Source {
                 path: full,
@@ -823,6 +839,7 @@ fn within(a: &Path, b: &Path) -> bool {
 /// [`Shared::progress`].
 pub async fn start(state: &AppState, id: &str, req: StartRequest) -> AppResult<()> {
     require_manage(state)?;
+    let source = resolve_source(state, &req)?;
     let row: Option<(bool, Option<String>)> =
         sqlx::query_as("SELECT save_only, version FROM games WHERE id = ?")
             .bind(id)
@@ -864,7 +881,6 @@ pub async fn start(state: &AppState, id: &str, req: StartRequest) -> AppResult<(
             ))
         }
     };
-    let source = resolve_source(state, &req)?;
     if within(&source.path, &target) || within(&target, &source.path) {
         return Err(AppError::bad_request(
             "the new files cannot be the game's own folder (or hold it)",
