@@ -1679,10 +1679,12 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "toml",
+ "toml_edit",
  "tower",
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "uuid",
  "zip",
  "zstd",
 ]

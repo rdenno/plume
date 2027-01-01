@@ -12,6 +12,7 @@ mod metadata;
 mod playtime;
 mod save_only;
 mod saves;
+mod updates;
 mod wishlist;
 
 use axum::extract::State;
@@ -114,6 +115,24 @@ pub fn router(state: AppState) -> Router {
         .route("/save-only-games", post(save_only::create))
         .route("/save-only-games/{id}", delete(save_only::delete))
         .route("/library/scan", post(games::scan))
+        .route("/updates", get(updates::overview))
+        .route("/updates/browse", get(updates::browse))
+        .route("/updates/uploads", post(updates::new_upload))
+        .route("/updates/uploads/{id}", delete(updates::delete_upload))
+        .route(
+            "/updates/uploads/{id}/{*path}",
+            put(updates::upload_file).layer(axum::extract::DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/games/{id}/update",
+            get(updates::get)
+                .post(updates::start)
+                .delete(updates::dismiss),
+        )
+        .route("/games/{id}/update/restore", post(updates::restore))
+        .route("/games/{id}/update/tested", post(updates::tested))
+        .route("/games/{id}/update/keep", post(updates::keep))
+        .route("/games/{id}/update/backup", delete(updates::drop_backup))
         .route("/devices", get(devices::list))
         .route(
             "/devices/{id}",

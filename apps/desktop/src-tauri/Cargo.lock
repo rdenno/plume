@@ -2961,6 +2961,7 @@ dependencies = [
  "serde_yaml",
  "sha2 0.10.9",
  "sysinfo",
+ "tar",
  "thiserror 2.0.21",
  "tokio",
  "toml 0.8.23",

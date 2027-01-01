@@ -48,11 +48,11 @@ pub use plume_core::api::{
     ArtChoice, ArtOption, BrowsePage, BrowseQuery, CommandAction, CommandStatus, DetectedSavePaths,
     Device, DeviceCommand, DevicePlatform, DeviceReport, DiscoverCategory, DiscoverDetail,
     DiscoverFeedback, DiscoverFeedbackKind, DiscoverFeedbackRequest, DiscoverHome, DiscoverItem,
-    DiscoverSection, GameArt, GameInfo, GameMetadata, GameSource, InstalledGame, LaunchCandidate,
-    LaunchPin, LaunchSource, LaunchSources, MetadataCandidate, MetadataMatchRequest,
-    MetadataSource, NewSaveOnlyGame, NewWishlistItem, SavePathSet, SavePathSource, SaveRevision,
-    ScanReport, SectionLayout, ServerInfo, SourceKind, StoreLink, UnpackStatus, VideoLink,
-    WishlistItem, ART_KINDS,
+    DiscoverSection, FileUpdate, GameArt, GameInfo, GameMetadata, GameSource, InstalledGame,
+    LaunchCandidate, LaunchPin, LaunchSource, LaunchSources, MetadataCandidate,
+    MetadataMatchRequest, MetadataSource, NewSaveOnlyGame, NewWishlistItem, SavePathSet,
+    SavePathSource, SaveRevision, ScanReport, SectionLayout, ServerInfo, SourceKind, StoreLink,
+    UnpackStatus, VideoLink, WishlistItem, ART_KINDS,
 };
 pub use plume_core::meta::Platform;
 pub use plume_core::sync::ConflictChoice;
@@ -1128,6 +1128,7 @@ impl Plume {
             save_only: false,
             adopted_from: Vec::new(),
             expected_size: None,
+            file_update: None,
             updated_at: rec.installed_at,
         };
         GameView {

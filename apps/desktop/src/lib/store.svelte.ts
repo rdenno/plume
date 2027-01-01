@@ -311,6 +311,8 @@ class Store {
           (x) =>
             x.install &&
             x.update_available &&
+            // New files still being tested on the server: installed only when asked.
+            !x.info.file_update?.trial &&
             !x.removed_from_server &&
             !this.activity[x.info.id] &&
             (x.info.source?.status ?? "ready") === "ready" &&
