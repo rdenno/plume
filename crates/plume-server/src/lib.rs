@@ -141,6 +141,18 @@ impl AppState {
         &self.inner.settle
     }
 
+    /// The game whose library directory is `name`, if any.
+    pub(crate) fn game_of_dir(&self, name: &str) -> Option<String> {
+        let dirs = self
+            .inner
+            .game_dirs
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        dirs.iter()
+            .find(|(_, d)| *d == name)
+            .map(|(id, _)| id.clone())
+    }
+
     pub(crate) fn set_game_dirs(&self, dirs: std::collections::BTreeMap<String, String>) {
         *self
             .inner

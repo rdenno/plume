@@ -29,11 +29,22 @@ pub(crate) struct Settle {
     /// Games whose folder Plume itself just finished changing (an update from the dashboard):
     /// listed at once, without waiting for it to settle.
     fresh: std::sync::Mutex<HashSet<String>>,
+    /// Games whose files Plume itself moved into another game (an update from the
+    /// dashboard): removed by the next scan without waiting. Not deleted on purpose, so no
+    /// acquisition tool is told to forget them.
+    used_up: std::sync::Mutex<HashSet<String>>,
 }
 
 impl Settle {
     pub(crate) fn mark_fresh(&self, id: &str) {
         self.fresh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string());
+    }
+
+    pub(crate) fn mark_used_up(&self, id: &str) {
+        self.used_up
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(id.to_string());
@@ -472,8 +483,13 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         missing.retain(|id, _| !present.contains(id) && existing.contains_key(id));
+        let mut used_up = state
+            .settle()
+            .used_up
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         gone.retain(|id| {
-            if deleted.contains_key(*id) || settle == Duration::ZERO {
+            if deleted.contains_key(*id) || settle == Duration::ZERO || used_up.remove(*id) {
                 return true;
             }
             // Briefly missing (Questarr moves the old copy aside before copying a new one in):
