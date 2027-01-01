@@ -42,6 +42,9 @@ struct Cli {
     /// Let Plume delete games and leftover folders in the library (overrides `manage_library`).
     #[arg(long, env = "PLUME_MANAGE_LIBRARY")]
     manage_library: Option<bool>,
+    /// A folder the dashboard may pick game update files from (overrides `imports_dir`).
+    #[arg(long, env = "PLUME_IMPORTS")]
+    imports: Option<PathBuf>,
 }
 
 fn load_config(cli: Cli) -> anyhow::Result<Config> {
@@ -79,6 +82,9 @@ fn load_config(cli: Cli) -> anyhow::Result<Config> {
     }
     if let Some(v) = cli.manage_library {
         config.manage_library = v;
+    }
+    if let Some(v) = cli.imports.filter(|p| !p.as_os_str().is_empty()) {
+        config.imports_dir = Some(v);
     }
     Ok(config)
 }

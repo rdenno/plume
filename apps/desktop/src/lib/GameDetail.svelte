@@ -2,7 +2,7 @@
   import { api } from "./api";
   import { store } from "./store.svelte";
   import type { GameView, SaveReach, SaveRevision, SavePathReport } from "./types";
-  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, short, sizeLabel, sizeTitle, statusLabel, statusMessage, unpackLabel, unpackProgress, when } from "./format";
+  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, short, sizeLabel, sizeTitle, statusLabel, statusMessage, unpackLabel, unpackProgress, updateChip, when } from "./format";
   import { platformLabel } from "./icons";
   import Art from "./Art.svelte";
   import { theme } from "./theme.svelte";
@@ -137,7 +137,7 @@
           {#if game.install}<span class="chip ok">Installed</span>{/if}
           {#if saveOnly}<span class="chip info" title="Installed outside Plume: Plume keeps its saves">No game files</span>{/if}
           {#if gone}<span class="chip warn">Removed from server</span>{/if}
-          {#if game.update_available}<span class="chip warn">Update available</span>{/if}
+          {#if game.update_available}{@const u = updateChip(info)}<span class="chip warn" title={u.title}>{u.label}</span>{#if info.file_update?.trial}<span class="chip" title={u.title}>Testing</span>{/if}{/if}
           {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
           {#each info.platforms as p}<span class="chip">{platformLabel[p] ?? p}</span>{/each}
           {#if md?.rating != null}<span class="chip info" title="Aggregated rating">★ {Math.round(md.rating)}</span>{/if}

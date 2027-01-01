@@ -15,6 +15,8 @@ file, built-in defaults.
 | `scan_interval_secs` | n/a | n/a | `300` | Periodic rescan; `0` disables |
 | `settle_secs` | n/a | n/a | `120` | A new or changed game folder is listed once nothing in it changed for this long, and a game whose folder disappeared is removed once it stayed away this long ([Library layout](#library-layout)); `0` = at once |
 | `manage_library` | `--manage-library` | `PLUME_MANAGE_LIBRARY` | `false` | Delete games from the dashboard and remove leftover folders ([Deleting games](#deleting-games)); needs a writable library |
+| `imports_dir` | `--imports` | `PLUME_IMPORTS` | none | A folder the dashboard may pick game update files from, besides the library ([Updating a game's files](#updating-a-games-files)); read-only is fine |
+| `[updates] backup_days` | n/a | n/a | `3` | Days a game's previous files are kept after an update, for **Restore previous version** |
 | `max_save_bytes` | n/a | n/a | `536870912` | Max uncompressed content per save upload |
 | `save_retention` | n/a | n/a | `50` | Revisions kept per game; the head is always kept |
 | `[[webhooks]]` | n/a | n/a | none | `url`, `events`, `secret` |
@@ -499,6 +501,35 @@ Two ways, both leaving nothing behind:
 Both need `manage_library = true` (`PLUME_MANAGE_LIBRARY=true`) and the library mounted writable
 (drop `:ro` from the Docker volume). With it off, deleting from the dashboard is refused with an
 explanation and leftover folders are only hidden.
+
+### Updating a game's files
+
+**Update files…** on a game's card in the dashboard replaces its files with a new version, from
+any computer with a browser:
+
+- **On the server**: pick a folder, an archive or an installer in the library or in the imports
+  folder (`imports_dir` / `PLUME_IMPORTS`, mounted into the container, for example
+  `- /downloads/games:/imports:ro`). Archives and installers are unpacked as usual. Files picked
+  in the library are moved into the game, so they leave the library (a new version dropped there
+  as a folder of its own, listed as a second game, is merged this way). Files in the imports
+  folder are copied, and deleted afterwards only if you tick that.
+- **Upload from this device**: a folder or an archive/installer from the computer the browser
+  runs on. For a big game, copying it to the imports folder is faster.
+
+Two modes: **Full version** (the game becomes exactly the new files; files it no longer has are
+removed) and **Patch** (the new files are copied over the old ones). An optional version label
+goes into the game's `plume.toml`, and devices show it with the update.
+
+The new files are prepared first, and the game changes only once that worked. The previous files
+are kept in `<library>/.plume-updates/backups` (moved, not copied) for `[updates] backup_days`
+(3): the card offers **Restore previous version**, **Keep 3 more days** and **Delete previous
+files**. While they are kept the update is *on trial*: devices show it but install it only when
+asked, not on their own, unless you press **Mark as tested**. A game that came from archives or
+installers becomes a plain folder in the library; restoring puts its archives and unpacked copy
+back as they were.
+
+Needs `manage_library = true` and a writable library, like deleting games. Same as
+`POST /api/v1/games/{id}/update` ([API](API.md#updating-game-files)).
 
 ## `plume.toml` reference
 

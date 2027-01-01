@@ -247,9 +247,22 @@ export interface GameInfo {
   adopted_from?: string[];
   /** A save-only game's expected size on disk, from its store. */
   expected_size?: GameSize | null;
+  /** Its files were last updated from the server's dashboard. */
+  file_update?: FileUpdate | null;
 }
 
 export type PlayPlatform = "windows" | "linux" | "macos" | "proton";
+
+/** A game's files updated from the server's dashboard (`GameInfo.file_update`). */
+export interface FileUpdate {
+  at: number;
+  version_from?: string | null;
+  version_to?: string | null;
+  /** The previous files are still kept on the server and no one marked it as tested:
+   *  devices install it only when asked. */
+  trial: boolean;
+  backup_until?: number | null;
+}
 
 export interface NowPlaying {
   session_id: string;

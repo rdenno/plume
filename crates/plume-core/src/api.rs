@@ -103,8 +103,30 @@ pub struct GameInfo {
     /// item's), once the server has looked it up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_size: Option<GameSize>,
+    /// The last time its files were updated from the dashboard, while that is worth knowing
+    /// (the previous files are still kept, or it happened in the last weeks).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_update: Option<FileUpdate>,
     /// Unix seconds of last (re)scan that changed this game.
     pub updated_at: i64,
+}
+
+/// A game's files updated from the dashboard (`GameInfo::file_update`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileUpdate {
+    /// Unix seconds.
+    pub at: i64,
+    #[serde(default)]
+    pub version_from: Option<String>,
+    #[serde(default)]
+    pub version_to: Option<String>,
+    /// On trial: the previous files are still kept on the server and no one marked the update
+    /// as tested. Devices install it only when asked meanwhile, never on their own.
+    #[serde(default)]
+    pub trial: bool,
+    /// Unix seconds when the kept previous files are deleted (while they are kept).
+    #[serde(default)]
+    pub backup_until: Option<i64>,
 }
 
 /// Origin of a platform's launch target.

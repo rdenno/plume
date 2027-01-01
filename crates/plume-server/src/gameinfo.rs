@@ -72,6 +72,7 @@ struct Ctx {
     compat: HashMap<u64, plume_core::api::LinuxCompat>,
     aliases: HashMap<String, Vec<String>>,
     sizes: crate::sizes::Sizes,
+    file_updates: HashMap<String, plume_core::api::FileUpdate>,
 }
 
 /// Per-game extras beyond metadata / save paths (launch detection, pins, unpack source).
@@ -89,6 +90,8 @@ struct Extra<'a> {
     adopted_from: Vec<String>,
     /// Kept store sizes (for a save-only game's expected size).
     sizes: Option<&'a crate::sizes::Sizes>,
+    /// Its last update from the dashboard.
+    file_update: Option<plume_core::api::FileUpdate>,
 }
 
 async fn load_ctx(state: &AppState) -> anyhow::Result<Ctx> {
@@ -135,6 +138,7 @@ async fn load_ctx(state: &AppState) -> anyhow::Result<Ctx> {
         compat: crate::compat::all(pool).await?,
         aliases: db::aliases(pool).await?,
         sizes: crate::sizes::all(pool).await?,
+        file_updates: crate::updates::all_file_updates(pool, now).await?,
     })
 }
 
@@ -221,6 +225,7 @@ fn build(
         save_only: row.save_only,
         adopted_from: extra.adopted_from,
         expected_size,
+        file_update: extra.file_update,
         updated_at: row.updated_at,
     })
 }
@@ -251,6 +256,7 @@ pub async fn list(state: &AppState) -> anyhow::Result<Vec<GameInfo>> {
                 compat: Some(&ctx.compat),
                 adopted_from: ctx.aliases.remove(&row.id).unwrap_or_default(),
                 sizes: Some(&ctx.sizes),
+                file_update: ctx.file_updates.remove(&row.id),
             };
             build(state, row, head, m, s, d, extra)
         })
@@ -291,6 +297,7 @@ pub async fn get(state: &AppState, id: &str) -> anyhow::Result<Option<GameInfo>>
             .remove(id)
             .unwrap_or_default(),
         sizes: Some(&sizes),
+        file_update: crate::updates::file_update(state.db(), id, now).await?,
     };
     build(state, row, head, m.as_ref(), s.as_ref(), &d, extra).map(Some)
 }

@@ -105,6 +105,7 @@ function mkInfo(s: Seed): GameInfo {
     save_paths: { source: s.src ?? "none", windows: s.src && s.src !== "none" ? ["<winAppData>/LanternWorks/" + s.title] : [], linux: [], macos: [] },
     latest_save: s.installed ? { game_id: s.id, revision_id: "9f3c2a71beef", parent_rev: null, device_id: "d1", device_name: "Living room PC", created_at: now - 7200, size_bytes: 40000, content_size: 52000, file_count: 4 } : null,
     updated_at: now,
+    file_update: s.update ? { at: now - 3 * 3600, version_from: "1.2", version_to: "1.3", trial: true, backup_until: now + 3 * 86400 - 3 * 3600 } : null,
     playtime: s.installed ? { total_secs: s.installed * 3600 + 1260, last_two_weeks_secs: s.id === "nebula-drifter" ? 4 * 3600 + 900 : 0, last_played_at: s.played ? now - s.played : null, sessions: s.installed * 2, now_playing: s.id === "tidal-run" ? [{ session_id: "np1", device_id: "d1", device_name: "Living room PC", platform: "windows", started_at: now - 1800, secs: 1800, heartbeat_at: now - 30 }] : [] } : undefined,
     achievements: achSummary(s.id),
   };

@@ -451,6 +451,30 @@ words stripped, unless an id of the same kind differs. While a game's metadata h
 fetched yet, a title alone does not fulfil an item that has ids. Discover's `owned_game_id` uses
 the same matching.
 
+### Updating game files
+
+The dashboard's **Update files…** (see [Self-hosting](SELF_HOSTING.md#updating-a-games-files)).
+All of it needs `manage_library`.
+
+| Method and path | |
+|---|---|
+| `GET /updates` | `{enabled, roots, backup_days, running: {game_id: progress}}` |
+| `GET /updates/browse?root=library\|imports&path=…` | A folder's entries: `{name, kind: dir\|archive\|installer\|file, size, modified}` |
+| `POST /updates/uploads` | A new upload: `{id}` |
+| `PUT /updates/uploads/{id}/{path}` | One file of the upload (raw body, any size) |
+| `DELETE /updates/uploads/{id}` | Drop an upload (unused ones go after a day) |
+| `POST /games/{id}/update` | Start: `{source: {kind: "path", root, path} \| {kind: "upload", id}, mode: "full"\|"patch", version?, delete_source?}`; `202`, then poll `GET` |
+| `GET /games/{id}/update` | `{running: {phase, done_bytes, total_bytes, finished, error}, history: [...]}` |
+| `DELETE /games/{id}/update` | Forget a finished update's result |
+| `POST /games/{id}/update/restore` | Put the kept previous files back |
+| `POST /games/{id}/update/tested` | End the trial: devices may install it on their own |
+| `POST /games/{id}/update/keep` | Keep the previous files `backup_days` longer |
+| `DELETE /games/{id}/update/backup` | Delete the kept previous files now |
+
+A game's `file_update` (`{at, version_from, version_to, trial, backup_until}`) says when its files
+were last updated this way; `trial` is true while the previous files are kept and no one marked
+it as tested.
+
 ### Devices and remote installs
 
 Clients report themselves here so that one device can manage the installs of another. **Any holder

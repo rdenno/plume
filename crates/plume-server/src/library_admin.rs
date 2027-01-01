@@ -77,6 +77,11 @@ pub async fn delete_game(state: &AppState, id: &str) -> AppResult<ScanReport> {
                 .into(),
         ));
     }
+    if state.updates().running(id) {
+        return Err(AppError::InvalidState(
+            "this game's files are being updated: wait for that to finish".into(),
+        ));
+    }
     let listed: Option<(String,)> = sqlx::query_as("SELECT title FROM games WHERE id = ?")
         .bind(id)
         .fetch_optional(state.db())

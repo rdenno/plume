@@ -24,6 +24,7 @@ pub mod savepaths;
 pub mod scan;
 pub mod sizes;
 pub mod unpack;
+pub mod updates;
 pub mod webhooks;
 
 use std::path::PathBuf;
@@ -53,6 +54,7 @@ struct Inner {
     discover: Option<Arc<discover::Discover>>,
     unpack: unpack::Shared,
     sizes: sizes::Shared,
+    updates: updates::Shared,
     rarity_wake: tokio::sync::Notify,
     /// Library directory name of each game slug (they differ when a directory name had to be
     /// slugified). Refreshed by every scan.
@@ -100,6 +102,10 @@ impl AppState {
     }
     pub(crate) fn sizes(&self) -> &sizes::Shared {
         &self.inner.sizes
+    }
+    /// Game file updates running (or just finished) from the dashboard.
+    pub fn updates(&self) -> &updates::Shared {
+        &self.inner.updates
     }
     pub(crate) fn rarity_wake(&self) -> &tokio::sync::Notify {
         &self.inner.rarity_wake
@@ -210,6 +216,7 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
             discover,
             unpack: unpack::Shared::default(),
             sizes: sizes::Shared::default(),
+            updates: updates::Shared::default(),
             rarity_wake: tokio::sync::Notify::new(),
             config,
             db: pool,
@@ -227,6 +234,7 @@ pub async fn build_app(config: Config) -> anyhow::Result<(axum::Router, AppState
     state.spawn_rarity_worker();
     state.spawn_compat_worker();
     state.spawn_size_worker();
+    updates::spawn_sweeper(state.clone());
     tokio::spawn(state.clone().ludusavi_task());
     state.scan().await.context("initial library scan")?;
     let router = routes::router(state.clone());

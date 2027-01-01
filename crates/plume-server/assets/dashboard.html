@@ -57,6 +57,32 @@
   .cand { display:flex; gap:8px; align-items:center; background:var(--panel2); border:1px solid var(--line); border-radius:7px; padding:4px; cursor:pointer; text-align:left; color:var(--text); font-weight:400; width:100%; }
   .cand:hover { border-color:var(--accent); filter:none; }
   .cand img { width:30px; height:40px; object-fit:cover; border-radius:3px; background:var(--bg); }
+  .upd { margin-top:6px; border-top:1px solid var(--line); padding-top:8px; display:flex; flex-direction:column; gap:4px; font-size:12px; }
+  .bar { height:5px; background:var(--panel2); border-radius:99px; overflow:hidden; }
+  .bar > i { display:block; height:100%; background:var(--accent); width:0; transition:width .3s; }
+  .bar.busy > i { width:35% !important; animation:slide 1.2s ease-in-out infinite; }
+  @keyframes slide { from { margin-left:-35%; } to { margin-left:100%; } }
+  .err { color:var(--err); }
+  #dlg { position:fixed; inset:0; background:#000a; display:none; align-items:center; justify-content:center; z-index:20; padding:16px; }
+  #dlg.show { display:flex; }
+  #dlg .box { background:var(--panel); border:1px solid var(--line); border-radius:12px; width:min(680px,100%); max-height:92vh; overflow:auto; padding:20px 22px; display:flex; flex-direction:column; gap:12px; }
+  #dlg h3 { margin:0; font-size:17px; }
+  .tabs { display:flex; gap:6px; }
+  .tabs button { background:var(--panel2); color:var(--dim); border:1px solid var(--line); }
+  .tabs button.on { color:var(--accent); border-color:var(--accent); }
+  .crumbs { display:flex; gap:4px; flex-wrap:wrap; align-items:center; font-size:12px; }
+  .crumbs button { font-size:12px; }
+  .list { border:1px solid var(--line); border-radius:8px; max-height:300px; overflow:auto; background:var(--bg); }
+  .list .row { display:flex; align-items:center; gap:10px; padding:6px 10px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .list .row:last-child { border-bottom:0; }
+  .list .row:hover { background:var(--panel2); }
+  .list .row.sel { background:#0e2a40; outline:1px solid var(--accent); }
+  .list .row .n { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .list .row.file { cursor:default; opacity:.55; }
+  .opt { display:flex; gap:8px; align-items:flex-start; background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:8px 10px; cursor:pointer; }
+  .opt input { margin-top:3px; }
+  .row2 { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .chosen { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:13px; }
 </style>
 </head>
 <body>
@@ -93,6 +119,33 @@
   <div id="wishlist"></div>
 </main>
 <div id="toast"></div>
+<div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgTitle"><div class="box">
+  <h3 id="dlgTitle">Update files</h3>
+  <div class="dim" id="dlgWhat"></div>
+  <div class="tabs"><button data-tab="server" class="on">On the server</button><button data-tab="upload">Upload from this device</button></div>
+  <div id="tabServer">
+    <div class="row2" style="margin-bottom:6px"><span class="crumbs" id="crumbs"></span></div>
+    <div class="list" id="browse"></div>
+    <div class="dim" style="margin-top:6px">Pick the folder with the new version's files, or an archive or installer. <span id="rootNote"></span></div>
+  </div>
+  <div id="tabUpload" class="hidden">
+    <div class="row2">
+      <button class="ghost" id="pickDir">Choose a folder…</button>
+      <button class="ghost" id="pickFile">Choose an archive or installer…</button>
+      <input type="file" id="dirInput" webkitdirectory multiple class="hidden">
+      <input type="file" id="fileInput" class="hidden">
+    </div>
+    <div class="dim" style="margin-top:6px">The files are uploaded to the server from this browser first. For a big game, copying it to the server's imports folder and picking it under "On the server" is faster.</div>
+  </div>
+  <div class="chosen" id="chosen">Nothing picked yet.</div>
+  <label class="opt"><input type="radio" name="mode" value="full" checked><span><b>Full version</b><br><span class="dim">The game becomes exactly these files: files the new version doesn't have are removed.</span></span></label>
+  <label class="opt"><input type="radio" name="mode" value="patch"><span><b>Patch</b><br><span class="dim">These files are copied over the current ones (an update patch, DLC). Nothing else changes.</span></span></label>
+  <div class="row2"><label for="verInput">Version label</label><input id="verInput" placeholder="optional, e.g. 1.0.5" style="flex:1" maxlength="64"></div>
+  <label class="row2 hidden" id="delRow"><input type="checkbox" id="delSource"> Delete the picked files from the imports folder afterwards</label>
+  <div class="dim" id="keepNote"></div>
+  <div class="bar hidden" id="upBar"><i></i></div>
+  <div class="row2" style="justify-content:flex-end"><button class="ghost" id="dlgCancel">Cancel</button><button id="dlgStart" disabled>Update</button></div>
+</div></div>
 
 <script>
 const $ = (s) => document.querySelector(s);
@@ -132,7 +185,8 @@ async function api(path, opts = {}) {
     try { msg = (await r.json()).message || msg; } catch (_) {}
     throw new Error(msg);
   }
-  return r.status === 204 ? null : r.json();
+  const text = await r.text();
+  return text ? JSON.parse(text) : null;
 }
 
 function showAuth() { $('#auth').style.display = 'block'; $('#main').classList.add('hidden'); }
@@ -173,7 +227,8 @@ function renderLibrary(games) {
         : `<div class="dim">${g.version ? 'v' + esc(g.version) + ' · ' : ''}${fmtBytes(g.total_size)} · ${g.file_count} files</div>`}
       <div>${plats}<span class="pill src-${esc(src)}"${srcTip}>saves: ${esc(SRC_LABEL[src] || src)}</span>${mdPill}</div>
       <div class="dim">${save ? `<span class="pill ok">save</span>${esc(save.device_name || save.device_id.slice(0,8))} · ${esc(fmtTime(save.created_at))}` : '<span class="pill">no saves</span>'}</div>
-      <div class="actions"><button class="linkbtn" data-fix="${esc(g.id)}">Fix match…</button>${g.save_only
+      ${g.save_only ? '' : updateBlock(g)}
+      <div class="actions"><button class="linkbtn" data-fix="${esc(g.id)}">Fix match…</button>${g.save_only ? '' : `<button class="linkbtn" data-update="${esc(g.id)}">Update files…</button>`}${g.save_only
         ? (wishFor(g) ? `<span class="dim">♥ on wishlist</span>` : `<button class="linkbtn" data-wish="${esc(g.id)}">Add to wishlist</button>`)
           + `<button class="linkbtn danger" data-forget="${esc(g.id)}" data-title="${esc(g.title)}">Remove…</button>`
         : `<button class="linkbtn danger" data-delete="${esc(g.id)}" data-title="${esc(g.title)}">Delete from server…</button>`}</div>
@@ -181,6 +236,155 @@ function renderLibrary(games) {
     </div></div>`;
   }).join('');
 }
+
+let updInfo = { enabled: false, roots: ['library'], backup_days: 3, running: {} };
+function fmtDate(ts) { return ts ? new Date(ts * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; }
+/** A game's update: running now, or the last one with its kept files. */
+function updateBlock(g) {
+  const run = updInfo.running[g.id];
+  if (run && !run.finished) {
+    const pct = run.total_bytes ? Math.round(100 * run.done_bytes / run.total_bytes) : null;
+    return `<div class="upd"><span>${esc(run.phase)}…${pct !== null ? ' ' + pct + '%' : ''}</span><div class="bar${pct === null ? ' busy' : ''}"><i style="width:${pct ?? 0}%"></i></div></div>`;
+  }
+  const parts = [];
+  if (run && run.error) parts.push(`<div><span class="err">Update failed: ${esc(run.error)}</span> <button class="linkbtn" data-dismiss="${esc(g.id)}">Dismiss</button></div>`);
+  const fu = g.file_update;
+  if (fu) {
+    const ver = fu.version_to ? ` to ${esc(fu.version_to)}` + (fu.version_from ? ` (from ${esc(fu.version_from)})` : '') : '';
+    let line = `<div>Files updated${ver} · ${esc(fmtDate(fu.at))}</div>`;
+    if (fu.backup_until) {
+      line += fu.trial
+        ? `<div><span class="pill warn" title="Devices install it only when asked until then">testing</span>previous files kept until ${esc(fmtDate(fu.backup_until))}</div>`
+        : `<div><span class="pill ok">tested</span>previous files kept until ${esc(fmtDate(fu.backup_until))}</div>`;
+      line += `<div class="actions">${fu.trial ? `<button class="linkbtn" data-tested="${esc(g.id)}" title="Devices may install it on their own now">Mark as tested</button>` : ''}`
+        + `<button class="linkbtn" data-restore="${esc(g.id)}">Restore previous version…</button>`
+        + `<button class="linkbtn" data-keep="${esc(g.id)}">Keep ${updInfo.backup_days} more days</button>`
+        + `<button class="linkbtn danger" data-dropbackup="${esc(g.id)}">Delete previous files</button></div>`;
+    }
+    parts.push(line);
+  }
+  return parts.length ? `<div class="upd">${parts.join('')}</div>` : '';
+}
+
+// ---- the update dialog ----
+const dlg = { game: null, tab: 'server', root: 'library', path: '', pick: null, files: null };
+function openUpdate(id) {
+  const g = libraryGames.find(x => x.id === id); if (!g) return;
+  if (!updInfo.enabled) { toast('Updating game files is off: set PLUME_MANAGE_LIBRARY=true (manage_library) and mount the library writable.', true); return; }
+  Object.assign(dlg, { game: g, tab: 'server', root: updInfo.roots.includes('imports') ? 'imports' : 'library', path: '', pick: null, files: null });
+  $('#dlgTitle').textContent = 'Update files: ' + g.title;
+  $('#dlgWhat').textContent = g.version ? `Current version: ${g.version}` : '';
+  $('#verInput').value = ''; $('#delSource').checked = false;
+  document.querySelector('input[name=mode][value=full]').checked = true;
+  $('#keepNote').textContent = `The current files are kept for ${updInfo.backup_days} days, and "Restore previous version" on the game puts them back. Until then devices install this update only when asked, not on their own, unless you mark it as tested.`;
+  $('#upBar').classList.add('hidden');
+  setTab('server'); browseTo(dlg.root, ''); showChosen();
+  $('#dlg').classList.add('show');
+}
+function closeUpdate() { $('#dlg').classList.remove('show'); dlg.game = null; }
+function setTab(t) {
+  dlg.tab = t; dlg.pick = null; dlg.files = null;
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  $('#tabServer').classList.toggle('hidden', t !== 'server');
+  $('#tabUpload').classList.toggle('hidden', t !== 'upload');
+  showChosen();
+}
+async function browseTo(root, path) {
+  dlg.root = root; dlg.path = path;
+  const box = $('#browse'); box.innerHTML = '<div class="row file">Loading…</div>';
+  let res;
+  try { res = await api(`/updates/browse?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`); }
+  catch (e) { box.innerHTML = `<div class="row file err">${esc(e.message)}</div>`; return; }
+  const segs = res.path ? res.path.split('/') : [];
+  $('#crumbs').innerHTML = res.roots.map(r => `<button class="${r === root ? '' : 'ghost'}" data-root="${esc(r)}">${r === 'imports' ? 'Imports' : 'Library'}</button>`).join('')
+    + segs.map((s, i) => ` / <button class="linkbtn" data-crumb="${esc(segs.slice(0, i + 1).join('/'))}">${esc(s)}</button>`).join('');
+  $('#rootNote').textContent = root === 'library' ? 'Files picked in the library are moved into the game (they leave the library).' : '';
+  const here = res.path;
+  const rows = [];
+  if (here) rows.push(`<div class="row" data-up="1"><span>↩</span><span class="n">Up</span></div>`);
+  if (here) rows.push(`<div class="row${dlg.pick && dlg.pick.path === here && dlg.pick.kind === 'dir' ? ' sel' : ''}" data-pickdir="${esc(here)}"><span>✔</span><span class="n"><b>Use this folder</b> (${esc(segs[segs.length - 1])})</span></div>`);
+  for (const e of res.entries) {
+    const p = here ? here + '/' + e.name : e.name;
+    const sel = dlg.pick && dlg.pick.path === p ? ' sel' : '';
+    if (e.kind === 'dir') rows.push(`<div class="row${sel}" data-open="${esc(p)}" title="Open"><span>📁</span><span class="n">${esc(e.name)}</span><button class="ghost" data-pickdir="${esc(p)}">Use</button></div>`);
+    else if (e.kind === 'file') rows.push(`<div class="row file"><span>·</span><span class="n">${esc(e.name)}</span><span class="dim">${fmtBytes(e.size)}</span></div>`);
+    else rows.push(`<div class="row${sel}" data-pickfile="${esc(p)}"><span>${e.kind === 'installer' ? '⚙' : '📦'}</span><span class="n">${esc(e.name)}</span><span class="dim">${fmtBytes(e.size)} · ${e.kind}</span></div>`);
+  }
+  if (!res.entries.length) rows.push('<div class="row file">Empty folder.</div>');
+  box.innerHTML = rows.join('');
+}
+function showChosen() {
+  const c = $('#chosen');
+  const imports = dlg.tab === 'server' && dlg.root === 'imports' && dlg.pick;
+  $('#delRow').classList.toggle('hidden', !imports);
+  if (dlg.tab === 'server' && dlg.pick) c.innerHTML = `${dlg.pick.kind === 'dir' ? 'Folder' : 'File'}: <b>${esc(dlg.root)}/${esc(dlg.pick.path)}</b>`;
+  else if (dlg.tab === 'upload' && dlg.files && dlg.files.length) {
+    const total = dlg.files.reduce((n, f) => n + f.size, 0);
+    c.innerHTML = dlg.files.length === 1 && !dlg.files[0].webkitRelativePath ? `Upload: <b>${esc(dlg.files[0].name)}</b> (${fmtBytes(total)})` : `Upload: <b>${dlg.files.length} files</b> (${fmtBytes(total)})`;
+  } else c.textContent = 'Nothing picked yet.';
+  $('#dlgStart').disabled = !((dlg.tab === 'server' && dlg.pick) || (dlg.tab === 'upload' && dlg.files && dlg.files.length));
+}
+/** PUT one file of an upload, reporting bytes sent. */
+function putFile(uid, path, file, onBytes) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', `/api/v1/updates/uploads/${uid}/` + path.split('/').map(encodeURIComponent).join('/'));
+    if (token) x.setRequestHeader('Authorization', 'Bearer ' + token);
+    x.upload.onprogress = (e) => onBytes(e.loaded);
+    x.onload = () => x.status < 300 ? resolve() : reject(new Error((() => { try { return JSON.parse(x.responseText).message; } catch (_) { return x.statusText || 'upload failed'; } })()));
+    x.onerror = () => reject(new Error('upload failed: connection lost'));
+    x.send(file);
+  });
+}
+async function startUpdate() {
+  const g = dlg.game; if (!g) return;
+  const btn = $('#dlgStart'); btn.disabled = true;
+  const body = { mode: document.querySelector('input[name=mode]:checked').value, version: $('#verInput').value.trim() || null, delete_source: $('#delSource').checked };
+  try {
+    if (dlg.tab === 'server') body.source = { kind: 'path', root: dlg.root, path: dlg.pick.path };
+    else {
+      const up = await api('/updates/uploads', { method: 'POST' });
+      const total = dlg.files.reduce((n, f) => n + f.size, 0) || 1;
+      let sent = 0;
+      const bar = $('#upBar'); bar.classList.remove('hidden');
+      for (const f of dlg.files) {
+        await putFile(up.id, f.webkitRelativePath || f.name, f, (b) => { bar.firstElementChild.style.width = Math.min(100, 100 * (sent + b) / total) + '%'; btn.textContent = `Uploading ${Math.round(100 * (sent + b) / total)}%`; });
+        sent += f.size;
+      }
+      body.source = { kind: 'upload', id: up.id };
+    }
+    await api(`/games/${encodeURIComponent(g.id)}/update`, { method: 'POST', body: JSON.stringify(body) });
+    closeUpdate(); toast(`Updating "${g.title}"…`);
+    await refresh(); watchUpdates();
+  } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); btn.disabled = false; }
+  btn.textContent = 'Update';
+}
+/** While updates run, refresh every couple of seconds. */
+function watchUpdates() {
+  clearTimeout(watchUpdates.t);
+  const busy = Object.values(updInfo.running).some(r => !r.finished);
+  if (busy) watchUpdates.t = setTimeout(async () => { await refresh(); watchUpdates(); }, 2000);
+}
+$('#dlg').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-tab],[data-root],[data-crumb],[data-up],[data-open],[data-pickdir],[data-pickfile]');
+  if (e.target === $('#dlg')) { closeUpdate(); return; }
+  if (!t) return;
+  const d = t.dataset;
+  if (d.tab) setTab(d.tab);
+  else if (d.root) browseTo(d.root, '');
+  else if (d.crumb !== undefined) browseTo(dlg.root, d.crumb);
+  else if (d.up) browseTo(dlg.root, dlg.path.split('/').slice(0, -1).join('/'));
+  else if (d.pickdir !== undefined) { e.stopPropagation(); dlg.pick = { kind: 'dir', path: d.pickdir }; showChosen(); browseTo(dlg.root, dlg.path); }
+  else if (d.pickfile) { dlg.pick = { kind: 'file', path: d.pickfile }; showChosen(); browseTo(dlg.root, dlg.path); }
+  else if (d.open) browseTo(dlg.root, d.open);
+});
+$('#pickDir').addEventListener('click', () => $('#dirInput').click());
+$('#pickFile').addEventListener('click', () => $('#fileInput').click());
+$('#dirInput').addEventListener('change', (e) => { dlg.files = [...e.target.files]; e.target.value = ''; showChosen(); });
+$('#fileInput').addEventListener('change', (e) => { dlg.files = [...e.target.files]; e.target.value = ''; showChosen(); });
+$('#dlgCancel').addEventListener('click', closeUpdate);
+$('#dlgStart').addEventListener('click', startUpdate);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && dlg.game) closeUpdate(); });
 
 function openFix(id) {
   const box = document.getElementById('fix-' + id);
@@ -223,9 +427,10 @@ function renderWishlist(items) {
 
 async function refresh() {
   try {
-    const [games, wish] = await Promise.all([api('/games'), api('/wishlist')]);
+    const [games, wish, upd] = await Promise.all([api('/games'), api('/wishlist'), api('/updates').catch(() => null)]);
     wishItems = wish; libraryGames = games;
-    hideAuth(); renderLibrary(games); renderWishlist(wish);
+    if (upd) updInfo = upd;
+    hideAuth(); renderLibrary(games); renderWishlist(wish); watchUpdates();
     $('#logout').classList.toggle('hidden', !token);
   } catch (e) { if (e.message !== 'unauthorized') toast(e.message, true); }
 }
@@ -274,6 +479,25 @@ $('#saveOnlyForm').addEventListener('submit', async (e) => {
 $('#library').addEventListener('click', async (e) => {
   const d = e.target.dataset || {};
   if (d.fix) openFix(d.fix);
+  if (d.update) openUpdate(d.update);
+  const gameAct = async (path, opts, done) => {
+    e.target.disabled = true;
+    try { await api(path, opts); if (done) toast(done); await refresh(); }
+    catch (err) { if (err.message !== 'unauthorized') toast(err.message, true); e.target.disabled = false; }
+  };
+  const titleOf = (id) => (libraryGames.find(x => x.id === id) || {}).title || id;
+  if (d.dismiss) gameAct(`/games/${encodeURIComponent(d.dismiss)}/update`, { method: 'DELETE' });
+  if (d.tested) gameAct(`/games/${encodeURIComponent(d.tested)}/update/tested`, { method: 'POST' }, 'Marked as tested: devices may install it on their own now');
+  if (d.keep) gameAct(`/games/${encodeURIComponent(d.keep)}/update/keep`, { method: 'POST' }, `Previous files kept ${updInfo.backup_days} days longer`);
+  if (d.restore) {
+    if (!confirm(`Restore the previous files of "${titleOf(d.restore)}"?\n\nThe update is undone: the game goes back to the files it had before. Devices that already installed the update see the previous version as an update.`)) return;
+    e.target.textContent = 'Restoring…';
+    gameAct(`/games/${encodeURIComponent(d.restore)}/update/restore`, { method: 'POST' }, 'Previous version restored');
+  }
+  if (d.dropbackup) {
+    if (!confirm(`Delete the previous files of "${titleOf(d.dropbackup)}" now?\n\nThe update can no longer be undone, and devices may install it on their own.`)) return;
+    gameAct(`/games/${encodeURIComponent(d.dropbackup)}/update/backup`, { method: 'DELETE' }, 'Previous files deleted');
+  }
   if (d.wish) {
     const g = libraryGames.find(x => x.id === d.wish); if (!g) return;
     e.target.disabled = true;
