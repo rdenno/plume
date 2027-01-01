@@ -6,6 +6,17 @@ export function bytes(n: number): string {
   return `${v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`;
 }
 
+/** The "Update available" chip of a game: with the new version, and whether it is still
+ *  being tried out on the server (then it is not installed on its own). */
+export function updateChip(info: { file_update?: { version_to?: string | null; trial: boolean } | null }): { label: string; title: string } {
+  const fu = info.file_update;
+  const label = fu?.version_to ? `Update: ${fu.version_to}` : "Update available";
+  const title = fu?.trial
+    ? "New files being tested on your server: installed when you press Update, not on its own"
+    : "New files on your server";
+  return { label, title };
+}
+
 export function when(ts: number | null | undefined): string {
   if (!ts) return "unknown";
   return new Date(ts * 1000).toLocaleString(undefined, {

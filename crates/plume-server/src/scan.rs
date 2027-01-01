@@ -26,9 +26,26 @@ pub(crate) struct Settle {
     deleted: std::sync::Mutex<HashMap<String, Deleted>>,
     /// A rescan for settling folders is already queued.
     rescan_queued: std::sync::atomic::AtomicBool,
+    /// Games whose folder Plume itself just finished changing (an update from the dashboard):
+    /// listed at once, without waiting for it to settle.
+    fresh: std::sync::Mutex<HashSet<String>>,
 }
 
 impl Settle {
+    pub(crate) fn mark_fresh(&self, id: &str) {
+        self.fresh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string());
+    }
+
+    fn take_fresh(&self, id: &str) -> bool {
+        self.fresh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id)
+    }
+
     pub(crate) fn mark_deleted(&self, id: &str, title: String, library_paths: Vec<String>) {
         self.deleted
             .lock()
@@ -295,7 +312,7 @@ pub async fn run_scan(state: &AppState) -> anyhow::Result<ScanReport> {
         }
         // A plain folder (not the output of an unpacked archive or installer).
         let from_dir = dirs.root.as_ref() == Some(&dirs.meta_dir);
-        if from_dir && settle > Duration::ZERO {
+        if from_dir && settle > Duration::ZERO && !state.settle().take_fresh(&slug) {
             let dir = dirs.meta_dir.clone();
             let changed =
                 tokio::task::spawn_blocking(move || crate::library_admin::newest_change(&dir))

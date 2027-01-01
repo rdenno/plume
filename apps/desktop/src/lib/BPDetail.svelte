@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { store } from "./store.svelte";
-  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, sizeLabel, statusLabel, statusMessage, unpackLabel, unpackProgress } from "./format";
+  import { ago, bytes, duration, hasArt, isReady, launchSourceLabel, launchTargetFor, saveStatus, sizeLabel, statusLabel, statusMessage, unpackLabel, unpackProgress, updateChip } from "./format";
   import UnpackBar from "./UnpackBar.svelte";
   import { pushLayer } from "./nav";
   import Art from "./Art.svelte";
@@ -81,7 +81,7 @@
         <div class="chips">
           {#if game.install}<span class="chip ok">Installed</span>{:else if saveOnly}<span class="chip info">No game files</span>{:else}<span class="chip">Not installed</span>{/if}
           {#if gone}<span class="chip warn">Removed from server</span>{/if}
-          {#if game.update_available}<span class="chip warn">Update available</span>{/if}
+          {#if game.update_available}{@const u = updateChip(info)}<span class="chip warn" title={u.title}>{u.label}</span>{#if info.file_update?.trial}<span class="chip" title={u.title}>Testing</span>{/if}{/if}
           {#if game.pending_upload}<span class="chip info">Pending upload</span>{/if}
           {#if md?.rating != null}<span class="chip info">★ {Math.round(md.rating)}</span>{/if}
           {#if info.linux_compat && store.showCompat}<CompatChips c={info.linux_compat} link={false} />{/if}

@@ -20,6 +20,9 @@ thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+# Set a game's version in its plume.toml without losing the rest of the file.
+toml_edit = "0.22"
+uuid.workspace = true
 sha2.workspace = true
 # FitGirl repacks list MD5s of the installed files.
 md-5 = "0.10"

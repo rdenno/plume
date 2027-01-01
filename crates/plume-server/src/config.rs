@@ -42,6 +42,11 @@ pub struct Config {
     /// Let Plume change the library: delete a game from the dashboard, and remove a folder an
     /// import or a delete left with no game files in it. The library must be mounted writable.
     pub manage_library: bool,
+    /// A folder the dashboard may pick update files from, besides the library (where game
+    /// updates are downloaded or copied to, say). Read-only is fine.
+    pub imports_dir: Option<PathBuf>,
+    /// Updating a game's files from the dashboard.
+    pub updates: UpdatesConfig,
     /// Maximum uncompressed save content per upload (also the compressed body limit).
     pub max_save_bytes: u64,
     /// Revisions kept per game (the head is always kept).
@@ -61,6 +66,22 @@ pub struct Config {
     pub compat: CompatConfig,
     /// Expected game sizes.
     pub sizes: SizesConfig,
+}
+
+/// `[updates]`: replacing a game's files from the dashboard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdatesConfig {
+    /// Days the previous files are kept after an update, for "Restore previous version".
+    /// Devices do not install an update on their own while they are kept (unless it was
+    /// marked as tested).
+    pub backup_days: u64,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self { backup_days: 3 }
+    }
 }
 
 /// `[sizes]`: how big a game is before it is downloaded, by Steam app id or GOG id.
@@ -258,6 +279,8 @@ impl Default for Config {
             scan_interval_secs: 300,
             settle_secs: 120,
             manage_library: false,
+            imports_dir: None,
+            updates: UpdatesConfig::default(),
             max_save_bytes: 512 * 1024 * 1024,
             save_retention: 50,
             webhooks: Vec::new(),
@@ -399,6 +422,12 @@ impl Config {
             .dir
             .clone()
             .unwrap_or_else(|| self.data_dir.join("unpacked"))
+    }
+
+    /// Where game updates stage their files and keep previous versions: a hidden folder in
+    /// the library, so the old files move there instead of being copied.
+    pub fn updates_dir(&self) -> PathBuf {
+        self.library_dir.join(".plume-updates")
     }
 
     pub fn ludusavi_dir(&self) -> PathBuf {
