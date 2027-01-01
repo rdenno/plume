@@ -819,6 +819,8 @@ struct Source {
     label: String,
     /// The upload it came from, removed once the update is done.
     upload: Option<PathBuf>,
+    /// Where it is in the library (`/`-separated), when it is there.
+    library_rel: Option<String>,
 }
 
 /// How the game is stored now.
@@ -895,6 +897,7 @@ fn resolve_source(state: &AppState, req: &StartRequest) -> AppResult<Source> {
                 movable: in_library,
                 label: format!("{root}/{}", rel.to_string_lossy().replace('\\', "/")),
                 upload: None,
+                library_rel: in_library.then(|| rel.to_string_lossy().replace('\\', "/")),
             })
         }
         SourceRequest::Upload { id } => {
@@ -922,6 +925,7 @@ fn resolve_source(state: &AppState, req: &StartRequest) -> AppResult<Source> {
                     movable: true,
                     label: format!("upload: {name}"),
                     upload: Some(dir),
+                    library_rel: None,
                 },
                 None => Source {
                     path: dir.clone(),
@@ -930,10 +934,31 @@ fn resolve_source(state: &AppState, req: &StartRequest) -> AppResult<Source> {
                     movable: true,
                     label: "upload".into(),
                     upload: Some(dir),
+                    library_rel: None,
                 },
             })
         }
     }
+}
+
+/// Games made from library entry `rel`: the game of its top-level folder, and games unpacked
+/// from it.
+async fn games_using(state: &AppState, rel: &str) -> Vec<String> {
+    let top = rel.split('/').next().unwrap_or(rel);
+    let mut out: Vec<String> = state.game_of_dir(top).into_iter().collect();
+    if let Ok(jobs) = crate::unpack::all_jobs(state.db()).await {
+        for j in jobs {
+            let files: Vec<String> = serde_json::from_str(&j.files_json).unwrap_or_default();
+            let hit = files.iter().any(|f| {
+                let f = f.trim_end_matches('/');
+                f == rel || f.starts_with(&format!("{rel}/")) || rel.starts_with(&format!("{f}/"))
+            });
+            if hit {
+                out.push(j.slug);
+            }
+        }
+    }
+    out
 }
 
 fn within(a: &Path, b: &Path) -> bool {
@@ -1142,6 +1167,15 @@ async fn run(state: &AppState, plan: Plan, job: &Arc<Job>) -> anyhow::Result<()>
     .await?;
     tracing::info!(game = %plan.id, mode = plan.mode.as_str(), source = %plan.source.label, "game files updated");
 
+    // The new files were a game of their own in the library (a new version dropped there):
+    // it is gone now, so it leaves at once instead of after the usual wait.
+    if let Some(rel) = plan.source.library_rel.as_deref() {
+        for other in games_using(state, rel).await {
+            if other != plan.id {
+                state.settle().mark_used_up(&other);
+            }
+        }
+    }
     job.phase("Rescanning");
     state.settle().mark_fresh(&plan.id);
     state.scan().await?;
