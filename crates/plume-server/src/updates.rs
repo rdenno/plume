@@ -586,12 +586,53 @@ fn copy_all(from: &Path, to: &Path, job: &Job) -> std::io::Result<()> {
     Ok(())
 }
 
+/// How long a move waits for another program to let go of the files.
+const MOVE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// `fs::rename`, patient: on a Windows host (Docker Desktop) a folder cannot be moved while a
+/// program has a file in it open, which shows here as "permission denied", and files just
+/// copied in are often being looked at by an antivirus or the search indexer for a while.
+/// Other errors come back at once, as they are.
+fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<()> {
+    let (from, to) = (from.as_ref(), to.as_ref());
+    let mut wait = std::time::Duration::from_millis(250);
+    let mut waited = std::time::Duration::ZERO;
+    loop {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy
+                ) =>
+            {
+                if waited >= MOVE_PATIENCE {
+                    return Err(std::io::Error::new(
+                        e.kind(),
+                        format!(
+                            "moving {} to {}: {e} (another program kept a file in it open, such \
+                             as an antivirus scanning files just copied in, or the folder is \
+                             not writable)",
+                            from.display(),
+                            to.display()
+                        ),
+                    ));
+                }
+                std::thread::sleep(wait);
+                waited += wait;
+                wait = (wait * 2).min(std::time::Duration::from_secs(4));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// Move `from` to `to`: a rename, or a copy and delete between filesystems.
 fn move_any(from: &Path, to: &Path, job: &Job) -> std::io::Result<()> {
     if let Some(p) = to.parent() {
         std::fs::create_dir_all(p)?;
     }
-    match std::fs::rename(from, to) {
+    match rename(from, to) {
         Ok(()) => Ok(()),
         Err(e) if cross_device(&e) => {
             job.total.fetch_add(size_of(from), Ordering::Relaxed);
@@ -657,9 +698,71 @@ fn unwrap_single_dir(new: &Path, current: Option<&Path>) -> std::io::Result<()> 
         return Ok(());
     }
     let tmp = new.with_extension("unwrap");
-    std::fs::rename(new, &tmp)?;
-    std::fs::rename(tmp.join(&name), new)?;
+    rename(new, &tmp)?;
+    rename(tmp.join(&name), new)?;
     std::fs::remove_dir_all(&tmp)
+}
+
+/// Where in the game a patch belongs: the folder (relative to `root`, `""` for `root` itself)
+/// where most of its files already exist, else where most of its top-level folders do, else
+/// the top. A patch made for `Game/` applies to a game kept as `Release/Game/` and the other
+/// way round. Shallower folders win ties; `.plume` and folders deeper than three are not
+/// looked in.
+fn patch_base(root: &Path, patch: &Path) -> std::io::Result<PathBuf> {
+    let files = files_under(patch)?;
+    let tops: Vec<String> = std::fs::read_dir(patch)?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    let mut candidates = vec![PathBuf::new()];
+    let mut i = 0;
+    while i < candidates.len() && candidates.len() < 500 {
+        let rel = candidates[i].clone();
+        i += 1;
+        if rel.components().count() >= 3 {
+            continue;
+        }
+        let Ok(rd) = std::fs::read_dir(root.join(&rel)) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let name = e.file_name();
+            if name == META_DIR || !e.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            candidates.push(rel.join(name));
+        }
+    }
+    let score = |rel: &PathBuf| {
+        let base = root.join(rel);
+        let hits = files.iter().filter(|f| base.join(f).is_file()).count();
+        let dirs = tops.iter().filter(|d| base.join(d).is_dir()).count();
+        (hits, dirs)
+    };
+    // Candidates are in breadth-first order, so the first best one is the shallowest.
+    let mut best = (PathBuf::new(), score(&PathBuf::new()));
+    for c in candidates.iter().skip(1) {
+        let sc = score(c);
+        if sc > best.1 {
+            best = (c.clone(), sc);
+        }
+    }
+    Ok(best.0)
+}
+
+/// Put everything in `dir` one level down, under `base` (a relative path).
+fn nest(dir: &Path, base: &Path) -> std::io::Result<()> {
+    if base.as_os_str().is_empty() {
+        return Ok(());
+    }
+    let tmp = dir.with_extension("nest");
+    rename(dir, &tmp)?;
+    let to = dir.join(base);
+    if let Some(p) = to.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    rename(&tmp, &to)
 }
 
 /// Copy the game's own settings (plume.toml, `.plume/`) into `into` where it has none.
@@ -740,6 +843,8 @@ struct Plan {
     target: PathBuf,
     unpack_cfg: crate::config::UnpackConfig,
     backup_days: u64,
+    /// The folder of the game a patch went into, when not its top (for the history).
+    patched_into: Mutex<Option<String>>,
 }
 
 fn resolve_source(state: &AppState, req: &StartRequest) -> AppResult<Source> {
@@ -919,6 +1024,7 @@ pub async fn start(state: &AppState, id: &str, req: StartRequest) -> AppResult<(
         target,
         unpack_cfg: cfg.unpack.clone(),
         backup_days: cfg.updates.backup_days,
+        patched_into: Mutex::new(None),
     };
     let state = state.clone();
     let id = id.to_string();
@@ -1008,6 +1114,15 @@ async fn run(state: &AppState, plan: Plan, job: &Arc<Job>) -> anyhow::Result<()>
         tokio::task::spawn_blocking(move || size_of(&b)).await?
     };
     let created = now();
+    let into = plan
+        .patched_into
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let label = match into {
+        Some(into) => format!("{} → {into}/", plan.source.label),
+        None => plan.source.label.clone(),
+    };
     sqlx::query(
         "INSERT INTO game_updates (game_id, created_at, mode, source, version_from, version_to, \
          backup_dir, backup_bytes, expires_at, status, record_json) \
@@ -1016,7 +1131,7 @@ async fn run(state: &AppState, plan: Plan, job: &Arc<Job>) -> anyhow::Result<()>
     .bind(&plan.id)
     .bind(created)
     .bind(plan.mode.as_str())
-    .bind(&plan.source.label)
+    .bind(&label)
     .bind(&plan.version_from)
     .bind(&plan.version_to)
     .bind(&backup_rel)
@@ -1044,7 +1159,7 @@ fn moves_source(plan: &Plan) -> bool {
 fn give_back(plan: &Plan, work: &Path) {
     let new = work.join("new");
     if moves_source(plan) && new.is_dir() && !plan.source.path.exists() {
-        if let Err(e) = std::fs::rename(&new, &plan.source.path) {
+        if let Err(e) = rename(&new, &plan.source.path) {
             tracing::warn!(from = %new.display(), to = %plan.source.path.display(), "could not put the update's files back: {e}");
         }
     }
@@ -1076,7 +1191,17 @@ fn prepare(plan: &Plan, job: &Job, work: &Path) -> std::io::Result<PathBuf> {
         })?;
     } else if moves_source(plan) {
         job.phase("Moving the new files in");
-        move_any(&src.path, &new, job)?;
+        if let Err(e) = move_any(&src.path, &new, job) {
+            if e.kind() != std::io::ErrorKind::PermissionDenied || !src.path.exists() {
+                return Err(e);
+            }
+            // Still held open: copy instead (the source goes once the update is done).
+            tracing::info!(path = %src.path.display(), "cannot move the update's files ({e}); copying them");
+            job.phase("Copying the new files");
+            let _ = remove_any(&new);
+            job.total.store(size_of(&src.path), Ordering::Relaxed);
+            copy_all(&src.path, &new, job)?;
+        }
     } else {
         job.phase("Copying the new files");
         job.total.store(size_of(&src.path), Ordering::Relaxed);
@@ -1087,6 +1212,15 @@ fn prepare(plan: &Plan, job: &Job, work: &Path) -> std::io::Result<PathBuf> {
     }
     if files_under(&new)?.is_empty() {
         return Err(other("the new files are empty"));
+    }
+    if plan.mode == Mode::Patch {
+        let base = patch_base(&current_root, &new)?;
+        if !base.as_os_str().is_empty() {
+            let shown = base.to_string_lossy().replace('\\', "/");
+            tracing::info!(game = %plan.id, into = %shown, "the patch fits inside a folder of the game");
+            nest(&new, &base)?;
+            *plan.patched_into.lock().unwrap_or_else(|e| e.into_inner()) = Some(shown);
+        }
     }
     let meta_from = vec![plan.target.clone(), current_root.clone()];
     let in_place = plan.mode == Mode::Patch && matches!(plan.current, Current::Folder);
@@ -1104,7 +1238,7 @@ fn prepare(plan: &Plan, job: &Job, work: &Path) -> std::io::Result<PathBuf> {
             if to.is_dir() {
                 std::fs::remove_dir_all(&to)?;
             }
-            std::fs::rename(new.join(&rel), &to)?;
+            rename(new.join(&rel), &to)?;
         }
         full
     } else {
@@ -1164,9 +1298,9 @@ fn swap(plan: &Plan, job: &Job, tree: &Path, backup: &Path) -> std::io::Result<R
 }
 
 fn swap_folder(plan: &Plan, tree: &Path, backup: &Path, rec: &mut Record) -> std::io::Result<()> {
-    std::fs::rename(&plan.target, backup.join("game"))?;
+    rename(&plan.target, backup.join("game"))?;
     rec.folder = true;
-    std::fs::rename(tree, &plan.target)?;
+    rename(tree, &plan.target)?;
     rec.swapped = true;
     Ok(())
 }
@@ -1195,7 +1329,7 @@ fn swap_sources(
             if let Some(p) = to.parent() {
                 std::fs::create_dir_all(p)?;
             }
-            std::fs::rename(&from, &to)?;
+            rename(&from, &to)?;
             rec.sources.push(f);
         }
     }
@@ -1205,10 +1339,10 @@ fn swap_sources(
         rec.unpacked = true;
     }
     if plan.target.exists() {
-        std::fs::rename(&plan.target, backup.join("meta"))?;
+        rename(&plan.target, backup.join("meta"))?;
         rec.meta = true;
     }
-    std::fs::rename(tree, &plan.target)?;
+    rename(tree, &plan.target)?;
     rec.swapped = true;
     Ok(())
 }
@@ -1232,7 +1366,7 @@ fn patch_in_place(
             if let Some(p) = keep.parent() {
                 std::fs::create_dir_all(p)?;
             }
-            std::fs::rename(&dest, &keep)?;
+            rename(&dest, &keep)?;
             rec.replaced.push(rel.clone());
         } else {
             rec.added.push(rel.clone());
@@ -1240,7 +1374,7 @@ fn patch_in_place(
         if let Some(p) = dest.parent() {
             std::fs::create_dir_all(p)?;
         }
-        std::fs::rename(tree.join(&rel), &dest)?;
+        rename(tree.join(&rel), &dest)?;
     }
     Ok(())
 }
@@ -1262,10 +1396,10 @@ fn put_back_at(
     let trash = backup.join("trash");
     // The new files came in as the game's folder: out of the way first.
     if rec.swapped && (rec.folder || rec.job.is_some()) && target.exists() {
-        std::fs::rename(&target, &trash)?;
+        rename(&target, &trash)?;
     }
     if rec.folder {
-        std::fs::rename(backup.join("game"), &target)?;
+        rename(backup.join("game"), &target)?;
     }
     for rel in &rec.added {
         match std::fs::remove_file(target.join(rel)) {
@@ -1279,14 +1413,14 @@ fn put_back_at(
         if let Some(p) = dest.parent() {
             std::fs::create_dir_all(p)?;
         }
-        std::fs::rename(backup.join("files").join(rel), &dest)?;
+        rename(backup.join("files").join(rel), &dest)?;
     }
     for f in &rec.sources {
         let to = library.join(f);
         if let Some(p) = to.parent() {
             std::fs::create_dir_all(p)?;
         }
-        std::fs::rename(backup.join("sources").join(f), &to)?;
+        rename(backup.join("sources").join(f), &to)?;
     }
     if rec.unpacked {
         let to = unpack_dir.join(id);
@@ -1294,7 +1428,7 @@ fn put_back_at(
         move_any(&backup.join("unpacked"), &to, job)?;
     }
     if rec.meta && !target.exists() {
-        std::fs::rename(backup.join("meta"), &target)?;
+        rename(backup.join("meta"), &target)?;
     }
     remove_any(&trash)
 }
@@ -1521,6 +1655,48 @@ mod tests {
                 .trim(),
             "version = \"2\""
         );
+    }
+
+    #[test]
+    fn a_patch_goes_where_its_files_are() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("root");
+        for f in [
+            "README.txt",
+            "site.url",
+            "game/Tower.exe",
+            "game/Tower_Data/level0",
+            "game/Tower_Data/Managed/a.dll",
+        ] {
+            let p = root.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        let patch = d.path().join("patch");
+        for f in [
+            "Tower.exe",
+            "Tower_Data/Managed/a.dll",
+            "Tower_Data/new.bin",
+        ] {
+            let p = patch.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "y").unwrap();
+        }
+        assert_eq!(patch_base(&root, &patch).unwrap(), PathBuf::from("game"));
+        nest(&patch, Path::new("game")).unwrap();
+        assert!(patch.join("game/Tower_Data/new.bin").is_file());
+        // Already laid out like the game: stays at the top.
+        assert_eq!(patch_base(&root, &patch).unwrap(), PathBuf::new());
+        // Nothing matches: the top.
+        let other = d.path().join("other");
+        std::fs::create_dir_all(other.join("Stuff")).unwrap();
+        std::fs::write(other.join("Stuff/x"), "z").unwrap();
+        assert_eq!(patch_base(&root, &other).unwrap(), PathBuf::new());
+        // Only new files, in a folder the game has: matched by the folder.
+        let dlc = d.path().join("dlc");
+        std::fs::create_dir_all(dlc.join("Tower_Data")).unwrap();
+        std::fs::write(dlc.join("Tower_Data/dlc1.bin"), "z").unwrap();
+        assert_eq!(patch_base(&root, &dlc).unwrap(), PathBuf::from("game"));
     }
 
     #[test]
